@@ -204,6 +204,7 @@ UPDATE ... WHERE CURRENT OF name   DELETE FROM ... WHERE CURRENT OF name
 USE database | SET SCHEMA 'database' | SET PATH 'database, ...'
 SET TIME ZONE interval | LOCAL | DEFAULT | hours | 'zone'
 SET CATALOG 'flatql'   SET NAMES 'UTF8' | 'SQL_TEXT'
+SET XML OPTION DOCUMENT | CONTENT
 SET COLLATION 'name' [FOR charset, ...] | SET NO COLLATION [FOR charset, ...]
 SET DEFAULT TRANSFORM GROUP 'group' | SET TRANSFORM GROUP FOR TYPE type 'group'
 CREATE DATABASE [IF NOT EXISTS] name
@@ -1731,6 +1732,7 @@ accepted and changes nothing).
 | `DECFLOAT`, `DECFLOAT(16)`, `DECFLOAT(34)` ([below](#decimal-floating-point)) | DECFLOAT | integers, decimals, REALs, numeric text, booleans | other text, a number beyond its exponents |
 | `BOOLEAN`, `BOOL` | BOOLEAN | `1` / `0`, `'true'` / `'false'` | other values |
 | `JSON`, `JSONB` | JSON | text that is JSON, numbers, booleans | other text, blobs; with a length (`JSON(100)`), a longer text |
+| `XML` | [XML](#xml) | text that is well-formed XML | other text, anything else |
 | `DATE`, `TIME`, `TIMETZ`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` ([Dates and times](#dates-and-times)) | a date, time, ... | text it reads as one; a date to a timestamp, a timestamp to `TIMESTAMPTZ` and back | other text, numbers, other kinds |
 | `ANY` or none | anything, as it is | — | — |
 | a data type of an enabled extension (`semver`, `decimal(10, 2)`) | its storage type | as its storage type, then its `input` | what its `input` refuses |
@@ -2131,6 +2133,70 @@ The standard's row types (`T051`, `T053`). PostgreSQL's nearest are the composit
 - A routine's parameter cannot be of a row type, as in the standard, but an array of rows can.
   A [domain](#domains) or a distinct type cannot be made of one. A field may be of a domain, not
   of an extension's type (`UNSUPPORTED`).
+
+### XML
+
+```sql
+CREATE TABLE letters (id INTEGER PRIMARY KEY, body XML);
+INSERT INTO letters VALUES (1, XMLPARSE(DOCUMENT '<letter><to>Ann</to></letter>')),
+  (2, 'just &lt;text&gt;'), (3, NULL);
+SELECT id, body, body IS DOCUMENT FROM letters;
+-- 1 | <letter><to>Ann</to></letter> | 1
+-- 2 | just &lt;text&gt; | 0
+-- 3 | NULL | NULL
+SELECT XMLSERIALIZE(DOCUMENT body AS VARCHAR(80) INDENT) FROM letters WHERE id = 1;
+-- <letter>
+--   <to>Ann</to>
+-- </letter>
+UPDATE letters SET body = '<letter>' WHERE id = 1;
+-- error: invalid XML content: the element "letter" has no end at line 1
+```
+
+The standard's SQL/XML (ISO/IEC 9075-14), as far as this part goes: the type, `XMLPARSE`,
+`XMLSERIALIZE` and `IS DOCUMENT` (`X010`, `X060` to `X078`, `X090`). PostgreSQL has most of it,
+SQLite nothing.
+
+- **A value of the type `XML`** is a document, or content: texts, elements, comments and processing
+  instructions, in any number. Its text is kept as it was written, as in PostgreSQL (`<a ></a>`
+  stays so, a `<![CDATA[...]]>` too), where the standard would write it anew. It is a string in the
+  files, and what a file has is read whatever it is: an error comes where it is used as XML.
+- **`XMLPARSE({DOCUMENT | CONTENT} x [{PRESERVE | STRIP} WHITESPACE])`** makes XML of a text, or of
+  a binary string, whose encoding is found by its byte order mark or its declaration: UTF-8,
+  UTF-16, ISO-8859-1 or US-ASCII. What is not well-formed is an error, `2200M` for a document,
+  `2200N` for content, with the line. `STRIP WHITESPACE` takes the texts away that are only spaces,
+  but where `xml:space="preserve"` says otherwise; PostgreSQL keeps them. Without either words
+  (PostgreSQL's) they stay.
+- **What is read**: XML 1.0 and, where the declaration says so, 1.1, with namespaces (a prefix must
+  be declared; in PostgreSQL it need not) and a document type declaration's own entities and
+  default values. An external entity or DTD is never looked for, in no file and no network: a
+  reference to one is an error. A document is at most 2000 elements deep, and its entities may not
+  make it grow without end.
+- **`XMLSERIALIZE([DOCUMENT | CONTENT] x AS type ...)`** is its text, as a character string type, or
+  its bytes, as a binary one; a longer one than the type has is an error, and so is `DOCUMENT` for
+  what is none (`2200L`). After the type may stand, in this order:
+  - `ENCODING name`, for a binary string: `UTF8` (as without), `UTF16`, `UTF16BE`, `UTF16LE`,
+    `LATIN1`, `ASCII`. A character the encoding has not becomes a reference: `&#8364;`.
+  - `WITH [NO] BOM`: with a byte order mark; `UTF16` has one without these words.
+  - `VERSION '1.0'` or `'1.1'`.
+  - `{INCLUDING | EXCLUDING} XMLDECLARATION`: with `<?xml version="1.0"?>` before it, or without.
+    When neither is written, a text has the declaration it was read with, and bytes have one when
+    a reader needs it.
+  - `[NO] INDENT`: each element on a line of its own, but where there is text beside it.
+- **`x IS [NOT] DOCUMENT`**: whether it is one element, with at most comments, processing
+  instructions and spaces around it.
+- **Text becomes XML** where it is stored in a column, given to a parameter or `CAST` to the type;
+  `xml '<a/>'` is such a `CAST` too (PostgreSQL's). It is read as content, or after
+  **`SET XML OPTION DOCUMENT`** as a document; `SET XML OPTION CONTENT` goes back. A `CAST` of XML
+  to a character string gives the text. Numbers and other values are not converted (`42846`, for a
+  column `42804`).
+- **XML values are not compared** (4.2.4): `=`, `<`, `IN`, `ORDER BY`, `GROUP BY`, `DISTINCT`,
+  `min`, `UNION` (but not `UNION ALL`), `UNIQUE`, a key or an index of them is an error (`42883`).
+  Compare or index their text: `CAST(x AS VARCHAR(100))`. `IS NULL` and `count()` take them.
+- **Other types** may have XML in them: [arrays](#arrays), [multisets](#multisets) and
+  [rows](#rows), [distinct](#distinct-types) and [structured types](#structured-types),
+  [domains](#domains) (`CREATE DOMAIN doc AS XML CHECK (VALUE IS DOCUMENT)`), and
+  [routines](#routines) take and return it. `ALTER COLUMN ... TYPE XML` reads the texts of a
+  character string column (`X410`). In JSON it is a string. `typeof()` is `'xml'`.
 
 ### Dates and times
 
@@ -4174,6 +4240,8 @@ it would without. What is flagged:
   or a text.
 - **Dynamic SQL**: PostgreSQL's forms, and a name, a text or a value of `USING` that is no
   parameter. What is in the text is flagged when it runs.
+- **XML**: `xml '...'`, `XMLPARSE` without `PRESERVE` or `STRIP WHITESPACE`, a text as what
+  `XMLSERIALIZE` takes.
 
 Not flagged: type names (SQLite's `TEXT`, a column without a type), and what fails anyway. A
 keyword used as a name is not its keyword.
@@ -4475,8 +4543,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 - **A `COMMIT` that fails** on a deferred foreign key, `UNIQUE` or assertion undoes the
   transaction and ends it, as in the standard and PostgreSQL; SQLite's leaves it open. To
   see what is wrong while it can be mended, run `SET CONSTRAINTS ALL IMMEDIATE` first.
-- **No SQL/XML**: `XML` is a type name like any other, so for numbers, as in SQLite: such a
-  column refuses text (`cannot store TEXT value in xml column`). Keep XML in a `TEXT` column.
+- **XML** is a type ([above](#xml)): a column declared `XML` holds only well-formed XML, where
+  SQLite gives the name NUMERIC affinity.
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
   `flatql.indexes`, `flatql.index_columns`, `flatql.constraints`, `flatql.settings`), not
   `sqlite_schema` (no `sqlite_schema` or `sqlite_master` table: `flatql.tables` has what

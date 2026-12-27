@@ -12,6 +12,7 @@
 --   { n = cardinality, [1..n] } ARRAY_MT -> an array (array.lua; its text is s)
 --   the same, MULTISET_MT -> a multiset (multiset.lua)
 --   { n = degree, [1..n], ty = its type } ROW_MT -> a row (rowvalue.lua)
+--   { s = text } or { doc = tree } XML_MT -> XML (xmlvalue.lua)
 --
 -- INTEGER values are Lua numbers that may be floats on Lua 5.3+ (arithmetic is done in
 -- floating point so that it never wraps): they are never printed with tostring (see
@@ -102,11 +103,29 @@ M.ROW_MT = {
   end,
   __tostring = M.ARRAY_MT.__tostring,
 }
+-- XML (xmlvalue.lua): its text is made of its tree when asked for.
+M.XML_MT = {
+  __index = function(v, k)
+    if k == "s" then
+      local s = require("flatql.xmlvalue").text(v)
+      rawset(v, "s", s)
+      return s
+    end
+    return nil
+  end,
+  __tostring = M.ARRAY_MT.__tostring,
+}
+-- Whether text is read as an XML document, not as content: the XML option (9075-14 4.8) of the
+-- session whose statement is running (SET XML OPTION; executor.lua M.run sets it).
+M.xml_document = false
+-- Whether a type XML has been met: without one nothing looks for it.
+M.xml = false
 M.DECIMAL_MT = N.MT
 M.DECFLOAT_MT = F.MT
 local REAL_MT, BLOB_MT, JSON_MT, DT_MT = M.REAL_MT, M.BLOB_MT, M.JSON_MT, M.DATETIME_MT
 local DEC_MT, DF_MT = M.DECIMAL_MT, M.DECFLOAT_MT
 local ARRAY_MT, MULTISET_MT, ROW_MT = M.ARRAY_MT, M.MULTISET_MT, M.ROW_MT
+local XML_MT = M.XML_MT
 
 -- datetime.lua, loaded when first needed (it needs this module).
 local dt_module
@@ -144,6 +163,20 @@ end
 ---Whether a value is a row.
 function M.is_row(v)
   return getmetatable(v) == ROW_MT
+end
+
+---Whether a value is XML.
+function M.is_xml(v)
+  return getmetatable(v) == XML_MT
+end
+
+---An error: XML where values are compared, ordered or grouped (9075-14 4.2.4).
+---@param what string? the clause or the function; nil: a comparison
+function M.no_xml(what)
+  if not what then
+    require("flatql.error").raise("ERROR", "values of type xml cannot be compared")
+  end
+  require("flatql.error").raise("ERROR", "%s cannot be used with type xml", what)
 end
 
 ---The text of an array or a multiset: [1,null,"a b"].
@@ -390,7 +423,7 @@ end
 
 ---The SQL type of a value: "null", "integer", "decimal", "real", "decfloat", "text", "blob",
 ---"boolean", "json", "date", "time", "timetz", "timestamp", "timestamptz", "interval",
----"array", "multiset" or "row" (the result of typeof(); design 13.10, 13.11).
+---"array", "multiset", "row" or "xml" (the result of typeof(); design 13.10, 13.11).
 ---@param v any
 ---@return string
 function M.typeof(v)
@@ -423,6 +456,8 @@ function M.typeof(v)
     return "multiset"
   elseif mt == ROW_MT then
     return "row"
+  elseif mt == XML_MT then
+    return "xml"
   end
   error("not a flatql value: " .. tostring(v), 2)
 end
@@ -442,6 +477,7 @@ local PG_NAMES = {
   timestamp = "timestamp without time zone",
   timestamptz = "timestamp with time zone",
   interval = "interval",
+  xml = "xml",
 }
 
 ---A value's type as PostgreSQL names it.
@@ -546,7 +582,7 @@ function M.atoi(s)
   return u + 0, rc
 end
 
--- An array is no number, whatever its text begins with.
+-- An array, or XML, is no number, whatever its text begins with.
 local function no_number(v, name)
   require("flatql.error").raise("ERROR", "cannot cast type %s to %s", M.type_name(v), name)
 end
@@ -570,7 +606,7 @@ function M.numeric(v)
     return "dec", v
   elseif getmetatable(v) == DF_MT then
     return "dec", F.decimal(v --[[@as flatql.Decfloat]])
-  elseif M.is_collection(v) or M.is_row(v) then
+  elseif M.is_collection(v) or M.is_row(v) or M.is_xml(v) then
     no_number(v, "numeric")
   end
   local s = t == "string" and v or v.s
@@ -665,7 +701,7 @@ function M.realvalue(v)
   local mt = getmetatable(v)
   if mt == REAL_MT or mt == DEC_MT or mt == DF_MT then
     return v.n
-  elseif mt == ARRAY_MT or mt == MULTISET_MT or mt == ROW_MT then
+  elseif mt == ARRAY_MT or mt == MULTISET_MT or mt == ROW_MT or mt == XML_MT then
     no_number(v, "double precision")
   end
   return (M.atof(v.s))
@@ -690,7 +726,7 @@ function M.intvalue(v)
     return N.trunc(v, 0).c or (N.compare(v, 0) < 0 and -MAXINT or MAXINT)
   elseif getmetatable(v) == DF_MT then
     return M.intvalue(F.decimal(v --[[@as flatql.Decfloat]]))
-  elseif M.is_collection(v) or M.is_row(v) then
+  elseif M.is_collection(v) or M.is_row(v) or M.is_xml(v) then
     no_number(v, "integer")
   end
   return (M.atoi(v.s))
@@ -712,7 +748,7 @@ function M.truth(v)
     return not N.is_zero(v)
   elseif t == "table" and getmetatable(v) == DF_MT then
     return not F.is_zero(v)
-  elseif t == "table" and (M.is_collection(v) or M.is_row(v)) then
+  elseif t == "table" and (M.is_collection(v) or M.is_row(v) or M.is_xml(v)) then
     no_number(v, "boolean")
   end
   return M.realvalue(v) ~= 0
@@ -1324,6 +1360,8 @@ local function class(v)
     return 9
   elseif mt == ROW_MT then
     return 10
+  elseif mt == XML_MT then
+    M.no_xml()
   end
   return 3
 end
@@ -1420,6 +1458,8 @@ function M.key(v)
     return multisets().key(v)
   elseif mt == ROW_MT then
     return rows().key(v)
+  elseif mt == XML_MT then
+    M.no_xml()
   end
   return "\255b" .. v.s
 end
@@ -1733,6 +1773,9 @@ function M.groupable(col, what)
   if rows().orderings and not (col.domain and col.domain.ref) then
     require("flatql.ordering").check(key, what, true)
   end
+  if M.xml and M.has_xml(col.domain and col.domain.base or col.type) then
+    M.no_xml(what)
+  end
   local name = M.multisets and (col.domain and col.domain.base or col.type) or nil ---@type string?
   while name do
     local of, _, kind = M.collection_type(name)
@@ -1744,6 +1787,22 @@ function M.groupable(col, what)
     end
     name = of or nil
   end
+end
+
+---Whether a type is XML, or a collection or a row with XML in it.
+---@param name string?
+---@return boolean
+function M.has_xml(name)
+  local of = M.collection_type(name)
+  while of do
+    name, of = of, (M.collection_type(of))
+  end
+  for _, t in ipairs((M.row_type(name) or {}).types or {}) do
+    if M.has_xml(t) then
+      return true
+    end
+  end
+  return M.affinity(name) == "XML"
 end
 
 ---What messages call an array type (PostgreSQL's integer[]), with its maximum cardinality, or a
@@ -1799,6 +1858,9 @@ function M.affinity(name)
     return "JSON"
   elseif u == "ANY" or u == "" then
     return "ANY"
+  elseif u == "XML" then
+    M.xml = true
+    return "XML"
   elseif u == "DECIMAL" or u == "NUMERIC" or u == "DEC" then
     return "DECIMAL"
   elseif u == "DECFLOAT" then
@@ -1927,6 +1989,16 @@ function M.coerce(v, decl)
     return decl == "TEXT" and v.s or nil
   elseif v == NULL or decl == "ANY" then
     return v
+  elseif decl == "XML" or t == "table" and getmetatable(v) == XML_MT then
+    -- (a text is looked at when it is stored, limit_of, not when it is read from a file)
+    if decl == "XML" then
+      return t == "string" and require("flatql.xmlvalue").raw(v)
+        or getmetatable(v) == XML_MT and v
+        or nil
+    end
+    return decl == "TEXT" and v.s
+      or decl == "JSON" and M.json(require("flatql.jsonvalue").quote(v.s))
+      or nil
   elseif decl == "ARRAY" or decl == "MULTISET" or decl == "ROW" or decl == "OBJECT" then
     -- (its type's name says what of: array.lua and rowvalue.lua store)
     return (t == "string" or getmetatable(v) == JSON_MT) and v or nil
@@ -2286,6 +2358,10 @@ function limit_of(name)
       end
       return v
     end
+  elseif base == "XML" then
+    limit = function(v, _, loose)
+      return loose and v or require("flatql.xmlvalue").checked(v)
+    end
   elseif (base == "JSON" or base == "JSONB") and n then
     limit = function(v, _, loose)
       if not loose and require("flatql.utf8util").length(v.s) > n then
@@ -2496,9 +2572,11 @@ local function cast(v, name, assign)
     return arrays().cast(v, name, assign)
   elseif aff == "ROW" or aff == "OBJECT" then
     return rows().cast(v, name, assign)
+  elseif aff == "XML" then
+    return require("flatql.xmlvalue").cast(v)
   elseif
     t == "table"
-    and (M.is_collection(v) or getmetatable(v) == ROW_MT)
+    and (M.is_collection(v) or getmetatable(v) == ROW_MT or getmetatable(v) == XML_MT)
     and aff ~= "TEXT"
     and aff ~= "JSON"
   then
@@ -2661,7 +2739,14 @@ function M.tolua(v)
       return arrays().tolua(v)
     elseif mt == ROW_MT then
       return rows().tolua(v)
-    elseif mt == BLOB_MT or mt == JSON_MT or mt == DT_MT or mt == DEC_MT or mt == DF_MT then
+    elseif
+      mt == BLOB_MT
+      or mt == JSON_MT
+      or mt == DT_MT
+      or mt == DEC_MT
+      or mt == DF_MT
+      or mt == XML_MT
+    then
       return v.s -- JSON, a date/time, a decimal, a DECFLOAT: its text (design 13.7)
     end
   end
@@ -2701,7 +2786,7 @@ function M.fromlua(v)
     return v
   elseif t == "table" then
     local mt = getmetatable(v)
-    if mt == BLOB_MT or mt == JSON_MT or mt == DT_MT or mt == ROW_MT then
+    if mt == BLOB_MT or mt == JSON_MT or mt == DT_MT or mt == ROW_MT or mt == XML_MT then
       return v
     elseif M.is_boxed(v) or M.is_collection(v) then
       return v

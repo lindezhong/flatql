@@ -60,6 +60,7 @@
 --   { kind = "use", name }
 --   { kind = "set_session", what = "catalog" | "schema" | "names" | "path"
 --       | "time zone", value = expr? }
+--   { kind = "set_session", what = "xml option", document = boolean }
 --   { kind = "begin", mode? (deferred | immediate | exclusive), isolation?, read_only? }
 --   { kind = "commit" | "rollback" }   { kind = "savepoint" | "release" | "rollback_to", name }
 --   { kind = "set_isolation", scope = "transaction" | "session", isolation?, read_only? }
@@ -163,6 +164,8 @@ local JSON_NAMES = {
   json_objectagg = true,
   json_scalar = true,
   json_serialize = true,
+  xmlparse = "xml", -- (parsexml.lua)
+  xmlserialize = "xml",
 }
 local STD_NAMES = {
   substring = true,
@@ -206,6 +209,7 @@ local TYPED = {
   TIMESTAMP = true,
   TIMESTAMPTZ = true,
   INTERVAL = true,
+  XML = true,
 }
 
 local PREC = {
@@ -989,8 +993,10 @@ function M.parse(sql, file, dynamic)
     local node = { kind = "call", name = fname, args = {}, distinct = false, star = false }
     node.tok = t
     local made, returning, tytok
-    if JSON_NAMES[fname:lower()] then
-      made, returning, tytok = later_parsers("json").call(fname, t)
+    local sort = JSON_NAMES[fname:lower()]
+    if sort then
+      sort = sort == "xml" and sort or "json"
+      made, returning, tytok = later_parsers(sort).call(fname, t)
       if made and not returning then
         return made
       end
@@ -1108,7 +1114,7 @@ function M.parse(sql, file, dynamic)
     end
     node.line, node.col = t.line, t.col
     if type(returning) == "string" then
-      return later_parsers("json").returned(node, returning, tytok)
+      return later_parsers(sort).returned(node, returning, tytok)
     end
     return node
   end
@@ -1806,6 +1812,8 @@ function M.parse(sql, file, dynamic)
             right = { kind = "literal", value = T.NULL }
           elseif not distinct and is_word("JSON") and not (is_op("(", 1) or is_op(".", 1)) then
             is_json = true
+          elseif not distinct and later_parsers("xml").is_next() then
+            is_set = later_parsers("xml").is(left, negated)
           elseif not distinct and is_word("A") and is_kw("SET", 1) then
             i = i + 2 -- (S271: multiset.lua)
             is_set = true
@@ -4828,13 +4836,14 @@ function M.parse(sql, file, dynamic)
         })
       return built.pattern
     end
-    if kind == "json" then
-      built.json = built.json
-        or require("flatql.parsejson").new({
+    if kind == "json" or kind == "xml" then
+      built[kind] = built[kind]
+        or require("flatql.parse" .. kind).new({
           peek = peek,
           is_kw = is_kw,
           is_word = is_word,
           is_op = is_op,
+          accept_kw = accept_kw,
           accept_word = accept_word,
           accept_op = accept_op,
           accept_colon = accept_colon,
@@ -4843,6 +4852,7 @@ function M.parse(sql, file, dynamic)
           expect_word = expect_word,
           syntax = syntax,
           fail_at = fail_at,
+          nonstd = nonstd,
           parse_expr = parse_expr,
           parse_select = parse_select,
           query_start = query_start,
@@ -4871,7 +4881,7 @@ function M.parse(sql, file, dynamic)
             i, nvar, varnames = at[1], at[2], at[3]
           end,
         })
-      return built.json
+      return built[kind]
     end
     if kind == "type" then
       built.type = built.type
@@ -4928,7 +4938,7 @@ function M.parse(sql, file, dynamic)
           local tyword = t.value:upper()
           local k = 1
           local text = tyword
-          if tyword ~= "DATE" and not tyword:find("TZ$") and is_op("(", 1) then
+          if tyword ~= "DATE" and tyword ~= "XML" and not tyword:find("TZ$") and is_op("(", 1) then
             local p = peek(2)
             if p.type ~= "integer" or not is_op(")", 3) then
               return nil
@@ -4955,7 +4965,9 @@ function M.parse(sql, file, dynamic)
             line = t.line,
             col = t.col,
           }
-          if tyword == "INTERVAL" then
+          if tyword == "XML" then
+            nonstd("XML before a text") -- (PostgreSQL's)
+          elseif tyword == "INTERVAL" then
             e.type = text .. interval_fields()
           end
           return e
@@ -7277,6 +7289,15 @@ function M.parse(sql, file, dynamic)
         end
         return s
       end
+      if is_word("XML") and is_word("OPTION", 1) then
+        -- SET XML OPTION {DOCUMENT | CONTENT} (9075-14 16.1)
+        i = i + 2
+        local s = { kind = "set_session", what = "xml option", document = accept_word("DOCUMENT") }
+        if not s.document then
+          expect_word("CONTENT")
+        end
+        return s
+      end
       if accept_word("TIME") then
         -- SET TIME ZONE value | LOCAL (F411, 9075-2 19.4) | DEFAULT (PostgreSQL's)
         if not accept_word("ZONE") then
@@ -9042,7 +9063,10 @@ function M.dump(s)
   elseif k == "use" then
     lines[1] = "(use " .. s.name
   elseif k == "set_session" then
-    local value = s.value and dump_expr(s.value) or s.what == "collation" and "none" or "local"
+    local value = s.value and dump_expr(s.value)
+      or s.document ~= nil and (s.document and "document" or "content")
+      or s.what == "collation" and "none"
+      or "local"
     lines[1] = "(set-" .. s.what:gsub(" ", "-") .. " " .. (s.type and s.type .. " " or "") .. value
   elseif k == "load" then
     lines[1] = "(load " .. s.name

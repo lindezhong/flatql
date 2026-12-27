@@ -192,6 +192,7 @@ unless the [Status](#status) table says so.
 | Arrays (S090, S091, S093, S095-S099, S201, S203, S204, S301, S401, S403, S404): `ARRAY[...]`, `x[i]`, `\|\|`, `CARDINALITY`, `ARRAY_MAX_CARDINALITY`, `TRIM_ARRAY`, casts, columns: array.lua, planner.lua `array`, `element`; `SET x[i] = v` is `SET x =` an `assign_element` node over the old value (parser.lua `set_list`); a file has a JSON array (storage `encoding`); `ARRAY(SELECT ...)` is a `subquery` node with `array`; `UNNEST` is a table function without a descriptor (planner.lua `unnest_def`); an array of a distinct type is for `Catalog:domain` a type with `element` and a `key`, for overload.lua the designator `key ARRAY`; what takes an array or a multiset asks `overload.collection` for the source of a distinct type over one; a row type with a field of a distinct type is one with `fields` in the same way (`Catalog.row_of`), its designator that of the fields' | 0.13.0 | done |
 | Multisets (S202, S271, S275, S281, S402, T882): the value is an array's with MULTISET_MT, its text, casts and storing array.lua's (a file has the same JSON array), what compares and combines them multiset.lua's; `MULTISET[...]` is an `array` node with `multiset`, `MULTISET(SELECT ...)` a `subquery` node with `array = "multiset"`, `COLLECT` is array_agg's (aggregates/collect.lua), the operators and predicates are `multiset` nodes (`op`, `args`) that parsemultiset.lua reads and sqlmultiset.lua compiles; `T.collection_type` and `overload.element_type` give the elements' type and which of the two kinds it is | 0.13.0 | done |
 | Row types (T051, T053, T326): `ROW(x T, ...)` as a type (parser.lua `row_type`, read back by `T.row_type`), `ROW(...)`, `(x, y)` and a subquery of several columns as values (a `vector` node, `MAY_BE_ROW`), `(e).x` a `field` node, `t.a.x` and `a.x` found by `resolve_column`; `(e).*`, `t.a.*` and `a.*` are result columns with `all`, or stars of a table FROM has not, which sqlrow.lua `spread` makes `field` nodes of before the select list is read; `SET a.x = v` is `SET a =` an `assign_field` node with all the fields set in one statement; a file has a JSON object (storage `encoding`); NOT NULL asks for a value, as PostgreSQL's; `TABLE(SELECT ...)` is a `subquery` node with `array` and `whole` (planner.lua `array_query`); distinct.lua `clash` compares two row types field by field, usercast.lua `planned` finds the casts of their fields; infoschema.lua `put_inner` walks a type for `ELEMENT_TYPES` and `FIELDS`; paramtype.lua `set` and `alike` go into a row's parameters | 0.13.0 | done |
+| SQL/XML (ISO/IEC 9075-14), so far its type, `XMLPARSE`, `XMLSERIALIZE`, `IS DOCUMENT` and `SET XML OPTION` (X010-X016, X060-X078, X090, X211): parsexml.lua reads the syntax (`later_parsers("xml")`) into calls with `opts`, their type made by a `cast` node as SQL/JSON's; sqlxml.lua has the functions, reached through stdfunctions.lua; xmlparse.lua and xmlwrite.lua make trees of texts and texts of trees; the option is `session.xml_document`, `T.xml_document` while a statement runs | 0.13.0 | partial |
 | The simplified accessor (T860–T864): the parser makes `t.j.a[1].integer()` the call of `JSON_QUERY` or `JSON_VALUE` it stands for (parsejson.lua `P.accessor`), marked `accessor`; planner.lua finds its column (`find_column`: `schema.table.column` first) and checks that it is JSON; a bare `a.b.c` is tried as a member when no such column exists; a result column ending in `[1]` keeps both readings (`accessor` of the column, `subscripted`) | 0.13.0 | done |
 | `JSON_TABLE` (T821, T824, T827, T838): parsejson.lua reads it in FROM into the item's `args` (the document, `PASSING`'s values, the `DEFAULT`s) and `json_table` (columns, the plan as scans in scans and joins of them); planner.lua `json_table_def` makes its columns, `table_functions` compiles its arguments over the tables before it, as a table-valued function's; sqljson.lua `json_table` makes its rows, a column's value when a row has it | 0.13.0 | done |
 | Datetime templates, `CAST(x AS type FORMAT '...')` (T839), and a path's date and time methods (T867, T873-T878): template.lua reads and writes by a template (cached by its text), after PostgreSQL's formatting.c in its standard mode; planner.lua `cast_format`, not constant when the template takes the current date | 0.13.0 | done |
@@ -769,6 +770,7 @@ At run time a SQL value is a Lua value, told apart by type and metatable
 | `{ s = bytes }` with BLOB_MT | BLOB |
 | `boolean` | BOOLEAN (acts as 1 / 0 in arithmetic and comparison) |
 | `{ s = text }` with JSON_MT | JSON (its text as written; its tree parsed when needed) |
+| `{ s = text }` or `{ doc = tree }` with XML_MT, `raw` when it comes from a file | XML (`xmlvalue.lua`): each made of the other when asked for |
 | `{ k = kind, s = text, d, us, m, zone }` with DATETIME_MT | DATE, TIME, TIMETZ, TIMESTAMP, TIMESTAMPTZ, INTERVAL (`datetime.lua`: days, microseconds, months as integers; `s` PostgreSQL's text) |
 
 - Arithmetic follows `vdbe.c` (`OP_Add` … `OP_Remainder`): integer results past 2⁵³
@@ -816,6 +818,12 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   (`T.groupable`, `index.groupable`). These look at types only once a multiset was named or made
   (`T.multisets`). A file is written again when the text of a multiset is another, not only when
   the multisets differ (storage `same`).
+- XML (`xmlvalue.lua`): a text's tree is made when a function asks for it, and kept for the texts
+  used last, not in the value: a table read into memory would hold them all. `T.coerce` takes any
+  text of a file (`raw`); `limit_of` reads it when it is stored, `T.cast` always. Nothing compares
+  the values: `compare_affinity`, `groupable` and `index.groupable` refuse them when a statement is
+  planned (`T.has_xml`, once `T.xml` says that a type XML was met), `T.compare` and `T.key` at the
+  latest; storage's `same` compares their texts.
 - One formatter for REAL (`format_real`): SQLite's rules for `%!.17g` (at most 17
   significant digits, fewer when they round-trip, `.0` kept, when to use an exponent) with
   correctly rounded digits, where SQLite rounds its own approximate ones: about 1.6% of
@@ -1628,6 +1636,8 @@ lua/flatql/
   datetime.lua        DATE, TIME, TIMESTAMP(TZ), INTERVAL: values, operators, functions (0.12.0)
   parsetype.lua       the syntax of CREATE TYPE, NEW t(...) and methods' calls (0.13.0)
   parsejson.lua, sqljson.lua    SQL/JSON: its syntax, what it calls (0.13.0)
+  xmlparse.lua, xmlwrite.lua, xmlvalue.lua   XML: text to tree, tree to text, values (0.13.0)
+  parsexml.lua, sqlxml.lua      SQL/XML: its syntax, what it calls (0.13.0)
   jsonpath.lua, decimal.lua     SQL/JSON's path language; its exact decimals (0.13.0)
   template.lua        datetime templates: CAST ... FORMAT, a path's datetime() (0.13.0)
   stdfunctions.lua    functions only the standard's syntax calls: SUBSTRING FROM (0.11.0),

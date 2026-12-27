@@ -1,0 +1,318 @@
+# XMLPARSE: well-formed text, kept as it was written (PostgreSQL's; the standard writes it anew).
+onlyif flatql
+query
+select xmlparse(document '<a ><b/></a >'), xmlparse(content 'x &amp; <![CDATA[<y>]]>'), xmlparse(content '')
+----
+<a ><b/></a >,x &amp; <![CDATA[<y>]]>,
+
+onlyif flatql
+query
+select xmlparse(content '<!-- c --><?p i?><a/>'), xmlparse(document '<?xml version="1.0" standalone="yes"?><a/>')
+----
+<!-- c --><?p i?><a/>,<?xml version="1.0" standalone="yes"?><a/>
+
+# STRIP WHITESPACE takes away the text that is only spaces, unless xml:space keeps it (10.16 GR 8).
+onlyif flatql
+query
+select xmlparse(document '<a> <b> x </b> <c>  </c></a>' strip whitespace), xmlparse(document '<a> <b xml:space="preserve"> </b></a>' strip whitespace), xmlparse(document '<a> <b/></a>' preserve whitespace)
+----
+<a><b> x </b><c/></a>,<a><b xml:space="preserve"> </b></a>,<a> <b/></a>
+
+onlyif flatql
+query
+select xmlparse(content null), xmlparse(document cast(null as varchar(9)))
+----
+NULL,NULL
+
+onlyif flatql
+statement error
+select xmlparse('<a/>')
+----
+near "'<a/>'": syntax error
+
+onlyif flatql
+statement error
+select xmlparse(document 5)
+----
+argument of XMLPARSE must be type text, not type integer
+
+onlyif flatql
+statement error
+select xmlparse(document '<a>')
+----
+invalid XML document: the element "a" has no end at line 1
+
+onlyif flatql
+statement error
+select xmlparse(document '<a></b>')
+----
+invalid XML document: the end tag of "b", which is not open at line 1
+
+onlyif flatql
+statement error
+select xmlparse(document '<a/><b/>')
+----
+invalid XML document: more than one element at its top at line 1
+
+onlyif flatql
+statement error
+select xmlparse(document 'x')
+----
+invalid XML document: text outside its element at line 1
+
+onlyif flatql
+statement error
+select xmlparse(document '')
+----
+invalid XML document: it has no element
+
+onlyif flatql
+statement error
+select xmlparse(content '<')
+----
+invalid XML content: a < that begins no tag at line 1
+
+onlyif flatql
+statement error
+select xmlparse(content 'a & b')
+----
+invalid XML content: an & that begins no reference at line 1
+
+onlyif flatql
+statement error
+select xmlparse(content '&nope;')
+----
+invalid XML content: no entity "nope" at line 1
+
+onlyif flatql
+statement error
+select xmlparse(content '<a x=1/>')
+----
+invalid XML content: an attribute of "a" without a name or a value at line 1
+
+onlyif flatql
+statement error
+select xmlparse(content '<a x="1" x="2"/>')
+----
+invalid XML content: the attribute "x" is there twice at line 1
+
+onlyif flatql
+statement error
+select xmlparse(content '<a x="<"/>')
+----
+invalid XML content: a < in an attribute's value at line 1
+
+onlyif flatql
+statement error
+select xmlparse(content '<p:a/>')
+----
+invalid XML content: the namespace prefix "p" is not declared at line 1
+
+onlyif flatql
+statement error
+select xmlparse(content '<a xmlns:p="u" xmlns:q="u" p:x="1" q:x="2"/>')
+----
+invalid XML content: the attribute "q:x" is there twice at line 1
+
+onlyif flatql
+statement error
+select xmlparse(content '<!-- a -- b -->')
+----
+invalid XML content: a comment that has no end, or -- in it at line 1
+
+onlyif flatql
+statement error
+select xmlparse(content '<?xml?><a/>')
+----
+invalid XML content: an XML declaration that is not at the beginning at line 1
+
+onlyif flatql
+statement error
+select xmlparse(content ']]>')
+----
+invalid XML content: ]]> in text at line 1
+
+onlyif flatql
+statement error
+select xmlparse(content '&#0;')
+----
+invalid XML content: no character &#0; at line 1
+
+onlyif flatql
+statement error
+select xmlparse(content '<a/>' || char(1))
+----
+invalid XML content: a character that XML has not at line 1
+
+# An internal DTD's entities and defaults are read; an external one's never are.
+onlyif flatql
+query
+select xmlparse(document '<!DOCTYPE a [<!ENTITY e "v<b/>">]><a>&e;</a>') is document
+----
+1
+
+onlyif flatql
+statement error
+select xmlparse(document '<!DOCTYPE a [<!ENTITY e "&f;"><!ENTITY f "&e;">]><a>&e;</a>')
+----
+invalid XML document: the entity "e" has itself in it at line 1
+
+onlyif flatql
+statement error
+select xmlparse(document '<!DOCTYPE a [<!ENTITY e SYSTEM "file:///etc/passwd">]><a>&e;</a>')
+----
+invalid XML document: the entity "e" is external, which is not read at line 1
+
+# Bytes are read in their encoding.
+onlyif flatql
+query
+select xmlparse(document x'3c613ec3a93c2f613e'), xmlparse(document x'fffe3c0061002f003e00'), xmlparse(document x'3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d2269736f2d383835392d31223f3e3c613ee93c2f613e')
+----
+<a>é</a>,<a/>,<?xml version="1.0"?><a>é</a>
+
+onlyif flatql
+statement error
+select xmlparse(document x'3c613ee93c2f613e')
+----
+invalid XML document: its bytes are not of its encoding, or that is not known
+
+onlyif flatql
+statement error
+select xmlparse(document x'3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d226b6f6938223f3e3c612f3e')
+----
+invalid XML document: its bytes are not of its encoding, or that is not known
+
+# XML 1.1 has control characters as references (X211).
+onlyif flatql
+query
+select xmlparse(document '<?xml version="1.1"?><a>&#1;</a>') is document
+----
+1
+
+onlyif flatql
+statement error
+select xmlparse(document '<a>&#1;</a>')
+----
+invalid XML document: no character &#1; at line 1
+
+# XMLSERIALIZE
+onlyif flatql
+query
+select xmlserialize(content xmlparse(content 'x<a>b</a>') as varchar(20)), xmlserialize(xmlparse(content '<a/>') as char(6)), xmlserialize(document xmlparse(content '<a/>') as clob)
+----
+'x<a>b</a>','<a/>  ','<a/>'
+
+onlyif flatql
+statement error
+select xmlserialize(document xmlparse(content 'x') as varchar(9))
+----
+not an XML document
+
+onlyif flatql
+statement error
+select xmlserialize(document xmlparse(content '<a/><b/>') as varchar(9))
+----
+not an XML document
+
+onlyif flatql
+statement error
+select xmlserialize(content xmlparse(content '<a/>') as varchar(3))
+----
+value too long for type character varying(3)
+
+onlyif flatql
+statement error
+select xmlserialize(content xmlparse(content '<a/>') as integer)
+----
+cannot cast XMLSERIALIZE result to integer
+
+onlyif flatql
+statement error
+select xmlserialize(content 5 as text)
+----
+argument of XMLSERIALIZE must be type xml, not type integer
+
+onlyif flatql
+query
+select xmlserialize(content '<a/>' as text), xmlserialize(content null as text)
+----
+'<a/>',NULL
+
+onlyif flatql
+query
+select xmlserialize(document xmlparse(document '<a><b>1</b> <c><d>2</d></c>  </a>') as varchar(100) indent)
+----
+unistr('<a>\u000a  <b>1</b>\u000a  <c>\u000a    <d>2</d>\u000a  </c>\u000a</a>')
+
+onlyif flatql
+query
+select xmlserialize(content xmlparse(content 'x<a><b/>t</a><!--c--><c><d/></c>') as varchar(100) indent)
+----
+unistr('x\u000a<a><b/>t</a>\u000a<!--c-->\u000a<c>\u000a  <d/>\u000a</c>')
+
+onlyif flatql
+query
+select xmlserialize(document xmlparse(document '<a><b/></a>') as varchar(100) no indent)
+----
+'<a><b/></a>'
+
+onlyif flatql
+query
+select xmlserialize(document '<?xml version="1.0" standalone="yes"?><a/>' as text), xmlserialize(document '<?xml version="1.0" standalone="yes"?><a/>' as text excluding xmldeclaration), xmlserialize(document '<a/>' as text including xmldeclaration), xmlserialize(document '<a/>' as text version '1.1' including xmldeclaration)
+----
+'<?xml version="1.0" standalone="yes"?><a/>','<a/>','<?xml version="1.0"?><a/>','<?xml version="1.1"?><a/>'
+
+onlyif flatql
+statement error
+select xmlserialize(document '<a/>' as text version '2.0')
+----
+XML has no version '2.0'
+
+onlyif flatql
+statement error
+select xmlserialize(document xmlparse(document '<?xml version="1.1"?><a>&#1;</a>') as text version '1.0')
+----
+XQuery serialization error: XML 1.0 has not all of its characters
+
+onlyif flatql
+statement error
+select xmlserialize(document '<a/>' as text encoding utf8)
+----
+XMLSERIALIZE has an ENCODING only as a binary string
+
+onlyif flatql
+query
+select xmlserialize(document '<a>é</a>' as blob), xmlserialize(document '<a>é</a>' as varbinary(90) encoding utf8 with bom), xmlserialize(content 'é' as blob encoding utf16), xmlserialize(content 'é' as blob encoding utf16 with no bom)
+----
+x'3c613ec3a93c2f613e',x'efbbbf3c613ec3a93c2f613e',x'feff00e9',x'00e9'
+
+onlyif flatql
+query
+select cast(xmlserialize(document '<a>é€</a>' as blob encoding latin1) as varchar(90)) like '<?xml version="1.0" encoding="ISO-8859-1"?>%&#8364;</a>'
+----
+1
+
+onlyif flatql
+statement error
+select xmlserialize(document '<a/>' as blob encoding koi8)
+----
+the encoding koi8 is not supported
+
+# IS DOCUMENT: one element, beside comments, processing instructions and spaces.
+onlyif flatql
+query
+select xmlparse(content '<a/>') is document, xmlparse(content ' <!--c--><a/> ') is document, xmlparse(content '<a/>x') is document, xmlparse(content '<a/><b/>') is document, xmlparse(content '') is document, xmlparse(content 'x') is not document, cast(null as xml) is document
+----
+1,1,0,0,0,1,NULL
+
+onlyif flatql
+statement error
+select 'x' is document
+----
+argument of IS DOCUMENT must be type xml, not type text
+
+onlyif flatql
+query
+select document is document from (values (xmlparse(content '<a/>'))) as t (document)
+----
+1

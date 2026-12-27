@@ -254,9 +254,11 @@ local function store_value(def, cid, v, session, loose)
     local kind = T.typeof(v):upper()
     local own = col.affinity == "ROW" or col.affinity == "OBJECT"
     local of = (T.is_collection(v) or T.is_row(v) or own) and col.affinity
+    local xml = col.affinity == "XML" or T.is_xml(v)
     E.raise_state(
       "MISMATCH",
-      (own or of == "ARRAY" or of == "MULTISET") and of ~= kind and "42804" or "22018",
+      (xml or own or of == "ARRAY" or of == "MULTISET") and (xml or of ~= kind) and "42804"
+        or "22018",
       "cannot store %s value in %s column %s.%s",
       kind,
       col.type or col.affinity,
@@ -2953,6 +2955,7 @@ local AS_TYPE = {
   timestamp = "TIMESTAMP",
   timestamptz = "TIMESTAMPTZ",
   interval = "INTERVAL",
+  xml = "XML",
 }
 local function as_select(session, s, param)
   local mv = s.matview
@@ -3358,10 +3361,10 @@ local function run_create_table(session, s, param)
   if ndef.has_generated then
     planner.generated(session, ndef)
   end
-  for _, ix in ipairs((T.multisets or T.rows) and ndef.indexes or {}) do
+  for _, ix in ipairs((T.multisets or T.rows or T.xml) and ndef.indexes or {}) do
     index.groupable(ndef, ix)
   end
-  for _, fk in ipairs(T.multisets and s.foreign_keys or {}) do
+  for _, fk in ipairs((T.multisets or T.xml) and s.foreign_keys or {}) do
     for _, name in ipairs(fk.columns) do
       T.groupable(ndef.columns[ndef.by_name[name:lower()]] or {}, "FOREIGN KEY")
     end
@@ -4672,7 +4675,12 @@ end
 local SESSION_NAMES =
   { catalog = "catalog", schema = "schema", names = "character set", collation = "collation" }
 local function run_set_session(session, s, param)
-  if s.what == "time zone" then
+  if s.what == "xml option" then
+    session.xml_document = s.document -- (9075-14 16.1)
+    T.xml_document = s.document
+    session.dbs.gen = (session.dbs.gen or 0) + 1 -- prepared statements plan again
+    return { changes = 0 }
+  elseif s.what == "time zone" then
     -- (9075-2 19.4): LOCAL, no value: the zone it began with, UTC
     session.east = s.value
         and require("flatql.datetime").session_east(
@@ -6100,7 +6108,8 @@ function M.run(session, s, param, cache, into)
     return res
   end
   local before = T.east
-  T.east = session.east or 0
+  local xml_before = T.xml_document
+  T.east, T.xml_document = session.east or 0, session.xml_document or false
   if session.collation or s.session_coll then
     collation.mark(session, s)
   end
@@ -6111,7 +6120,7 @@ function M.run(session, s, param, cache, into)
   if ok and (T.east ~= 0 or before ~= 0) then
     show(res)
   end
-  T.east = before
+  T.east, T.xml_document = before, xml_before
   if not ok then
     error(res, 0)
   end

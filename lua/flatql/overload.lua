@@ -51,7 +51,7 @@ local LISTS = {
   ["INTERVAL DAY"] = { "INTERVAL DAY", "INTERVAL" },
   INTERVAL = { "INTERVAL", "INTERVAL DAY", "INTERVAL YEAR" },
 }
-local KNOWN = { CLOB = true, BLOB = true, BOOLEAN = true, JSON = true, ANY = true }
+local KNOWN = { CLOB = true, BLOB = true, BOOLEAN = true, JSON = true, XML = true, ANY = true }
 local NUMBER = {} -- a numeric type's place
 for k, t in ipairs(NUMBERS) do
   local list = {}
@@ -93,6 +93,7 @@ local BY_AFFINITY = {
   timestamp = "TIMESTAMP",
   timestamptz = "TIMESTAMPTZ",
   interval = "INTERVAL",
+  xml = "XML",
 }
 
 -- The distinct types met (Catalog:domain's), by their designators.
@@ -682,6 +683,8 @@ local function of_call(e, cx)
     return designator(cx.session, type(to) == "table" and to.type or to)
   elseif name:find("^json") and not GIVES[name] then
     return "JSON"
+  elseif e.std and name:find("^xml") then
+    return name == "xmlserialize" and "VARCHAR" or "XML"
   elseif name == "iif" or name == "if" then
     local types, n = {}, 0
     for k = 2, #args do

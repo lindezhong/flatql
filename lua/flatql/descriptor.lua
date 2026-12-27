@@ -87,6 +87,7 @@ local CODE = {
   ["binary varying"] = 61,
   ["ARRAY"] = 50,
   ["MULTISET"] = 55,
+  ["xml"] = 137, -- (9075-14 17.1)
   ["json"] = -1,
   ["decfloat"] = -2,
 }
@@ -123,6 +124,7 @@ local PLAIN = {
   [8] = "double precision",
   [16] = "boolean",
   [25] = "bigint",
+  [137] = "xml",
   [-1] = "json",
 }
 local DECIMALS = { [2] = "numeric", [3] = "decimal" }
@@ -506,6 +508,8 @@ local function fitting(session, area, n, v)
     fits = type(v) == "boolean"
   elseif code == 9 or code == 10 then
     fits = T.is_datetime(v) and (code == 10) == (v.k == "interval")
+  elseif code == 137 then
+    fits = T.is_xml(v)
   elseif PLAIN[code] and code > 0 or DECIMALS[code] or code == 6 or code == -2 then
     fits = type(v) == "number" or T.is_decimal(v) or T.is_decfloat(v)
   end

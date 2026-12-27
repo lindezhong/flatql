@@ -1115,8 +1115,8 @@ function M.node(v)
     return { t = v.e == 0 and INT or FLOAT, s = v.s }
   elseif ty == "decfloat" then
     return { t = v.s:find("[.E]") and FLOAT or INT, s = v.s }
-  elseif ty == "text" then
-    return { t = TEXTRAW, s = v }
+  elseif ty == "text" or ty == "xml" then
+    return { t = TEXTRAW, s = ty == "xml" and v.s or v }
   elseif ty == "boolean" then
     return { t = v and TRUE or FALSE }
   elseif ty == "json" then
@@ -1153,8 +1153,8 @@ function M.value_text(v)
     return M.real_text(v.n)
   elseif ty == "decimal" or ty == "decfloat" then
     return v.s
-  elseif ty == "text" then
-    return quote(v --[[@as string]])
+  elseif ty == "text" or ty == "xml" then
+    return quote(ty == "xml" and v.s or v --[[@as string]])
   elseif ty == "boolean" then
     return v and "true" or "false"
   elseif ty == "json" then

@@ -658,6 +658,8 @@ function encoding(v, fmt, col) ---@return string, any
     return "number", col and col.affinity == "ANY" and T.coerce(v, "DECIMAL").s or v.s
   elseif t == "text" then
     return "string", v
+  elseif t == "xml" then
+    return "string", v.s
   elseif t == "blob" then
     return "string", base64.encode(v.s)
   elseif t == "array" or t == "multiset" then
@@ -711,7 +713,9 @@ end
 local function same(a, b)
   if T.typeof(a) ~= T.typeof(b) then
     return false
-  elseif T.is_multiset(a) or T.is_row(a) then
+  elseif T.is_xml(a) then
+    return a.s == b.s
+  elseif T.is_multiset(a) or T.is_row(a) or T.is_array(a) and T.xml then
     return T.totext(a) == T.totext(b) and typed_alike(a, b)
   elseif T.compare(a, b) ~= 0 then
     return false

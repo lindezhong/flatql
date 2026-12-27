@@ -1,0 +1,162 @@
+-- XML in the Lua API and in files (doc/sql.md#xml, doc/lua-api.md#values): its text, in both; and
+-- the limits of what is read (xmlparse.lua).
+local flatql = require("flatql")
+local helpers = require("spec.helpers")
+local parse = require("flatql.xmlparse")
+local write = require("flatql.xmlwrite")
+
+local NULL = flatql.NULL
+
+local function one(db, sql, params)
+  local row = db:rows(sql, params)()
+  local v = {}
+  for i = 1, #getmetatable(row).values do
+    v[i] = row[i]
+  end
+  return v, row
+end
+
+local function with_dir(fn)
+  local dir = helpers.tmpdir()
+  fn(dir)
+  helpers.rmdir(dir)
+end
+
+local function file(path, text)
+  local f = assert(io.open(path, text and "wb" or "rb"))
+  local had = text and f:write(text) or f:read("*a")
+  f:close()
+  return had
+end
+
+local function message(...)
+  local ok, e = pcall(...)
+  assert.is_false(ok)
+  return type(e) == "table" and e.message or e
+end
+
+describe("XML in Lua", function()
+  it("is its text, as it was written", function()
+    local db = assert(flatql.open(":memory:"))
+    local v, row = one(db, "SELECT XMLPARSE(DOCUMENT '<a ><b/></a >'), CAST(NULL AS XML)")
+    assert.same({ "<a ><b/></a >", NULL }, v)
+    assert.equal("xml", flatql.typeof(row, 1))
+    v = one(db, "SELECT ARRAY[XMLPARSE(CONTENT 'x'), NULL], ROW(XMLPARSE(CONTENT '<y/>'), 1)")
+    assert.same({ "x", NULL }, v[1])
+    db:close()
+  end)
+
+  it("is given as a text or, in any encoding, as bytes", function()
+    local db = assert(flatql.open(":memory:"))
+    local utf16 = "\255\254<\0a\0>\0\233\0<\0/\0a\0>\0"
+    local v = one(
+      db,
+      "SELECT CAST(? AS XML), XMLPARSE(DOCUMENT ?), XMLPARSE(DOCUMENT ?), ? IS DOCUMENT",
+      { "<a/>", "<b/>", flatql.blob(utf16), NULL }
+    )
+    assert.same({ "<a/>", "<b/>", "<a>\195\169</a>", NULL }, v)
+    db:close()
+  end)
+
+  it("is stored from a text that is well-formed", function()
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec("CREATE TABLE t (id INTEGER, x XML)"))
+    assert(db:exec("INSERT INTO t VALUES (?, ?)", { 1, "<a/>" }))
+    local ok, e = db:exec("INSERT INTO t VALUES (?, ?)", { 2, "<a>" })
+    assert.is_nil(ok)
+    assert.equal("2200N", (e or {}).sqlstate)
+    ok, e = db:exec("INSERT INTO t VALUES (?, ?)", { 2, 5 })
+    assert.is_nil(ok)
+    assert.equal("42804", (e or {}).sqlstate)
+    db:close()
+  end)
+
+  it("is read by the XML option of its own connection", function()
+    local a, b = assert(flatql.open(":memory:")), assert(flatql.open(":memory:"))
+    assert(a:exec("SET XML OPTION DOCUMENT"))
+    assert.same({ "x" }, (one(b, "SELECT CAST('x' AS XML)")))
+    assert.matches("invalid XML document", message(one, a, "SELECT CAST('x' AS XML)"))
+    assert.same({ "x" }, (one(b, "SELECT CAST('x' AS XML)")))
+    a:close()
+    b:close()
+  end)
+end)
+
+describe("XML in files", function()
+  for _, format in ipairs({ "json", "yaml", "csv" }) do
+    it("is a string in " .. format, function()
+      with_dir(function(dir)
+        local db = assert(flatql.open(dir))
+        local columns = "id INTEGER PRIMARY KEY, x XML, a XML ARRAY"
+        assert(db:exec(("CREATE TABLE t (%s) USING %s"):format(columns, format)))
+        assert(db:exec("INSERT INTO t VALUES (1, '<a b=\"1\">\n&amp;</a>', ARRAY['<b/>', NULL])"))
+        -- the rows a file has are compared with those to be written
+        assert(db:exec("INSERT INTO t VALUES (2, 'x', NULL), (3, NULL, NULL)"))
+        assert(db:exec("UPDATE t SET x = '<c/>' WHERE id = 2"))
+        db:close()
+        db = assert(flatql.open(dir))
+        assert.same(
+          { '<a b="1">\n&amp;</a>', 1, 1 },
+          (one(db, "SELECT x, x IS DOCUMENT, a[1] IS DOCUMENT FROM t WHERE id = 1"))
+        )
+        assert.same({ "<c/>", NULL }, (one(db, "SELECT x, a FROM t WHERE id = 2")))
+        assert.same({ NULL }, (one(db, "SELECT x FROM t WHERE id = 3")))
+        db:close()
+      end)
+    end)
+  end
+
+  it("is read whatever it is, and an error where it is used as XML", function()
+    with_dir(function(dir)
+      local db = assert(flatql.open(dir))
+      assert(db:exec("CREATE TABLE t (id INTEGER, x XML) USING yaml"))
+      db:close()
+      file(dir .. "/t.yaml", "- id: 1\n  x: <a>\n- id: 2\n  x: <b/>\n")
+      db = assert(flatql.open(dir))
+      assert.same({ "<a>" }, (one(db, "SELECT x FROM t WHERE id = 1")))
+      assert(db:exec("UPDATE t SET id = 3 WHERE id = 1"))
+      assert.same({ 1 }, (one(db, "SELECT x IS DOCUMENT FROM t WHERE id = 2")))
+      assert.matches("invalid XML", message(one, db, "SELECT x IS DOCUMENT FROM t WHERE id = 3"))
+      db:close()
+      assert.equal("- id: 3\n  x: <a>\n- id: 2\n  x: <b/>\n", file(dir .. "/t.yaml"))
+    end)
+  end)
+end)
+
+describe("reading XML", function()
+  local function text(s, o)
+    return write.write({ parse.parse(s, o or {}) })
+  end
+
+  it("replaces the entities of an internal DTD and adds its defaults", function()
+    local dtd = '<!DOCTYPE a [<!ENTITY e "<b>1</b>&#38;amp;">'
+      .. '<!ATTLIST a k CDATA "v" n NMTOKEN #IMPLIED>]>'
+    local doc = parse.parse(dtd .. '<a n="  q  ">&e;</a>', {})
+    assert.equal('<a n="q" k="v"><b>1</b>&amp;</a>', write.write({ doc.children[1] }))
+  end)
+
+  it("makes line ends one character, and writes what would be read otherwise", function()
+    assert.equal("<a>\nb&#13;</a>", text("<a>\r\nb&#13;</a>"))
+    assert.equal('<a x="&#9;&lt;&quot;"/>', text("<a x='&#9;&lt;\"'/>"))
+    assert.equal("<a>&lt;&amp;&gt;</a>", text("<a><![CDATA[<&>]]></a>"))
+  end)
+
+  it("ends where entities would grow without end", function()
+    local dtd = { '<!DOCTYPE a [<!ENTITY e0 "aaaaaaaaaa">' }
+    for i = 1, 9 do
+      dtd[#dtd + 1] = ('<!ENTITY e%d "%s">'):format(i, ("&e" .. i - 1 .. ";"):rep(10))
+    end
+    local bomb = table.concat(dtd) .. "]><a>&e9;</a>"
+    assert.matches("invalid XML content", message(parse.parse, bomb, {}))
+  end)
+
+  it("ends at a depth no document has", function()
+    local deep = ("<a>"):rep(100000) .. ("</a>"):rep(100000)
+    assert.matches("invalid XML content", message(parse.parse, deep, {}))
+    assert.equal(1500 * 7, #text(("<a>"):rep(1500) .. "x" .. ("</a>"):rep(1500)) - 1)
+  end)
+
+  it("says the line", function()
+    assert.matches("at line 3$", message(parse.parse, "<a>\n<b>\n</a>", {}))
+  end)
+end)

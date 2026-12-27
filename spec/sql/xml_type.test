@@ -1,0 +1,458 @@
+onlyif flatql
+statement ok
+create table t (id integer primary key, a xml, b xml default '<d/>')
+
+onlyif flatql
+statement error
+insert into t (id, a) values (1, xmlparse(document '<a ><b/></a >')), (2, 'text & <a/>'), (3, null)
+----
+invalid XML content: an & that begins no reference at line 1
+
+onlyif flatql
+statement ok
+insert into t (id, a) values (1, xmlparse(document '<a ><b/></a >')), (2, 'text &amp; <a/>'), (3, null)
+
+onlyif flatql
+query
+select id, a, typeof(a), a is null, b from t order by id
+----
+1,<a ><b/></a >,'xml',0,<d/>
+2,text &amp; <a/>,'xml',0,<d/>
+3,NULL,'null',1,<d/>
+
+onlyif flatql
+statement error
+insert into t (id, a) values (4, 5)
+----
+cannot store INTEGER value in xml column t.a
+
+onlyif flatql
+statement error
+insert into t (id, a) values (4, true)
+----
+cannot store BOOLEAN value in xml column t.a
+
+onlyif flatql
+statement error
+insert into t (id, a) values (4, x'3c')
+----
+cannot store BLOB value in xml column t.a
+
+onlyif flatql
+statement error
+insert into t (id, a) values (4, date '2020-01-01')
+----
+cannot store DATE value in xml column t.a
+
+onlyif flatql
+statement error
+update t set a = '<c>' where id = 1
+----
+invalid XML content: the element "c" has no end at line 1
+
+onlyif flatql
+statement ok
+update t set a = '<c/>', b = a where id = 1
+
+onlyif flatql
+query
+select a, b from t where id = 1
+----
+<c/>,<a ><b/></a >
+
+# XML OPTION: as what text becomes XML (9075-14 16.1).
+onlyif flatql
+statement ok
+set xml option document
+
+onlyif flatql
+statement error
+update t set a = 'text' where id = 1
+----
+invalid XML document: text outside its element at line 1
+
+onlyif flatql
+statement error
+select cast('text' as xml)
+----
+invalid XML document: text outside its element at line 1
+
+onlyif flatql
+statement ok
+set xml option content
+
+onlyif flatql
+query
+select cast('text' as xml), xml '<a/>', cast(xml '<a/>' as varchar(9)), cast(xml '<a/>' as text) || '!'
+----
+text,<a/>,'<a/>','<a/>!'
+
+onlyif flatql
+statement error
+select cast(5 as xml)
+----
+cannot cast type integer to xml
+
+onlyif flatql
+statement error
+select cast(xml '5' as integer)
+----
+cannot cast type xml to integer
+
+onlyif flatql
+statement error
+select xml '5' + 1
+----
+cannot cast type xml to numeric
+
+onlyif flatql
+statement error
+select -xml '5'
+----
+cannot cast type xml to numeric
+
+onlyif flatql
+statement error
+select abs(xml '5')
+----
+cannot cast type xml to double precision
+
+onlyif flatql
+statement error
+select sum(a) from t
+----
+cannot cast type xml to numeric
+
+onlyif flatql
+statement error
+select id from t where a
+----
+cannot cast type xml to boolean
+
+# XML values are not compared, ordered or grouped (4.2.4).
+onlyif flatql
+statement error
+select id from t where a = a
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select id from t where a = '<a/>'
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select id from t where a < b
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select id from t where a in ('x')
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select id from t where a in (select a from t)
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select id from t where a between 'a' and 'b'
+----
+BETWEEN cannot be used with type xml
+
+onlyif flatql
+statement error
+select id from t where a is distinct from b
+----
+values of type xml cannot be compared
+
+onlyif flatql
+query
+select a is null, a is not null from t order by id
+----
+0,1
+0,1
+1,0
+
+onlyif flatql
+statement error
+select case a when 'x' then 1 end from t
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select nullif(xml 'a', xml 'a')
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select greatest(xml 'a', xml 'b')
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select id from t order by a
+----
+ORDER BY cannot be used with type xml
+
+onlyif flatql
+statement error
+select a from t group by a
+----
+GROUP BY cannot be used with type xml
+
+onlyif flatql
+statement error
+select distinct a from t
+----
+DISTINCT cannot be used with type xml
+
+onlyif flatql
+statement error
+select count(distinct a) from t
+----
+DISTINCT cannot be used with type xml
+
+onlyif flatql
+statement error
+select min(a) from t
+----
+min() cannot be used with type xml
+
+onlyif flatql
+statement error
+select a from t union select a from t
+----
+UNION cannot be used with type xml
+
+onlyif flatql
+statement error
+select a from t except select a from t
+----
+EXCEPT cannot be used with type xml
+
+onlyif flatql
+statement error
+select count(*) over (partition by a) from t
+----
+PARTITION BY cannot be used with type xml
+
+onlyif flatql
+statement error
+select count(*) over (order by a) from t
+----
+ORDER BY cannot be used with type xml
+
+onlyif flatql
+statement error
+select t.id from t join t as u on t.a = u.a
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select t.id from t join t as u using (a)
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select row(1, a) = row(1, a) from t
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+create index i on t (a)
+----
+an index cannot be used with type xml
+
+onlyif flatql
+statement error
+create table u (a xml primary key)
+----
+PRIMARY KEY cannot be used with type xml
+
+onlyif flatql
+statement error
+create table u (a xml unique)
+----
+UNIQUE cannot be used with type xml
+
+onlyif flatql
+statement error
+create table u (a xml references t)
+----
+FOREIGN KEY cannot be used with type xml
+
+onlyif flatql
+statement error
+create table u (a xml array unique)
+----
+UNIQUE cannot be used with type xml
+
+onlyif flatql
+statement error
+create table u (r row(x xml, y integer) unique)
+----
+UNIQUE cannot be used with type xml
+
+onlyif flatql
+query
+select count(a), count(*) from t
+----
+2,3
+
+onlyif flatql
+query
+select cast(a as varchar(20)) from t where a is not null order by cast(a as varchar(20))
+----
+'<c/>'
+'text &amp; <a/>'
+
+onlyif flatql
+query
+select a from t where id = 3 union all select xml 'x' union all select '<y/>'
+----
+NULL
+x
+'<y/>'
+
+onlyif flatql
+query
+select a from t where id = 2 union all select 1
+----
+text &amp; <a/>
+1
+
+onlyif flatql
+query
+select coalesce(a, xml '<none/>'), case when a is document then a else '<no/>' end from t order by id
+----
+<c/>,<c/>
+text &amp; <a/>,'<no/>'
+<none/>,'<no/>'
+
+onlyif flatql
+statement ok
+create index j on t (cast(a as text))
+
+onlyif flatql
+statement ok
+drop index j
+
+onlyif flatql
+statement ok
+delete from t where a is not document
+
+onlyif flatql
+query
+select id from t order by id
+----
+1
+3
+
+# ALTER COLUMN TYPE (X410)
+onlyif flatql
+statement ok
+create table c (id integer, a xml, s varchar(20))
+
+onlyif flatql
+statement ok
+insert into c values (1, '<a/>', '<s/>')
+
+onlyif flatql
+statement error
+alter table c alter column id set data type xml
+----
+cannot store INTEGER value in xml column c.id
+
+onlyif flatql
+statement ok
+alter table c alter column s set data type xml
+
+onlyif flatql
+statement ok
+alter table c alter column a set data type varchar(20)
+
+onlyif flatql
+query
+select a, s, typeof(a), typeof(s) from c
+----
+'<a/>',<s/>,'text','xml'
+
+onlyif flatql
+statement ok
+alter table c alter column id set data type xml using xmlparse(content cast(id as varchar(9)))
+
+onlyif flatql
+statement ok
+insert into c values ('', 'x', 'y')
+
+onlyif flatql
+statement ok
+update c set a = '<a'
+
+onlyif flatql
+statement error
+alter table c alter column a set data type xml
+----
+invalid XML content: the tag of "a" is not closed at line 1
+
+onlyif flatql
+query
+select id, s from c
+----
+1,<s/>
+,y
+
+# In INFORMATION_SCHEMA and descriptors, whose code is 137 (17.1).
+onlyif flatql
+statement ok
+create view v as select a, a is document as d, xmlparse(content 'x') as p, xmlserialize(content a as varchar(20)) as s from t
+
+onlyif flatql
+query
+select * from v
+----
+<c/>,1,x,'<c/>'
+NULL,NULL,x,NULL
+
+onlyif flatql
+query
+select column_name, data_type from information_schema.columns where table_name in ('t', 'v') order by table_name, ordinal_position
+----
+'id','integer'
+'a','xml'
+'b','xml'
+'a','xml'
+'d',NULL
+'p','xml'
+'s','text'
+
+onlyif flatql
+statement ok
+allocate descriptor 'd'
+
+onlyif flatql
+statement ok
+prepare p from 'select a from t where id = ?'
+
+onlyif flatql
+statement ok
+describe output p using descriptor 'd'
+
+onlyif flatql
+query
+get descriptor 'd' value 1 v1 = type
+----
+137

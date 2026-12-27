@@ -545,8 +545,15 @@ end
 local TEXTS = { CHAR = "text", VARCHAR = "text", CLOB = "text", TEXT = "text" }
 local NUMBERS = { integer = true, real = true, decimal = true, decfloat = true }
 -- (Lua and a program have no other values for these than their texts.)
-local OF_TEXT =
-  { DATE = true, TIME = true, TIMETZ = true, TIMESTAMP = true, TIMESTAMPTZ = true, JSON = true }
+local OF_TEXT = {
+  DATE = true,
+  TIME = true,
+  TIMETZ = true,
+  TIMESTAMP = true,
+  TIMESTAMPTZ = true,
+  JSON = true,
+  XML = true,
+}
 
 -- Whether a value may be given to a parameter of a predefined type (20.10 GR 6 c iii).
 local function compatible(v, t)

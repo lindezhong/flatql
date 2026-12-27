@@ -57,6 +57,7 @@ local AFFINITY = {
   MULTISET = "multiset",
   ROW = "row",
   OBJECT = "object",
+  XML = "xml",
 }
 local DATETIME_AFF = {
   date = true,
@@ -89,7 +90,9 @@ local COMPARISON =
   { ["="] = true, ["!="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true }
 
 local function compare_affinity(a, b)
-  if a == "row" or b == "row" then
+  if a == "xml" or b == "xml" then
+    T.no_xml()
+  elseif a == "row" or b == "row" then
     return "row" -- (its fields compare as they are; a text beside one is read as its type)
   elseif a == "object" or b == "object" then
     return "object"
@@ -1206,6 +1209,9 @@ end
 -- Values that are ordered or grouped by what: no multisets, nor arrays of them (9075-2 9.12 SR 3,
 -- 9.14 SR 3). x: the expression e compiled.
 local function groupable(e, x, cx, what)
+  if x.aff == "xml" or T.xml and T.has_xml(overload.plain(cx.session, overload.type_of(e, cx))) then
+    T.no_xml(what)
+  end
   if T.multisets then
     local t = overload.plain(cx.session, overload.type_of(e, cx))
     if x.aff == "multiset" or t and (t .. " "):find(" MULTISET ", 1, true) then
@@ -1219,6 +1225,11 @@ end
 
 -- The same for the columns of a query (its plan's cols).
 local function groupable_columns(session, cols, n, what)
+  for i = 1, T.xml and n or 0 do
+    if cols[i] and T.has_xml(overload.plain(session, overload.of_column(session, cols[i]))) then
+      T.no_xml(what)
+    end
+  end
   for i = 1, (require("flatql.rowvalue").orderings or T.refs) and n or 0 do
     require("flatql.ordering").group(cols[i] and overload.of_column(session, cols[i]), what)
   end
@@ -3615,7 +3626,9 @@ local function compile_node(e, cx)
       return vector_compare(want and "is" or "is not", ls, rs)
     end
     l, r = typed_const(l, r), typed_const(r, l)
-    local aff, coll = compare_affinity(l.aff, r.aff), cmpfn(collation(l, r))
+    local null_test = isnull and not e.distinct_from and l.aff == "xml"
+    local aff = not null_test and compare_affinity(l.aff, r.aff) or nil
+    local coll = cmpfn(collation(l, r))
     local lf, rf = l.f, r.f
     local want = not e.negated
     if e.distinct_from then
@@ -3701,7 +3714,9 @@ local function compile_node(e, cx)
       return compile(both, cx)
     end
     local x, lo, hi = compile(e.expr, cx), compile(e.low, cx), compile(e.high, cx)
-    if x.aff == "multiset" then
+    if x.aff == "xml" then
+      T.no_xml("BETWEEN")
+    elseif x.aff == "multiset" then
       T.no_multiset("BETWEEN")
     end
     array_order(cx, x)
@@ -5374,6 +5389,7 @@ local AFF_NAME = {
   multiset = "MULTISET",
   row = "ROW",
   object = "OBJECT",
+  xml = "XML",
 }
 -- quals: the tables of the columns of joins in parentheses (their select's quals), whose
 -- names stay as they are (select.c:6716, SF_NestedFrom), each found by its table.

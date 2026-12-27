@@ -1,0 +1,353 @@
+# XML in routines, arrays, multisets, rows, distinct and structured types, domains, triggers.
+onlyif flatql
+statement ok
+create table t (id integer primary key, a xml)
+
+onlyif flatql
+statement ok
+create function wrapped (x xml) returns varchar(50) return '[' || xmlserialize(content x as varchar(40)) || ']'
+
+onlyif flatql
+statement ok
+create function parsed (s varchar(50)) returns xml return xmlparse(content s)
+
+onlyif flatql
+query
+select wrapped(xml '<a/>'), wrapped(parsed('<b/>')), parsed('x') is document
+----
+'[<a/>]','[<b/>]',0
+
+onlyif flatql
+statement error
+select wrapped(5)
+----
+cannot cast type integer to xml
+
+onlyif flatql
+statement error
+select parsed('<')
+----
+invalid XML content: a < that begins no tag at line 1
+
+onlyif flatql
+statement ok
+create function kind (x xml) returns varchar(9) return 'xml'
+
+onlyif flatql
+statement ok
+create function kind (x varchar(9)) returns varchar(9) return 'text'
+
+onlyif flatql
+statement ok
+create function kind (x integer) returns varchar(9) return 'integer'
+
+onlyif flatql
+query
+select kind(xml 'a'), kind('a'), kind(1)
+----
+'xml','text','integer'
+
+onlyif flatql
+statement ok
+create procedure put (n integer, x xml) begin atomic insert into t values (n, x); end
+
+onlyif flatql
+statement ok
+call put(1, xmlparse(document '<p/>'))
+
+onlyif flatql
+query
+select * from t
+----
+1,<p/>
+
+onlyif flatql
+statement ok
+create trigger tr after insert on t referencing new as n for each row when (n.a is not document) insert into t values (n.id + 100, '<t/>')
+
+onlyif flatql
+statement ok
+call put(2, 'x')
+
+onlyif flatql
+query
+select * from t order by id
+----
+1,<p/>
+2,x
+102,<t/>
+
+# Arrays (X011), multisets (X012), rows (X015)
+onlyif flatql
+statement ok
+create table c (a xml array[2], m xml multiset, r row(x xml, y integer))
+
+onlyif flatql
+statement ok
+insert into c values (array['<a/>', null], multiset['<a/>', 'b'], row('<r/>', 1))
+
+onlyif flatql
+statement error
+insert into c values (array['<a'], null, null)
+----
+invalid XML content: the tag of "a" is not closed at line 1
+
+onlyif flatql
+statement error
+insert into c values (null, multiset['<a'], null)
+----
+invalid XML content: the tag of "a" is not closed at line 1
+
+onlyif flatql
+statement error
+insert into c values (null, null, row('<a', 1))
+----
+invalid XML content: the tag of "a" is not closed at line 1
+
+onlyif flatql
+query
+select a, a[1], a[1] is document, m, c.r.x, c.r.x is document from c
+----
+["<a/>",null],<a/>,1,["<a/>","b"],<r/>,1
+
+onlyif flatql
+query
+select a || a, m multiset union all m, cardinality(m) from c
+----
+["<a/>",null,"<a/>",null],["<a/>","b","<a/>","b"],2
+
+onlyif flatql
+query
+select x, x is document from c, unnest(a) as u (x)
+----
+<a/>,1
+NULL,NULL
+
+onlyif flatql
+statement error
+select a = a from c
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select 'b' member of m from c
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select set(m) from c
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select m from c order by m
+----
+ORDER BY cannot be used with type xml
+
+onlyif flatql
+statement error
+select a from c order by a
+----
+ORDER BY cannot be used with type xml
+
+onlyif flatql
+query
+select array_agg(a) from t
+----
+["<p/>","x","<t/>"]
+
+onlyif flatql
+query
+select collect(a) from t
+----
+["<p/>","x","<t/>"]
+
+# Distinct types (X013)
+onlyif flatql
+statement ok
+create type doc as xml final
+
+onlyif flatql
+statement ok
+create table d (id integer, x doc)
+
+onlyif flatql
+statement ok
+insert into d values (1, doc(xml '<a/>'))
+
+onlyif flatql
+statement ok
+insert into d values (2, xml '<a/>')
+
+onlyif flatql
+query
+select x, xml(x) is document, cast(x as xml) from d
+----
+<a/>,1,<a/>
+<a/>,1,<a/>
+
+onlyif flatql
+statement error
+select id from d where x = x
+----
+values of type xml cannot be compared
+
+onlyif flatql
+statement error
+select id from d order by x
+----
+ORDER BY cannot be used with type xml
+
+# Structured types (X014)
+onlyif flatql
+statement ok
+create type page as (n integer, x xml) not final
+
+onlyif flatql
+statement ok
+create table s (p page, q xml)
+
+onlyif flatql
+statement ok
+insert into s values (page().n(1).x(xmlparse(document '<p/>')), null)
+
+onlyif flatql
+query
+select s.p.n(), s.p.x(), s.p.x() is document from s
+----
+1,<p/>,1
+
+onlyif flatql
+statement ok
+create table pages of page
+
+onlyif flatql
+statement ok
+insert into pages values (1, '<p/>'), (2, 'q')
+
+onlyif flatql
+query
+select n, x from pages where x is document
+----
+1,<p/>
+
+# Domains
+onlyif flatql
+statement ok
+create domain element as xml check (value is document)
+
+onlyif flatql
+statement ok
+create table e (x element)
+
+onlyif flatql
+statement ok
+insert into e values ('<a/>')
+
+onlyif flatql
+statement error
+insert into e values ('a')
+----
+value for domain element violates check constraint "element_check"
+
+onlyif flatql
+statement error
+select cast('a' as element)
+----
+value for domain element violates check constraint "element_check"
+
+onlyif flatql
+query
+select x from e
+----
+<a/>
+
+# RENAME reaches the arguments.
+onlyif flatql
+statement ok
+create view v as select id, a is document as d, xmlserialize(document a as varchar(20) indent) as s, xmlparse(document '<i> <j/></i>' strip whitespace) as p from t where id = 1
+
+onlyif flatql
+statement ok
+alter table t rename column a to b
+
+onlyif flatql
+query
+select view_definition from information_schema.views where table_name = 'v'
+----
+'select id, b is document as d, xmlserialize(document b as varchar(20) indent) as s, xmlparse(document ''<i> <j/></i>'' strip whitespace) as p from t where id = 1'
+
+onlyif flatql
+query
+select id, d, s, p from v
+----
+1,1,'<p/>',<i><j/></i>
+
+onlyif flatql
+statement ok
+drop table t cascade
+
+# Views, MERGE
+onlyif flatql
+statement ok
+create table t (id integer primary key, a xml)
+
+onlyif flatql
+statement ok
+insert into t values (1, '<a/>'), (2, 'x')
+
+onlyif flatql
+statement ok
+create view w as select id, a from t where a is document with check option
+
+onlyif flatql
+statement error
+insert into w values (3, 'y')
+----
+new row violates check option for view "w"
+
+onlyif flatql
+statement ok
+update w set a = '<b/>'
+
+onlyif flatql
+statement ok
+merge into t using (values (2, xml '<m/>'), (4, xml '<n/>')) as s (i, x) on t.id = s.i when matched then update set a = x when not matched then insert values (i, x)
+
+onlyif flatql
+query
+select * from t order by id
+----
+1,<b/>
+2,<m/>
+4,<n/>
+
+onlyif flatql
+query
+with recursive r (n, x) as (values (1, xml '<a/>') union all select n + 1, x from r where n < 3) select n, x from r
+----
+1,<a/>
+2,<a/>
+3,<a/>
+
+onlyif flatql
+statement error
+with recursive r (x) as (values (xml '<a/>') union select x from r) select x from r
+----
+UNION cannot be used with type xml
+
+# In JSON and as text XML is a string.
+onlyif flatql
+query
+select json_array(a), json_object('k' value a) from t where id = 1
+----
+'["<b/>"]','{"k":"<b/>"}'
+
+onlyif flatql
+query
+select cast(row(1, a) as varchar(50)), cast(array[a] as varchar(50)) from t where id = 1
+----
+'{"f1":1,"f2":"<b/>"}','["<b/>"]'

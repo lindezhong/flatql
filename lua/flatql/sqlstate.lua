@@ -289,6 +289,13 @@ local RULES = {
     { "^parameter .- is given twice$", "42883" },
     { " has no parameter ", "42883" },
     { "^cannot cast type ", "42846" },
+    { "^cannot cast XMLSERIALIZE result to ", "42846" },
+    { "^invalid XML document", "2200M" }, -- 9075-14's
+    { "^invalid XML content", "2200N" },
+    { "^not an XML document$", "2200L" },
+    { "^XQuery serialization error", "2200W" },
+    { " cannot be used with type xml$", "42883" },
+    { "^values of type xml cannot be compared$", "42883" },
     { "^cannot subscript type ", "42804" },
     { "^cannot determine type of empty ", "42P18" },
     { "^collation mismatch between ", "42P21" },

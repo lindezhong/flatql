@@ -1,4 +1,4 @@
-# SQL/XML's features X (ISO/IEC 9075-14). flatql has no SQL/XML. The xml type's values are
+# SQL/XML's features X (ISO/IEC 9075-14). The xml type's values are
 # compared as XMLSERIALIZE writes them. Names are quoted: PostgreSQL's identifiers fold to
 # lower case, the standard's to upper case.
 # "By hand" is what PostgreSQL has not: the results are written from the text of the public
@@ -10,13 +10,9 @@ feature X010
 statement ok
 create table t (id integer, a xml)
 
-# no SQL/XML
-xfail flatql
 statement ok
 insert into t values (1, xmlparse(content '<a>b</a>' preserve whitespace)), (2, xmlparse(content 'text' preserve whitespace)), (3, null)
 
-# no SQL/XML
-xfail flatql
 query rowsort
 select id, xmlserialize(content a as varchar(50)), a is null from t
 ----
@@ -24,22 +20,16 @@ select id, xmlserialize(content a as varchar(50)), a is null from t
 2,'text',FALSE
 3,NULL,TRUE
 
-# no SQL/XML
-xfail flatql
 statement error
 insert into t values (4, 5)
 ----
 42804
 
-# no SQL/XML
-xfail flatql
 statement error
 select * from t where a = a
 ----
 42883
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content cast(a as xml) as varchar(50)) from t where id = 1
 ----
@@ -49,20 +39,14 @@ feature X011
 statement ok
 create table t (id integer, a xml array[3])
 
-# no SQL/XML
-xfail flatql
 statement ok
 insert into t values (1, array[xmlparse(content '<a>1</a>' preserve whitespace), xmlparse(content '<b>2</b>' preserve whitespace)])
 
-# no SQL/XML
-xfail flatql
 query
 select cardinality(a), xmlserialize(content a[2] as varchar(50)) from t
 ----
 2,'<b>2</b>'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content x as varchar(50)) from t, unnest(a) as u (x)
 ----
@@ -70,9 +54,8 @@ select xmlserialize(content x as varchar(50)) from t, unnest(a) as u (x)
 '<b>2</b>'
 
 feature X012
-# by hand: 9075-14, 6.1; no SQL/XML
+# by hand: 9075-14, 6.1
 skipif postgresql
-xfail flatql
 query
 select cardinality(multiset[xmlparse(content '<a>1</a>' preserve whitespace), xmlparse(content 'b' preserve whitespace)])
 ----
@@ -83,24 +66,21 @@ skipif postgresql
 statement ok
 create table t (id integer, a xml multiset)
 
-# by hand: 9075-14, 6.1; no SQL/XML
+# by hand: 9075-14, 6.1
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (1, multiset[xmlparse(content '<a>1</a>' preserve whitespace)])
 
-# by hand: 9075-14, 6.1; no SQL/XML
+# by hand: 9075-14, 6.1
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content element(a) as varchar(50)) from t
 ----
 '<a>1</a>'
 
 feature X013
-# by hand: 9075-14, 12.6; no SQL/XML
+# by hand: 9075-14, 12.6
 skipif postgresql
-xfail flatql
 statement ok
 create type doc as xml final
 
@@ -109,9 +89,8 @@ skipif postgresql
 statement ok
 create table t (id integer, a doc)
 
-# by hand: 9075-14, 12.6; no SQL/XML
+# by hand: 9075-14, 12.6
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (1, doc(xmlparse(content '<a>1</a>' preserve whitespace)))
 
@@ -125,21 +104,15 @@ select xmlserialize(content xmlelement(name "r", a) as varchar(200)) from t
 
 feature X014
 # PostgreSQL's structured types are its composite types: ROW is their constructor
-# no SQL/XML
-xfail flatql
 statement ok
 create type ty as (id integer, doc xml)
 
 statement ok
 create table t (c ty)
 
-# no SQL/XML
-xfail flatql
 statement ok
 insert into t values (row(1, xmlparse(document '<a>b</a>' preserve whitespace)))
 
-# no SQL/XML
-xfail flatql
 query
 select (c).id, xmlserialize(document (c).doc as varchar(50)) from t
 ----
@@ -151,15 +124,13 @@ skipif postgresql
 statement ok
 create table t (r row(id integer, doc xml))
 
-# by hand: 9075-14, 6.2; no SQL/XML
+# by hand: 9075-14, 6.2
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (row(1, xmlparse(content '<a>1</a>' preserve whitespace)))
 
-# by hand: 9075-14, 6.2; no SQL/XML
+# by hand: 9075-14, 6.2
 skipif postgresql
-xfail flatql
 query
 select t.r.id, xmlserialize(content t.r.doc as varchar(50)) from t
 ----
@@ -967,82 +938,62 @@ select position('base64Binary' in xmlserialize(content schema_to_xmlschema('s', 
 FALSE,TRUE
 
 feature X060
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlparse(content '<a>b</a>' preserve whitespace) as varchar(50)), xmlserialize(content xmlparse(content 'x<a>b</a>  y' preserve whitespace) as varchar(50)), xmlserialize(content xmlparse(content '' preserve whitespace) as varchar(50))
 ----
 '<a>b</a>','x<a>b</a>  y',''
 
-# no SQL/XML
-xfail flatql
 query
 select xmlparse(content null preserve whitespace) is null
 ----
 TRUE
 
-# no SQL/XML
-xfail flatql
 statement error
 select xmlparse(content '<a>b' preserve whitespace)
 ----
 2200N
 
-# no SQL/XML
-xfail flatql
 statement error
 select xmlparse(content 'a & b' preserve whitespace)
 ----
 2200N
 
 feature X061
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(document xmlparse(document '<a>b</a>' preserve whitespace) as varchar(50)), xmlserialize(document xmlparse(document '<!-- c --><a x="1">b</a>' preserve whitespace) as varchar(50))
 ----
 '<a>b</a>','<!-- c --><a x="1">b</a>'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlparse(document cast(null as varchar(5)) preserve whitespace) is null
 ----
 TRUE
 
-# no SQL/XML
-xfail flatql
 statement error
 select xmlparse(document 'text' preserve whitespace)
 ----
 2200M
 
-# no SQL/XML
-xfail flatql
 statement error
 select xmlparse(document '<a>1</a><b>2</b>' preserve whitespace)
 ----
 2200M
 
-# no SQL/XML
-xfail flatql
 statement error
 select xmlparse(document '<a>b</c>' preserve whitespace)
 ----
 2200M
 
 feature X065
-# by hand: 9075-14, 6.16; no SQL/XML
+# by hand: 9075-14, 6.16
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlparse(content x'783c613e623c2f613e' preserve whitespace) as varchar(200))
 ----
 'x<a>b</a>'
 
-# by hand: 9075-14, 6.16; no SQL/XML
+# by hand: 9075-14, 6.16
 skipif postgresql
-xfail flatql
 query
 select xmlparse(content cast(null as varbinary(5)) preserve whitespace) is null
 ----
@@ -1055,9 +1006,8 @@ select xmlparse(content x'3c613e' preserve whitespace)
 ----
 
 feature X066
-# by hand: 9075-14, 6.16; no SQL/XML
+# by hand: 9075-14, 6.16
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlparse(document x'3c613e623c2f613e' preserve whitespace) as varchar(200))
 ----
@@ -1070,40 +1020,32 @@ select xmlparse(document x'783c613e623c2f613e' preserve whitespace)
 ----
 
 feature X068
-# by hand: 9075-14, 6.8; no SQL/XML
+# by hand: 9075-14, 6.8
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlparse(document '<a>b</a>' preserve whitespace) as blob(100) encoding utf8 with bom excluding xmldeclaration)
 ----
 x'efbbbf3c613e623c2f613e'
 
-# by hand: 9075-14, 6.8; no SQL/XML
+# by hand: 9075-14, 6.8
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlparse(document '<a>b</a>' preserve whitespace) as blob(100) encoding utf8 with no bom excluding xmldeclaration)
 ----
 x'3c613e623c2f613e'
 
 feature X069
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(document xmlparse(document '<a><b>1</b><c><d>2</d></c></a>' preserve whitespace) as varchar(100) indent)
 ----
 unistr('<a>\u000a  <b>1</b>\u000a  <c>\u000a    <d>2</d>\u000a  </c>\u000a</a>')
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(document xmlparse(document '<a><b>1</b></a>' preserve whitespace) as varchar(100) no indent)
 ----
 '<a><b>1</b></a>'
 
 feature X070
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlparse(content 'x<a>b</a>' preserve whitespace) as varchar(20)), xmlserialize(content xmlparse(content '<a>b</a>' preserve whitespace) as char(10)), xmlserialize(content cast(null as xml) as varchar(20))
 ----
@@ -1115,15 +1057,11 @@ select xmlserialize(content xmlparse(content 'x' preserve whitespace) as integer
 42846
 
 feature X071
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(document xmlparse(content '<a>b</a>' preserve whitespace) as varchar(20)), xmlserialize(document cast(null as xml) as varchar(20))
 ----
 '<a>b</a>',NULL
 
-# no SQL/XML
-xfail flatql
 statement error
 select xmlserialize(document xmlparse(content 'x<a>b</a>' preserve whitespace) as varchar(20))
 ----
@@ -1138,26 +1076,23 @@ select upper(xmlserialize(content xmlelement(name "a", 'b') as varchar(20))) || 
 '<A>B</A>!',8
 
 feature X073
-# by hand: 9075-14, 6.8; no SQL/XML
+# by hand: 9075-14, 6.8
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlparse(document '<a>b</a>' preserve whitespace) as blob(100) encoding utf8 with no bom excluding xmldeclaration)
 ----
 x'3c613e623c2f613e'
 
-# by hand: 9075-14, 6.8; no SQL/XML
+# by hand: 9075-14, 6.8
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content cast(null as xml) as blob(100))
 ----
 NULL
 
 feature X074
-# by hand: 9075-14, 6.8; no SQL/XML
+# by hand: 9075-14, 6.8
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(document xmlparse(document '<a>b</a>' preserve whitespace) as blob(100) encoding utf8 with no bom excluding xmldeclaration)
 ----
@@ -1170,26 +1105,23 @@ select xmlserialize(document xmlparse(content 'x<a>b</a>' preserve whitespace) a
 ----
 
 feature X075
-# by hand: 9075-14, 6.8; no SQL/XML
+# by hand: 9075-14, 6.8
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(xmlparse(document '<a>b</a>' preserve whitespace) as blob(100) encoding utf8 with no bom excluding xmldeclaration)
 ----
 x'3c613e623c2f613e'
 
 feature X076
-# by hand: 9075-14, 6.8; no SQL/XML
+# by hand: 9075-14, 6.8
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(document xmlparse(document '<a>b</a>' preserve whitespace) as varchar(100) version '1.0' including xmldeclaration) like '<?xml version=_1.0_%?>%<a>b</a>'
 ----
 TRUE
 
-# by hand: 9075-14, 6.8; no SQL/XML
+# by hand: 9075-14, 6.8
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(document xmlparse(document '<a>b</a>' preserve whitespace) as varchar(100) version '1.0' excluding xmldeclaration)
 ----
@@ -1202,26 +1134,23 @@ select xmlserialize(document xmlparse(document '<a>b</a>' preserve whitespace) a
 ----
 
 feature X077
-# by hand: 9075-14, 6.8; no SQL/XML
+# by hand: 9075-14, 6.8
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlparse(content u&'\00E9' preserve whitespace) as blob(100) encoding utf8 with no bom excluding xmldeclaration)
 ----
 x'c3a9'
 
-# by hand: 9075-14, 6.8; no SQL/XML
+# by hand: 9075-14, 6.8
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlparse(content u&'\00E9' preserve whitespace) as blob(100) encoding utf16 with bom excluding xmldeclaration) in (x'feff00e9', x'fffee900')
 ----
 TRUE
 
 feature X078
-# by hand: 9075-14, 6.8; no SQL/XML
+# by hand: 9075-14, 6.8
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(document xmlparse(document '<a>b</a>' preserve whitespace) as varchar(100) including xmldeclaration) like '<?xml version=%?>%<a>b</a>', xmlserialize(document xmlparse(document '<a>b</a>' preserve whitespace) as varchar(100) excluding xmldeclaration)
 ----
@@ -1407,39 +1336,27 @@ select x.i from xmltable(xmlnamespaces('http://x.y' as "p"), '/p:a/p:b' passing 
 1
 
 feature X090
-# no SQL/XML
-xfail flatql
 query
 select xmlparse(content '<a>b</a>' preserve whitespace) is document, xmlparse(content 'b' preserve whitespace) is document, xmlparse(content '<a>1</a><b>2</b>' preserve whitespace) is document, xmlparse(content 'b' preserve whitespace) is not document
 ----
 TRUE,FALSE,FALSE,TRUE
 
-# no SQL/XML
-xfail flatql
 query
 select cast(null as xml) is document, cast(null as xml) is not document
 ----
 NULL,NULL
 
-# no SQL/XML
-xfail flatql
 statement ok
 create table t (id integer, a xml check (a is document))
 
-# no SQL/XML
-xfail flatql
 statement ok
 insert into t values (1, xmlparse(content '<a>b</a>' preserve whitespace))
 
-# no SQL/XML
-xfail flatql
 statement error
 insert into t values (2, xmlparse(content 'b' preserve whitespace))
 ----
 23514
 
-# no SQL/XML
-xfail flatql
 query
 select id from t where a is document
 ----
@@ -1473,8 +1390,6 @@ TRUE,FALSE,NULL
 statement ok
 create table t (id integer, a xml)
 
-# no SQL/XML
-xfail flatql
 statement ok
 insert into t values (1, xmlparse(document '<a><b>1</b></a>' preserve whitespace)), (2, xmlparse(document '<a><c>1</c></a>' preserve whitespace)), (3, null)
 
@@ -1692,9 +1607,8 @@ skipif postgresql
 statement ok
 create table t (a xml)
 
-# by hand: 9075-14, 8.5; no SQL/XML
+# by hand: 9075-14, 8.5
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace)), (xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="x"/>' preserve whitespace)), (null)
 
@@ -1965,9 +1879,8 @@ select xmlquery('()' returning content null on empty) is null, xmlquery('1' retu
 TRUE,FALSE
 
 feature X211
-# by hand: 9075-14, 10.16; no SQL/XML
+# by hand: 9075-14, 10.16
 skipif postgresql
-xfail flatql
 query
 select xmlparse(document '<?xml version="1.1"?><a>&#1;</a>' preserve whitespace) is document
 ----
@@ -2460,8 +2373,6 @@ feature X304
 statement ok
 create table t (id integer, a xml)
 
-# no SQL/XML
-xfail flatql
 statement ok
 insert into t values (1, xmlparse(document '<r><i>10</i><i>11</i></r>' preserve whitespace)), (2, xmlparse(document '<r><i>20</i></r>' preserve whitespace)), (3, null)
 

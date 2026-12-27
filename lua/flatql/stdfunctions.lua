@@ -603,10 +603,11 @@ regex_function("translate_regex", function(ctx, args)
   return table.concat(out) .. s:sub(copied)
 end)
 
--- SQL/JSON's (sqljson.lua), loaded at their first use.
+-- SQL/JSON's (sqljson.lua) and SQL/XML's (sqlxml.lua), loaded at their first use.
 setmetatable(M, {
   __index = function(_, k)
-    return require("flatql.sqljson")[k]
+    local xml = k:find("^xml") or k == "is_document"
+    return require(xml and "flatql.sqlxml" or "flatql.sqljson")[k]
   end,
 })
 

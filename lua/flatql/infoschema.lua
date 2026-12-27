@@ -354,6 +354,7 @@ local TYPES = {
   BOOLEAN = { "boolean" },
   BOOL = { "boolean" },
   JSON = { "json" },
+  XML = { "xml" },
   DATE = { "date", time = 0 },
   TIME = { "time without time zone", time = 6 },
   ["TIME WITHOUT TIME ZONE"] = { "time without time zone", time = 6 },
