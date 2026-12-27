@@ -3040,6 +3040,7 @@ local function like_columns(session, s)
   local parser = require("flatql.parser")
   local seqmod = require("flatql.sequence")
   local cols, at = {}, 0
+  local target = s.temp and "temp" or s.schema or session.dbs.current
   local function own_until(n)
     while at < n do
       at = at + 1
@@ -3069,6 +3070,8 @@ local function like_columns(session, s)
         local ty = collection_type_of(session, m)
           or m.type and T.affinity(m.type)
           or not m.mixed and AS_TYPE[m.aff]
+        local set = ty == "TEXT" and T.charsets and require("flatql.charset").of_column(session, m)
+        ty = set and ty .. " CHARACTER SET " .. set.name:lower() or ty
         if distinct.any(session) then
           local t = overload.of_column(session, m)
           ty = distinct.declared(session, t, s.schema or session.dbs.current) or ty
@@ -3079,7 +3082,10 @@ local function like_columns(session, s)
     for _, c in ipairs(source) do
       local n = {
         name = c.name,
-        type = c.type,
+        type = T.charsets
+            and c.type
+            and require("flatql.usercharset").liked(session, c.type, sc, target)
+          or c.type,
         notnull = c.notnull == true,
         autoincrement = false,
         unique = false,
@@ -3090,8 +3096,7 @@ local function like_columns(session, s)
         and c.collation ~= "type:char"
         and not (c.domain and c.collation == c.domain.collation)
       then
-        n.collate =
-          collation.declared(session, c, s.temp and "temp" or s.schema or session.dbs.current)
+        n.collate = collation.declared(session, c, target)
       end
       if inc.defaults and c.default_sql and not c.identity then
         n.default_sql = c.default_sql

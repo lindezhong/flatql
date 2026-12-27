@@ -1,0 +1,374 @@
+# Character sets around the rest: tables read from another database, LIKE, renames, TEMP, dynamic
+# SQL's descriptors (the standard's F451, F461, F695 with B031)
+onlyif flatql
+statement ok
+CREATE SCHEMA s CREATE CHARACTER SET own AS GET latin1 COLLATE nocase CREATE TABLE t (a varchar(5) CHARACTER SET own)
+
+onlyif flatql
+statement ok
+CREATE VIEW s.w AS SELECT a, upper(a) AS b FROM t
+
+onlyif flatql
+query
+SELECT table_name, column_name, character_set_schema, character_set_name, collation_name FROM information_schema.columns WHERE table_name IN ('v', 'w')
+----
+'w','a','s','own','nocase'
+'w','b',NULL,NULL,NULL
+
+onlyif flatql
+statement ok
+INSERT INTO s.t VALUES ('é')
+
+onlyif flatql
+query
+SELECT octet_length(a), a = 'É' FROM s.t
+----
+1,0
+
+onlyif flatql
+query
+SELECT octet_length(a), octet_length(b) FROM s.w
+----
+1,1
+
+onlyif flatql
+statement ok
+DROP SCHEMA s CASCADE
+
+# LIKE: the same set of its database
+onlyif flatql
+statement ok
+CREATE SCHEMA s CREATE CHARACTER SET own AS GET latin1 COLLATE nocase CREATE TABLE t (a varchar(5) CHARACTER SET own, b text CHARACTER SET own ARRAY)
+
+onlyif flatql
+query
+SELECT tbl_name, name, type FROM flatql.columns
+----
+'t','a','varchar(5) CHARACTER SET own'
+'t','b','text CHARACTER SET own ARRAY'
+
+onlyif flatql
+statement ok
+CREATE TABLE like_t (LIKE s.t)
+
+onlyif flatql
+query
+SELECT tbl_name, name, type FROM flatql.columns
+----
+'t','a','varchar(5) CHARACTER SET own'
+'t','b','text CHARACTER SET own ARRAY'
+'like_t','a','varchar(5) CHARACTER SET s.own'
+'like_t','b','text CHARACTER SET s.own ARRAY'
+
+onlyif flatql
+statement error
+INSERT INTO like_t (a) VALUES ('中')
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement ok
+CREATE VIEW s.v AS SELECT a FROM t
+
+onlyif flatql
+statement ok
+CREATE TABLE like_v (LIKE s.v)
+
+onlyif flatql
+statement ok
+CREATE TABLE as_v AS SELECT * FROM s.v
+
+onlyif flatql
+query
+SELECT tbl_name, name, type FROM flatql.columns WHERE tbl_name LIKE '%v'
+----
+'like_v','a','TEXT CHARACTER SET latin1'
+'as_v','a','TEXT CHARACTER SET latin1'
+
+onlyif flatql
+query
+SELECT table_schema, table_name, column_name, character_set_schema, character_set_name, collation_name FROM information_schema.columns WHERE table_name IN ('like_t', 'v')
+----
+'main','like_t','a','s','own','nocase'
+'main','like_t','b',NULL,NULL,NULL
+'s','v','a','s','own','nocase'
+
+onlyif flatql
+query
+SELECT a = 'É', a = 'x' FROM like_t
+----
+
+onlyif flatql
+statement error
+DROP CHARACTER SET s.own
+----
+cannot drop character set own because other objects depend on it
+
+onlyif flatql
+query
+SELECT tbl_name, name, type FROM flatql.columns
+----
+'t','a','varchar(5) CHARACTER SET own'
+'t','b','text CHARACTER SET own ARRAY'
+'like_t','a','varchar(5) CHARACTER SET s.own'
+'like_t','b','text CHARACTER SET s.own ARRAY'
+'like_v','a','TEXT CHARACTER SET latin1'
+'as_v','a','TEXT CHARACTER SET latin1'
+
+onlyif flatql
+statement ok
+DROP TABLE like_t
+
+onlyif flatql
+statement ok
+DROP SCHEMA s CASCADE
+
+onlyif flatql
+statement ok
+DROP TABLE like_v
+
+onlyif flatql
+statement ok
+DROP TABLE as_v
+
+# renames, TEMP, a statement prepared
+onlyif flatql
+statement ok
+CREATE CHARACTER SET lab AS GET latin1
+
+onlyif flatql
+statement ok
+CREATE TABLE t (a varchar(5) CHARACTER SET lab, "b c" text)
+
+onlyif flatql
+statement ok
+CREATE VIEW v AS SELECT CAST(a AS text CHARACTER SET lab) AS x, _lab'é' AS y FROM t
+
+onlyif flatql
+statement ok
+ALTER TABLE t RENAME COLUMN a TO lab
+
+onlyif flatql
+statement ok
+ALTER TABLE t RENAME TO lab
+
+onlyif flatql
+query
+SELECT sql FROM flatql.tables WHERE name = 'v'
+----
+'CREATE VIEW v AS SELECT CAST(lab AS text CHARACTER SET lab) AS x, _lab''é'' AS y FROM lab'
+
+onlyif flatql
+query
+SELECT * FROM v
+----
+
+onlyif flatql
+statement ok
+CREATE TABLE chk (a text, CHECK (a <> _lab'x'))
+
+onlyif flatql
+statement error
+DROP CHARACTER SET lab
+----
+cannot drop character set lab because other objects depend on it
+
+onlyif flatql
+query
+SELECT CAST(_lab'x' AS char(3) CHARACTER SET utf32)
+----
+'x  '
+
+onlyif flatql
+statement ok
+CREATE TEMP TABLE tt (a text CHARACTER SET lab)
+
+onlyif flatql
+statement ok
+CREATE TEMP TABLE tl (LIKE lab)
+
+onlyif flatql
+query
+SELECT _utf8'a' || _latin1'b' AS "x", _latin1 'a' FROM (SELECT 1 AS _latin1) AS q
+----
+'ab',1
+
+onlyif flatql
+statement ok
+PREPARE st FROM 'SELECT ? || _lab''é'''
+
+onlyif flatql
+statement ok
+EXECUTE st USING 'a'
+
+onlyif flatql
+statement ok
+DROP TABLE tt
+
+onlyif flatql
+statement ok
+DROP TABLE tl
+
+onlyif flatql
+statement ok
+DROP TABLE chk
+
+# descriptors
+onlyif flatql
+statement ok
+CREATE SCHEMA s CREATE CHARACTER SET own AS GET latin1 CREATE TABLE t (a varchar(5) CHARACTER SET own, b char(3) CHARACTER SET latin1, c text, d varchar(4) CHARACTER SET utf16 ARRAY)
+
+onlyif flatql
+statement ok
+CREATE FUNCTION s.f (x text) RETURNS text RETURN x
+
+onlyif flatql
+statement ok
+CREATE TRANSLATION s.tr FOR latin1 TO own FROM FUNCTION f
+
+onlyif flatql
+statement ok
+ALLOCATE DESCRIPTOR d WITH MAX 20
+
+onlyif flatql
+statement ok
+PREPARE p FROM 'SELECT a, b, c, d, _latin1''abc'', ''abc'', TRANSLATE(c USING s.tr), CONVERT(c USING utf16), upper(b), CAST(c AS varchar(7) CHARACTER SET s.own) FROM s.t'
+
+onlyif flatql
+statement ok
+DESCRIBE p USING DESCRIPTOR d
+
+onlyif flatql
+statement ok
+GET DESCRIPTOR d VALUE 1 t = TYPE, l = LENGTH, o = OCTET_LENGTH, s = CHARACTER_SET_SCHEMA, n = CHARACTER_SET_NAME
+
+onlyif flatql
+statement ok
+GET DESCRIPTOR d VALUE 2 t = TYPE, l = LENGTH, o = OCTET_LENGTH, s = CHARACTER_SET_SCHEMA, n = CHARACTER_SET_NAME
+
+onlyif flatql
+statement ok
+GET DESCRIPTOR d VALUE 3 t = TYPE, l = LENGTH, o = OCTET_LENGTH, s = CHARACTER_SET_SCHEMA, n = CHARACTER_SET_NAME
+
+onlyif flatql
+statement ok
+GET DESCRIPTOR d VALUE 4 t = TYPE, l = LENGTH, o = OCTET_LENGTH, s = CHARACTER_SET_SCHEMA, n = CHARACTER_SET_NAME
+
+onlyif flatql
+statement ok
+GET DESCRIPTOR d VALUE 5 t = TYPE, l = LENGTH, o = OCTET_LENGTH, s = CHARACTER_SET_SCHEMA, n = CHARACTER_SET_NAME
+
+onlyif flatql
+statement ok
+GET DESCRIPTOR d VALUE 6 t = TYPE, l = LENGTH, o = OCTET_LENGTH, s = CHARACTER_SET_SCHEMA, n = CHARACTER_SET_NAME
+
+onlyif flatql
+statement ok
+GET DESCRIPTOR d VALUE 7 t = TYPE, l = LENGTH, o = OCTET_LENGTH, s = CHARACTER_SET_SCHEMA, n = CHARACTER_SET_NAME
+
+onlyif flatql
+statement ok
+GET DESCRIPTOR d VALUE 8 t = TYPE, l = LENGTH, o = OCTET_LENGTH, s = CHARACTER_SET_SCHEMA, n = CHARACTER_SET_NAME
+
+onlyif flatql
+statement ok
+GET DESCRIPTOR d VALUE 9 t = TYPE, l = LENGTH, o = OCTET_LENGTH, s = CHARACTER_SET_SCHEMA, n = CHARACTER_SET_NAME
+
+onlyif flatql
+statement ok
+GET DESCRIPTOR d VALUE 10 t = TYPE, l = LENGTH, o = OCTET_LENGTH, s = CHARACTER_SET_SCHEMA, n = CHARACTER_SET_NAME
+
+onlyif flatql
+statement ok
+PREPARE q FROM 'SELECT octet_length(?), ?'
+
+onlyif flatql
+statement ok
+SET DESCRIPTOR d COUNT = 2
+
+onlyif flatql
+statement ok
+SET DESCRIPTOR d VALUE 1 TYPE = 12, LENGTH = 5, CHARACTER_SET_NAME = 'LATIN1', DATA = 'né'
+
+onlyif flatql
+statement ok
+SET DESCRIPTOR d VALUE 2 TYPE = 12, LENGTH = 5, CHARACTER_SET_SCHEMA = 's', CHARACTER_SET_NAME = 'own', DATA = 'é'
+
+onlyif flatql
+statement ok
+EXECUTE q USING DESCRIPTOR d
+
+onlyif flatql
+statement error
+SET DESCRIPTOR d VALUE 2 TYPE = 12, LENGTH = 5, CHARACTER_SET_NAME = 'LATIN1', DATA = '中'
+----
+error in assignment: DATA is no value of the type of item 2
+
+onlyif flatql
+statement error
+EXECUTE q USING DESCRIPTOR d
+----
+using clause does not match dynamic parameter specifications: item 2 of the descriptor has no DATA
+
+onlyif flatql
+statement error
+SET DESCRIPTOR d VALUE 2 TYPE = 12, LENGTH = 5, CHARACTER_SET_NAME = 'nope', DATA = 'a'
+----
+error in assignment: DATA is no value of the type of item 2
+
+onlyif flatql
+statement error
+EXECUTE q USING DESCRIPTOR d
+----
+using clause does not match dynamic parameter specifications: item 2 of the descriptor has no DATA
+
+# domains of another database
+onlyif flatql
+statement error
+CREATE SCHEMA s CREATE CHARACTER SET own AS GET latin1
+----
+schema "s" already exists
+
+onlyif flatql
+statement ok
+CREATE DOMAIN s.d1 AS text CHARACTER SET latin1
+
+onlyif flatql
+statement ok
+CREATE DOMAIN s.d2 AS varchar(5) CHARACTER SET own
+
+onlyif flatql
+statement ok
+CREATE DOMAIN s.d3 AS d2
+
+onlyif flatql
+statement error
+CREATE TABLE s.t (a d1, b d2, c d3, e varchar(5) CHARACTER SET own)
+----
+table t already exists
+
+onlyif flatql
+statement error
+INSERT INTO s.t VALUES ('é', 'é', 'é', 'é')
+----
+cannot store TEXT value in varchar(4) CHARACTER SET utf16 ARRAY column t.d
+
+onlyif flatql
+statement error
+SELECT octet_length(a), octet_length(b), octet_length(c), octet_length(e) FROM s.t
+----
+no such column: e
+
+onlyif flatql
+statement ok
+CREATE VIEW s.v AS SELECT * FROM t
+
+onlyif flatql
+statement error
+SELECT octet_length(a), octet_length(b), octet_length(c), octet_length(e) FROM s.v
+----
+no such column: e
+
+onlyif flatql
+statement ok
+DROP SCHEMA s CASCADE

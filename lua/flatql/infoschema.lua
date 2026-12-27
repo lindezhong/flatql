@@ -778,7 +778,7 @@ local function schema_in(cx, unit, sc)
     if ref.charset then
       local own = require("flatql.usercharset")
       local row = unit and own.within(unit.catalog, sc, ref.charset)
-      local x = row and { row = row } or not unit and own.find(cx.session, ref.charset)
+      local x = row and { row = row } or own.find(cx.session, ref.charset)
       return x and (row and cx.dbs:name_of(unit, row[1]) or x.schema), x or nil
     end
     local registered = require("flatql.xmlschema")
@@ -967,7 +967,8 @@ function ROWS.columns(cx, emit)
       end
       if T.charsets and c.meta and declared and not dom and T.affinity(declared) == "TEXT" then
         local charset = require("flatql.charset") -- (an expression's)
-        local set = not charset.of_type(declared) and charset.of_column(cx.session, c.meta)
+        local written = select(2, charset.split(declared))
+        local set = not written and charset.of_column(cx.session, c.meta)
         declared = set and declared .. " CHARACTER SET " .. set.name or declared
       end
       put_type(r, declared, schema_in(cx, rel.unit, rel.inner))

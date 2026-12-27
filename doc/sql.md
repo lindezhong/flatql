@@ -1932,8 +1932,10 @@ SELECT OCTET_LENGTH(code), OCTET_LENGTH(note) FROM labels;   -- 2, 3
   a `latin1` column counts UTF-8, `OCTET_LENGTH(code || _latin1'é')` does not.
 - Texts of different character sets compare, by code points unless a collation says otherwise,
   and `||` joins them; the standard leaves that to the implementation.
-- `CREATE TABLE ... AS` and `LIKE` and views keep it. It is no part of a routine's
-  [signature](#overloading): two functions do not differ by it only.
+- `CREATE TABLE ... AS` and `LIKE` and views keep it; of [one of your
+  own](#character-sets-of-your-own) `AS` takes the built-in one it is made from, and `LIKE` too
+  from another directory. It is no part of a routine's [signature](#overloading): two functions do
+  not differ by it only.
 
 PostgreSQL has one encoding for a database, and SQLite `PRAGMA encoding`; neither has the clause,
 nor strings with a character set.
@@ -4920,6 +4922,9 @@ DEALLOCATE DESCRIPTOR o;
 - `TYPE` has the standard's codes, `4` for `integer`, `12` for `varchar`, `40` for `text`, ...;
   below 0 those the standard has none for: `-1` JSON, `-2` `DECFLOAT`, `-3` any value, `-4` an
   extension's type. `PRECISION` of `integer` is in bits, as in `INFORMATION_SCHEMA`.
+- `CHARACTER_SET_SCHEMA` and `CHARACTER_SET_NAME` are those of a text's [character
+  set](#character-sets), `flatql` and `UTF8` without one; put into an item, they are what its `DATA`
+  must be of.
 - `WITH NESTING` lets the item of an array or a multiset be followed by one of its element, with
   `LEVEL` 1, and that of a [row](#rows) (`TYPE` 19) by the `DEGREE` ones of its fields. Those in
   another take and give no `DATA`; without them the array's, multiset's or row's does not either.

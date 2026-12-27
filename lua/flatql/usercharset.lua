@@ -195,6 +195,60 @@ function M.bound(session, written, own, rows)
   return x and not (mine and mine.row == x.row) and x.schema or nil
 end
 
+---The type of a column of a domain, or of one's own character set, as a query of any database reads
+---it: with the database before the domain's or the set's name, where it is not found without.
+---@param session table
+---@param dom table the column's, one of Catalog:domain's
+---@param typename string
+---@return string
+function M.column_type(session, dom, typename)
+  local plain = dom.unnamed and dom.charset and M.in_type(dom.name)
+  if dom.unnamed and not plain then
+    return typename
+  end
+  local row, name = plain and dom.charset.row, plain and C.name or 2
+  for _, d in ipairs(require("flatql.distinct").units(session)) do
+    local found = row and row_of(d.catalog, row[C.schema], row[C.name]) == row
+    if not plain and d.catalog:domain(dom.schema, dom.name) == dom then
+      found, row = true, d.catalog:domain_row(dom.schema, dom.name)
+    end
+    if found and row then
+      local at = session.dbs:name_of(d, row[1])
+      if plain then
+        at = catalog.quote_name(at) .. "." .. catalog.quote_name(row[name])
+        return plain .. " CHARACTER SET " .. at
+      end
+      local seen = require("flatql.domain").of_cast(session, typename)
+      return seen == dom and typename or at .. "." .. row[name]
+    end
+  end
+  return typename
+end
+
+---The type of a column of a table of the database home as LIKE declares it in the database schema:
+---a character set of another directory's database gives way to the built-in one it is made from.
+---@param session table
+---@param typename string
+---@param home string
+---@param schema string
+---@return string
+function M.liked(session, typename, home, schema)
+  local d, sc = session.dbs:unit_of(schema)
+  return (
+    require("flatql.domain").retyped(typename, function(t)
+      local plain, written = M.in_type(t)
+      local x = written and M.find(session, written, home)
+      if not x then
+        return nil
+      elseif x.d ~= d then
+        return plain .. " CHARACTER SET " .. x.row[C.source]
+      end
+      local at = x.sc ~= sc and catalog.quote_name(x.schema) .. "." or ""
+      return plain .. " CHARACTER SET " .. at .. catalog.quote_name(x.row[C.name])
+    end)
+  )
+end
+
 ---A type whose character sets have the databases M.bound tells before their names; nil when none
 ---has.
 ---@param session table

@@ -337,7 +337,7 @@ function of(e, cx)
   elseif k == "element" then
     -- (of a column, a field or a CAST: another array's type has no character set)
     local a = e.expr
-    local name = a.kind == "cast" and a.type
+    local name = a.kind == "cast" and a.type ---@type any
     if a.kind == "column" or a.kind == "colref" or a.kind == "routine_param" then
       local ok, x = pcall(require("flatql.planner").compile, a, cx)
       name = ok and (x.type or x.meta and x.meta.type)

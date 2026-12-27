@@ -142,10 +142,21 @@ local function interval_length(code, lead, fraction)
   return second and (fraction or 6) > 0 and n + 1 + (fraction or 6) or n
 end
 
+-- The database and the row of a character set of one's own, for infoschema.put_type.
+local function finder(session)
+  return function(ref)
+    local own = ref.charset and require("flatql.usercharset").find(session, ref.charset)
+    if own then
+      return own.schema, own
+    end
+    return nil
+  end
+end
+
 -- The fields of a declared type, into an item (20.9 GR 7 d).
-local function put_type(x, declared)
+local function put_type(session, x, declared)
   local r = {}
-  require("flatql.infoschema").put_type(r, declared)
+  require("flatql.infoschema").put_type(r, declared, finder(session))
   local name = r.declared_data_type or r.data_type
   if not name then
     x.TYPE = ANY
@@ -172,8 +183,9 @@ local function put_type(x, declared)
     end
   elseif CHARACTERS[x.TYPE] then
     x.LENGTH, x.OCTET_LENGTH = r.character_maximum_length, r.character_octet_length
-    x.CHARACTER_SET_CATALOG, x.CHARACTER_SET_SCHEMA = OWNER, "flatql"
-    x.CHARACTER_SET_NAME = "UTF8"
+    x.CHARACTER_SET_CATALOG = OWNER
+    x.CHARACTER_SET_SCHEMA = r.character_set_schema or "flatql"
+    x.CHARACTER_SET_NAME = r.character_set_name or "UTF8"
   elseif BYTES[x.TYPE] then
     x.LENGTH, x.OCTET_LENGTH = r.character_maximum_length, r.character_octet_length
   elseif x.TYPE == EXTENSION then
@@ -217,13 +229,22 @@ local function same(list)
   return list[1]
 end
 
+-- A character type of a character set that is not Unicode's.
+local function of_set(declared, set)
+  return set and declared .. " CHARACTER SET " .. set.name or declared
+end
+
 local function of_expression(session, e, cx)
   if e.kind == "collate" and e.expr then
     return of_expression(session, e.expr, cx)
+  elseif e.introduced then -- _latin1'...'
+    local n = math.max(U8.length(e.expr.value), 1)
+    return { declared = ("char(%d) CHARACTER SET %s"):format(n, e.introduced) }
   elseif e.kind == "cast" and e.type then
     return by_name(session, e.type, e.home)
   elseif e.kind == "literal" and type(e.value) == "string" then
-    return { declared = ("char(%d)"):format(math.max(U8.length(e.value), 1)) }
+    local n = math.max(U8.length(e.value), 1)
+    return { declared = of_set(("char(%d)"):format(n), e.charset) }
   elseif e.kind == "literal" and T.is_decimal(e.value) then
     local whole, fraction = e.value.s:match("^%-?0*(%d*)%.?(%d*)$")
     if whole and #whole + #fraction > 0 then
@@ -255,8 +276,15 @@ function describe(session, m)
   if one and (one.declared or one.distinct) then
     return one
   end
-  return #list == 0 and m.ast and of_expression(session, m.ast, m.cx)
+  one = #list == 0 and m.ast and of_expression(session, m.ast, m.cx)
     or by_key(overload.of_column(session, m))
+  if T.charsets and one.declared and T.is_character(one.declared) then
+    local charset = require("flatql.charset")
+    if not select(2, charset.split(one.declared)) then
+      one = { declared = of_set(one.declared, charset.of_column(session, m)) }
+    end
+  end
+  return one
 end
 
 ---What a column of a plan's last is: { declared } or { distinct = Catalog:domain's }.
@@ -295,7 +323,7 @@ local function add_type(session, items, x, nesting)
     x.USER_DEFINED_TYPE_NAME = dom.name
     return
   end
-  put_type(x, declared)
+  put_type(session, x, declared)
   local of, row = T.collection_type(declared), T.row_type(declared)
   local function put(name, title, unnamed)
     add_type(session, items, {
@@ -335,7 +363,17 @@ local function type_of(area, i, last)
   end
   local precision = x.PRECISION
   if CHARACTERS[code] then
-    return code ~= 1 and not x.LENGTH and "text" or limits(CHARACTERS[code]), after
+    local name, set = limits(CHARACTERS[code]), x.CHARACTER_SET_NAME
+    if code ~= 1 and not x.LENGTH then
+      name = "text"
+    end
+    local own = lower(x.CHARACTER_SET_SCHEMA or "flatql") ~= "flatql"
+    if name and set and set ~= "" and (own or lower(set) ~= "utf8") then
+      local quote = require("flatql.catalog").quote_name
+      set = own and quote(x.CHARACTER_SET_SCHEMA) .. "." .. quote(set) or quote(set)
+      name, T.charsets = name .. " CHARACTER SET " .. set, true
+    end
+    return name, after
   elseif BYTES[code] then
     return limits(BYTES[code]), after
   elseif PLAIN[code] then
@@ -609,7 +647,7 @@ function M.matches(session, x, name, home)
   if of.distinct then
     return x.TYPE == DISTINCT and lower(x.USER_DEFINED_TYPE_NAME or "") == lower(of.distinct.name)
   end
-  put_type(y, of.declared)
+  put_type(session, y, of.declared)
   if x.TYPE == ANY or y.TYPE == ANY then
     return true
   elseif x.TYPE ~= y.TYPE or x.DATETIME_INTERVAL_CODE ~= y.DATETIME_INTERVAL_CODE then
