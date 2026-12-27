@@ -2,6 +2,10 @@
 -- it is asked for. A value read of a text keeps the text as it was written, as PostgreSQL's does;
 -- the standard writes it anew. raw: a text from a file, of which nothing is known yet: it is read,
 -- and may turn out to be no XML, at its first use.
+--
+-- Those are the values of type XML(CONTENT) and XML(DOCUMENT), a document node. One of
+-- XML(SEQUENCE) may be any XQuery sequence: { seq = items }, its items nodes of trees; a sequence
+-- of only a document node is a value of the first kind.
 local E = require("flatql.error")
 local T = require("flatql.types")
 local parse = require("flatql.xmlparse")
@@ -40,7 +44,9 @@ local young, old, count = {}, {}, 0
 ---@return table
 function M.tree(v)
   local doc = rawget(v, "doc") or young[v] or old[v]
-  if not doc then
+  if not doc and rawget(v, "seq") then
+    doc = M.document(v.seq)
+  elseif not doc then
     doc = parse.parse(v.s, {})
     unpadded(doc)
   end
@@ -58,8 +64,9 @@ end
 ---@param v table
 ---@return string
 function M.text(v)
-  local s = write.write({ v.doc })
-  if v.doc.version == "1.1" and s:find("&#%d+;") then
+  local doc = M.tree(v)
+  local s = write.write({ doc })
+  if doc.version == "1.1" and s:find("&#%d+;") then
     s = '<?xml version="1.1"?>' .. s
   end
   return s
@@ -84,6 +91,99 @@ function M.of_tree(doc)
   return setmetatable({ doc = doc }, MT)
 end
 
+---A document node with a sequence's items in it (6.13, and what is written of a sequence, 10.15).
+---@param items table[]
+---@return table
+function M.document(items)
+  local doc = { kind = "document", children = {} }
+  require("flatql.xmlmap").append(doc, doc, setmetatable({ seq = items }, MT), {})
+  return doc
+end
+
+---A value of a sequence.
+---@param items table[] nodes
+---@return table
+function M.of_items(items)
+  if items[1] and not items[2] and items[1].kind == "document" then
+    return M.of_tree(items[1])
+  end
+  return setmetatable({ seq = items }, MT)
+end
+
+---The items of a value.
+---@param v table
+---@return table[]
+function M.items(v)
+  return rawget(v, "seq") or { M.tree(v) }
+end
+
+---Whether a value is a document node, not another sequence (8.2).
+---@param v table
+---@return boolean
+function M.is_content(v)
+  return not rawget(v, "seq")
+end
+
+-- A sequence in a file, and wherever values are JSON: a list of {"element": "<a/>"} and the like.
+
+---@param v table
+---@return string
+function M.json_text(v)
+  local quote = require("flatql.jsonvalue").quote
+  local out = {}
+  for i, x in ipairs(M.items(v)) do
+    local kind, s = x.kind, x.value
+    if kind == "document" then
+      s = M.of_tree(x).s
+    elseif kind == "element" then
+      s = write.write({ x })
+    elseif kind == "pi" then
+      s = x.name .. (s ~= "" and " " .. s or "")
+    end
+    out[i] = ("{%s:%s}"):format(quote(kind), quote(s))
+  end
+  return "[" .. table.concat(out, ",") .. "]"
+end
+
+local function not_stored()
+  E.raise("ERROR", "invalid XML content: a file's sequence is a list of items by their kinds")
+end
+
+---The value of that JSON.
+---@param node table json.lua's tree
+---@return table
+function M.of_json(node)
+  if node.t ~= "a" then
+    not_stored()
+  end
+  local items = {}
+  for i = 1, node.n do
+    local x = node[i]
+    local kind = x.t == "o" and x.keys[1]
+    local s = kind and x.map[kind].t == "s" and x.map[kind].v
+    if not s then
+      not_stored()
+    elseif kind == "document" then
+      items[i] = M.tree(M.of_text(s))
+    elseif kind == "element" then
+      local e = M.tree(M.of_text(s)).children[1]
+      if not e or e.kind ~= "element" then
+        not_stored()
+      end
+      e.parent = nil
+      items[i] = e
+    elseif kind == "pi" then
+      local name, value = s:match("^(%S+) ?(.*)$")
+      items[i] = { kind = kind, name = name or not_stored(), value = value }
+    elseif kind == "text" or kind == "comment" then
+      items[i] = { kind = kind, value = s }
+    else
+      not_stored()
+    end
+  end
+  return M.of_items(items)
+end
+
 ---A text from a file, not looked at.
 ---@param s string
 ---@return table
@@ -96,6 +196,9 @@ end
 ---@param v table
 ---@return boolean
 function M.is_document(v)
+  if rawget(v, "seq") then
+    return false
+  end
   local n = 0
   for _, c in ipairs(M.tree(v).children) do
     if c.kind == "element" then
@@ -119,14 +222,29 @@ function M.cast(v)
   return M.of_text(v, { document = T.xml_document })
 end
 
----A value to be stored in a column: one of a text is read first.
----@param v table
----@return table
-function M.checked(v)
-  if rawget(v, "raw") then
-    return M.of_text(v.s, { document = T.xml_document })
+---What a value of a type is made (6.5 GR, 10.2): one of a text not looked at yet is read, and an
+---error raised when it is none of the type.
+---@param modifier string? DOCUMENT, CONTENT or SEQUENCE; CONTENT without it
+---@return fun(v: table, cast: boolean?, loose: boolean?): table loose: from a file
+function M.limit(modifier)
+  return function(v, _, loose)
+    if rawget(v, "raw") then
+      if modifier == "SEQUENCE" and v.s:find("^%s*%[") then
+        return M.of_json(T.json_tree(T.json(v.s)))
+      elseif loose then
+        return v
+      end
+      v = M.of_text(v.s, { document = T.xml_document })
+    end
+    if modifier == "SEQUENCE" or loose then
+      return v
+    elseif modifier == "DOCUMENT" and not M.is_document(v) then
+      E.raise("ERROR", "not an XML document")
+    elseif not M.is_content(v) then
+      E.raise("ERROR", "not an XQuery document node")
+    end
+    return v
   end
-  return v
 end
 
 return M

@@ -2930,11 +2930,11 @@ end)
 local COLLECTED = { array = true, multiset = true, row = true, object = true }
 local function collection_type_of(session, m, cast)
   local name = m.type or cast
-  if name and (T.collection_type(name) or T.row_type(name)) then
+  if name and (T.collection_type(name) or T.row_type(name) or T.affinity(name) == "XML") then
     return name
   end
-  local t = COLLECTED[m.aff] and overload.of_column(session, m)
-  return t and (T.collection_type(t) or T.row_type(t)) and t or nil
+  local t = (COLLECTED[m.aff] or T.xml) and overload.of_column(session, m)
+  return t and (T.collection_type(t) or T.row_type(t) or T.affinity(t) == "XML") and t or nil
 end
 
 -- CREATE TABLE ... AS SELECT (build.c sqlite3EndTable, createTableStmt): its query's

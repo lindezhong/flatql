@@ -1115,6 +1115,11 @@ function M.node(v)
     return { t = v.e == 0 and INT or FLOAT, s = v.s }
   elseif ty == "decfloat" then
     return { t = v.s:find("[.E]") and FLOAT or INT, s = v.s }
+  elseif
+    ty == "xml" and rawget(v --[[@as table]], "seq")
+  then
+    local node = M.parse(M.value_text(v)) --[[@as table]]
+    return node
   elseif ty == "text" or ty == "xml" then
     return { t = TEXTRAW, s = ty == "xml" and v.s or v }
   elseif ty == "boolean" then
@@ -1153,6 +1158,10 @@ function M.value_text(v)
     return M.real_text(v.n)
   elseif ty == "decimal" or ty == "decfloat" then
     return v.s
+  elseif
+    ty == "xml" and rawget(v --[[@as table]], "seq")
+  then
+    return require("flatql.xmlvalue").json_text(v --[[@as table]])
   elseif ty == "text" or ty == "xml" then
     return quote(ty == "xml" and v.s or v --[[@as string]])
   elseif ty == "boolean" then

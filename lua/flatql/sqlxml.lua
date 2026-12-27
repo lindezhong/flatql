@@ -49,9 +49,32 @@ local function new_doc()
   return { kind = "document", children = {} }
 end
 
+-- The result of a function: a document node, or its children as a sequence, RETURNING SEQUENCE.
+local function result(doc, o)
+  if not o.sequence then
+    return values.of_tree(doc)
+  end
+  for _, c in ipairs(doc.children) do
+    c.parent = nil
+  end
+  return values.of_items(doc.children)
+end
+
 ---The values list[from..to] one after the other (10.14): NULLs are left out, NULL when there are
----only such.
-function M.concat(list, from, to)
+---only such. sequence: RETURNING SEQUENCE.
+function M.concat(list, from, to, sequence)
+  if sequence then
+    local items
+    for i = from, to do
+      if list[i] ~= NULL then
+        items = items or {}
+        for _, x in ipairs(values.items(list[i])) do
+          items[#items + 1] = x
+        end
+      end
+    end
+    return items and values.of_items(items) or NULL
+  end
   local doc
   for i = from, to do
     if list[i] ~= NULL then
@@ -148,7 +171,7 @@ M.xmlelement = {
       end
     end
     local null = construct(doc, o.name, attrs, list, o.n + 1, select("#", ...), o.option, o)
-    return null and NULL or values.of_tree(doc)
+    return null and NULL or result(doc, o)
   end,
 }
 
@@ -166,7 +189,7 @@ M.xmlforest = {
     for i = 1, o.n do
       some = not construct(doc, o.names[i], nil, list, i, i, o.option or "null", o) or some
     end
-    return some and values.of_tree(doc) or NULL
+    return some and result(doc, o) or NULL
   end,
 }
 
@@ -177,18 +200,18 @@ M.xmlconcat = {
   deterministic = true,
   trusted = true,
   affinity = "xml",
-  fn = function(_, ...)
+  fn = function(ctx, ...)
     local list, n = { ... }, select("#", ...)
     for i = 1, n do
       if list[i] ~= NULL then
         xml(list[i], "XMLCONCAT")
       end
     end
-    return M.concat(list, 1, n)
+    return M.concat(list, 1, n, ctx.opts.sequence)
   end,
 }
 
--- XMLDOCUMENT(x) (6.13): a document node with x in it, which an XML value here has always.
+-- XMLDOCUMENT(x) (6.13): a document node with x in it, which a value of content is.
 M.xmldocument = {
   name = "xmldocument",
   nargs = 1,
@@ -197,16 +220,16 @@ M.xmldocument = {
   trusted = true,
   affinity = "xml",
   fn = function(_, x)
-    return xml(x, "XMLDOCUMENT")
+    return values.is_content(xml(x, "XMLDOCUMENT")) and x or values.of_tree(values.tree(x))
   end,
 }
 
 -- A value of one node.
-local function single(node)
+local function single(node, o)
   local doc = new_doc()
   doc.children[1], node.parent = node, doc
   doc.version = node.value:find("[\1-\8\11\12\14-\31]") and "1.1" or nil
-  return values.of_tree(doc)
+  return result(doc, o)
 end
 
 local function characters(x, what)
@@ -224,12 +247,12 @@ M.xmlcomment = {
   returns_null_on_null = true,
   trusted = true,
   affinity = "xml",
-  fn = function(_, x)
+  fn = function(ctx, x)
     x = characters(x, "XMLCOMMENT")
     if x:find("--", 1, true) or x:sub(-1) == "-" then
       E.raise("ERROR", "invalid XML comment")
     end
-    return single({ kind = "comment", value = x })
+    return single({ kind = "comment", value = x }, ctx.opts)
   end,
 }
 
@@ -246,7 +269,8 @@ M.xmlpi = {
     if x:find("?>", 1, true) then
       E.raise("ERROR", 'invalid XML processing instruction: it cannot have "?>" in it')
     end
-    return single({ kind = "pi", name = ctx.opts.name, value = x:match("^[ \t\r\n]*(.*)$") })
+    local value = x:match("^[ \t\r\n]*(.*)$")
+    return single({ kind = "pi", name = ctx.opts.name, value = value }, ctx.opts)
   end,
 }
 
@@ -258,10 +282,12 @@ M.xmltext = {
   returns_null_on_null = true,
   trusted = true,
   affinity = "xml",
-  fn = function(_, x)
-    local doc = new_doc()
-    map.append(doc, doc, characters(x, "XMLTEXT"), {})
-    return values.of_tree(doc)
+  fn = function(ctx, x)
+    x = characters(x, "XMLTEXT")
+    if x == "" and not ctx.opts.sequence then
+      return values.of_tree(new_doc())
+    end
+    return single({ kind = "text", value = x }, ctx.opts)
   end,
 }
 
@@ -285,6 +311,9 @@ M.xmlserialize = {
     xml(x, "XMLSERIALIZE")
     if o.document and not values.is_document(x) then
       E.raise("ERROR", "not an XML document")
+    end
+    if not values.is_content(x) then
+      x = values.of_tree(values.tree(x))
     end
     local decl, text = split(x.s)
     local version = o.version or decl and decl.version == "1.1" and "1.1" or "1.0"
@@ -324,6 +353,19 @@ M.xmlserialize = {
       bom = enc.always
     end
     return T.blob((bom and enc.bom or "") .. enc.encode(text))
+  end,
+}
+
+-- x IS [NOT] CONTENT (8.2)
+M.is_content = {
+  name = "is content",
+  nargs = 1,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  fn = function(ctx, x)
+    local yes = values.is_content(xml(x, "IS CONTENT"))
+    return yes ~= (ctx.opts.negated == true) and 1 or 0
   end,
 }
 

@@ -1279,17 +1279,15 @@ select id from t where a is document
 1
 
 feature X091
-# by hand: 9075-14, 8.2; no SQL/XML
+# by hand: 9075-14, 8.2
 skipif postgresql
-xfail flatql
 query
 select xmlparse(content '<a>1</a>' preserve whitespace) is content, xmlparse(content 'b' preserve whitespace) is content, xmlelement(name "a", 'b' returning sequence) is content, xmlelement(name "a", 'b' returning sequence) is not content
 ----
 TRUE,TRUE,FALSE,TRUE
 
-# by hand: 9075-14, 8.2; no SQL/XML
+# by hand: 9075-14, 8.2
 skipif postgresql
-xfail flatql
 query
 select cast(null as xml) is content, cast(null as xml) is not content
 ----
@@ -1619,9 +1617,8 @@ select xmlcast(xmlquery('count(/a/@*)' passing by value xmlelement(name "a", xml
 1,'<a>b</a>'
 
 feature X181
-# by hand: 9075-14, 6.1, 6.5; no SQL/XML
+# by hand: 9075-14, 6.1, 6.5
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content cast(xmlparse(document '<a>1</a>' preserve whitespace) as xml(document(untyped))) as varchar(200)), cast(null as xml(document(untyped))) is null
 ----
@@ -1634,9 +1631,8 @@ select cast(xmlparse(content 'b' preserve whitespace) as xml(document(untyped)))
 ----
 
 feature X182
-# by hand: 9075-14, 6.1, 6.5; no SQL/XML
+# by hand: 9075-14, 6.1, 6.5
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content cast(xmlparse(document '<a>1</a>' preserve whitespace) as xml(document(any))) as varchar(200)), cast(null as xml(document(any))) is null
 ----
@@ -1820,9 +1816,8 @@ select xmlcast(xmlquery('$a is $b' passing by value x as "a", x as "b" returning
 'false'
 
 feature X231
-# by hand: 9075-14, 6.1, 6.5; no SQL/XML
+# by hand: 9075-14, 6.1, 6.5
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content cast(xmlparse(content '<a>1</a>' preserve whitespace) as xml(content(untyped))) as varchar(200)), cast(null as xml(content(untyped))) is null
 ----
@@ -1835,9 +1830,8 @@ select cast(xmlelement(name "a", 1 returning sequence) as xml(content(untyped)))
 ----
 
 feature X232
-# by hand: 9075-14, 6.1, 6.5; no SQL/XML
+# by hand: 9075-14, 6.1, 6.5
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content cast(xmlparse(content '<a>1</a>' preserve whitespace) as xml(content(any))) as varchar(200)), cast(null as xml(content(any))) is null
 ----
@@ -1850,39 +1844,34 @@ select cast(xmlelement(name "a", 1 returning sequence) as xml(content(any)))
 ----
 
 feature X241
-# by hand: 9075-14, 11.4; no SQL/XML
+# by hand: 9075-14, 11.4
 skipif postgresql
-xfail flatql
 query
 select xmlelement(name "a", 1 returning content) is content, xmlforest(1 as "a" returning content) is content, xmlcomment('c' returning content) is content, xmltext('t' returning content) is content, xmlpi(name "p" returning content) is content, xmldocument(xmlelement(name "a", 1) returning content) is content
 ----
 TRUE,TRUE,TRUE,TRUE,TRUE,TRUE
 
 feature X242
-# by hand: 9075-14, 11.4; no SQL/XML
+# by hand: 9075-14, 11.4
 skipif postgresql
-xfail flatql
 query
 select xmlelement(name "a", 1 returning sequence) is content, xmlforest(1 as "a" returning sequence) is content, xmlcomment('c' returning sequence) is content, xmltext('t' returning sequence) is content, xmlpi(name "p" returning sequence) is content
 ----
 FALSE,FALSE,FALSE,FALSE,FALSE
 
 feature X251
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1
 skipif postgresql
-xfail flatql
 statement ok
 create table t (id integer, a xml(document(untyped)))
 
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (1, xmlparse(document '<a>1</a>' preserve whitespace)), (2, null)
 
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1
 skipif postgresql
-xfail flatql
 query
 select id, xmlserialize(content a as varchar(50)) from t order by id
 ----
@@ -1896,21 +1885,18 @@ insert into t values (3, xmlparse(content 'b' preserve whitespace))
 ----
 
 feature X252
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1
 skipif postgresql
-xfail flatql
 statement ok
 create table t (id integer, a xml(document(any)))
 
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (1, xmlparse(document '<a>1</a>' preserve whitespace)), (2, null)
 
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1
 skipif postgresql
-xfail flatql
 query
 select id, xmlserialize(content a as varchar(50)) from t order by id
 ----
@@ -1924,21 +1910,18 @@ insert into t values (3, xmlparse(content 'b' preserve whitespace))
 ----
 
 feature X253
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1
 skipif postgresql
-xfail flatql
 statement ok
 create table t (id integer, a xml(content(untyped)))
 
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (1, xmlparse(content '<a>1</a>' preserve whitespace)), (2, null)
 
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1
 skipif postgresql
-xfail flatql
 query
 select id, xmlserialize(content a as varchar(50)) from t order by id
 ----
@@ -1952,21 +1935,18 @@ insert into t values (3, xmlelement(name "a", 1 returning sequence))
 ----
 
 feature X254
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1
 skipif postgresql
-xfail flatql
 statement ok
 create table t (id integer, a xml(content(any)))
 
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (1, xmlparse(content '<a>1</a>' preserve whitespace)), (2, null)
 
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1
 skipif postgresql
-xfail flatql
 query
 select id, xmlserialize(content a as varchar(50)) from t order by id
 ----

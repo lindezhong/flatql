@@ -120,16 +120,23 @@ end
 
 ---Adds to a node, the doc or an element of it, what a value is as its content (9.8, 10.13 GR 4 c).
 ---@param doc table the document node of the tree
----@param node table
+---@param node table doc or an element
 ---@param v any not NULL
 ---@param o { hex: boolean?, null: "nil"|nil } how binary strings and a row's NULLs are written
 function M.append(doc, node, v, o)
   local list = node.children
   if T.is_xml(v) then
-    local from = require("flatql.xmlvalue").tree(v)
-    doc.version = from.version == "1.1" and "1.1" or doc.version
-    for _, c in ipairs(from.children) do
-      M.adopt(node, c)
+    for _, x in ipairs(require("flatql.xmlvalue").items(v)) do
+      if x.version == "1.1" or x.value and of_11(x.value) then
+        doc.version = "1.1"
+      end
+      if x.kind == "document" then
+        for _, c in ipairs(x.children) do
+          M.adopt(node, c)
+        end
+      else
+        M.adopt(node, x)
+      end
     end
   elseif T.is_collection(v) or T.is_row(v) then
     if v.ty and v.ty.object then

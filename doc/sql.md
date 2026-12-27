@@ -1732,7 +1732,7 @@ accepted and changes nothing).
 | `DECFLOAT`, `DECFLOAT(16)`, `DECFLOAT(34)` ([below](#decimal-floating-point)) | DECFLOAT | integers, decimals, REALs, numeric text, booleans | other text, a number beyond its exponents |
 | `BOOLEAN`, `BOOL` | BOOLEAN | `1` / `0`, `'true'` / `'false'` | other values |
 | `JSON`, `JSONB` | JSON | text that is JSON, numbers, booleans | other text, blobs; with a length (`JSON(100)`), a longer text |
-| `XML` | [XML](#xml) | text that is well-formed XML | other text, anything else |
+| `XML`, `XML(DOCUMENT)`, `XML(SEQUENCE)` ... | [XML](#xml) | text that is well-formed XML | other text, anything else |
 | `DATE`, `TIME`, `TIMETZ`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` ([Dates and times](#dates-and-times)) | a date, time, ... | text it reads as one; a date to a timestamp, a timestamp to `TIMESTAMPTZ` and back | other text, numbers, other kinds |
 | `ANY` or none | anything, as it is | — | — |
 | a data type of an enabled extension (`semver`, `decimal(10, 2)`) | its storage type | as its storage type, then its `input` | what its `input` refuses |
@@ -2160,6 +2160,15 @@ values](#xml-of-rows-and-values). PostgreSQL has most of it, SQLite nothing.
   instructions, in any number. Its text is kept as it was written, as in PostgreSQL (`<a ></a>`
   stays so, a `<![CDATA[...]]>` too), where the standard would write it anew. It is a string in the
   files, and what a file has is read whatever it is: an error comes where it is used as XML.
+- **`XML(DOCUMENT)`** takes only documents (one element, with comments and processing instructions
+  beside it; else error `2200L`), **`XML(CONTENT)`**, which `XML` alone is, those and other
+  content; `(ANY)` or `(UNTYPED)` may follow the word, `XML(DOCUMENT(UNTYPED))`.
+  **`XML(SEQUENCE)`** takes any sequence of nodes too, as `RETURNING SEQUENCE` makes them:
+  `XMLFOREST(1 AS "a", 2 AS "b" RETURNING SEQUENCE)` is two elements, without it (or with
+  `RETURNING CONTENT`) one document node with them in it. **`x IS CONTENT`** tells the two apart
+  (8.2, `X091`), and a sequence is no value of the other types (`2200U`); `XMLDOCUMENT(x)` makes
+  content of it. Where types meet, in `CASE`, `COALESCE`, `ARRAY[...]`, the result is a sequence
+  when one is.
 - **`XMLPARSE({DOCUMENT | CONTENT} x [{PRESERVE | STRIP} WHITESPACE])`** makes XML of a text, or of
   a binary string, whose encoding is found by its byte order mark or its declaration: UTF-8,
   UTF-16, ISO-8859-1 or US-ASCII. What is not well-formed is an error, `2200M` for a document,

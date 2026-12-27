@@ -1,0 +1,311 @@
+# XML's modifiers (9075-14 6.1): the types of columns, parameters and CAST.
+onlyif flatql
+statement ok
+create table t (id integer, d xml(document), u xml(document(untyped)), c xml (content (any)), s xml(sequence), x xml)
+
+onlyif flatql
+statement ok
+insert into t values (1, '<a/>', '<!--c--><a/>', 'b<c/>', 'x', 'y'), (2, null, null, null, null, null)
+
+onlyif flatql
+query
+select * from t order by id
+----
+1,<a/>,<!--c--><a/>,b<c/>,x,y
+2,NULL,NULL,NULL,NULL,NULL
+
+onlyif flatql
+statement error
+insert into t (d) values ('<a/><b/>')
+----
+not an XML document
+
+onlyif flatql
+statement error
+insert into t (d) values (xmlparse(content 'x'))
+----
+not an XML document
+
+onlyif flatql
+statement error
+update t set u = 'x' where id = 1
+----
+not an XML document
+
+onlyif flatql
+statement error
+insert into t (x) values (xmlcomment('c' returning sequence))
+----
+not an XQuery document node
+
+onlyif flatql
+statement error
+insert into t (c) values (xmlforest(1 as "a", 2 as "b" returning sequence))
+----
+not an XQuery document node
+
+onlyif flatql
+query
+insert into t (id, s) values (3, xmlforest(1 as "a", 2 as "b" returning sequence)), (4, xmlelement(name "e", xmltext('x&y')))
+----
+
+onlyif flatql
+query
+select id, s, s is content, s is document from t where id > 2 order by id
+----
+3,<a>1</a><b>2</b>,0,0
+4,<e>x&amp;y</e>,1,1
+
+onlyif flatql
+query
+select cast('<a/>' as xml(document)), cast('b' as xml(content)), cast(xmltext('z' returning sequence) as xml(sequence)), cast(xmlelement(name "a" returning content) as xml(document(any)))
+----
+<a/>,b,z,<a/>
+
+onlyif flatql
+statement error
+select cast('b' as xml(document))
+----
+not an XML document
+
+onlyif flatql
+statement error
+select cast(xmltext('z' returning sequence) as xml)
+----
+not an XQuery document node
+
+onlyif flatql
+statement error
+select cast(xmltext('z' returning sequence) as xml(content(untyped)))
+----
+not an XQuery document node
+
+onlyif flatql
+statement error
+create table bad (a xml(5))
+----
+near "5": syntax error
+
+onlyif flatql
+statement error
+create table bad (a xml(sequence(any)))
+----
+near "(": syntax error
+
+onlyif flatql
+statement error
+create table bad (a xml(document(foo)))
+----
+near "foo": syntax error
+
+onlyif flatql
+query
+select column_name, data_type from information_schema.columns where table_name = 't' order by ordinal_position
+----
+'id','integer'
+'d','xml'
+'u','xml'
+'c','xml'
+'s','xml'
+'x','xml'
+
+# IS CONTENT (8.2)
+onlyif flatql
+query
+select xmltext('') is content, xmltext('' returning sequence) is content, xmltext('' returning sequence) is not content, cast(null as xml) is not content
+----
+1,0,1,NULL
+
+onlyif flatql
+statement error
+select 'a' is content
+----
+argument of IS CONTENT must be type xml, not type text
+
+onlyif flatql
+statement error
+select 1 is content
+----
+argument of IS CONTENT must be type xml, not type integer
+
+# RETURNING (11.4): a sequence of nodes, or a document node with them in it.
+onlyif flatql
+query
+select xmlconcat(xmlcomment('a' returning sequence), xmltext('b')), xmlconcat(xmlcomment('a'), xmltext('b') returning sequence) is content, xmlconcat(null, null returning sequence)
+----
+<!--a-->b,0,NULL
+
+onlyif flatql
+query
+select xmldocument(xmlforest(1 as "a", 2 as "b" returning sequence)), xmldocument(xmlforest(1 as "a", 2 as "b" returning sequence) returning sequence) is content
+----
+<a>1</a><b>2</b>,1
+
+onlyif flatql
+query
+select xmlelement(name "r", xmlconcat(xmltext('a'), xmltext('b'), xmlpi(name "p", 'q') returning sequence), xmltext('c' returning sequence))
+----
+<r>ab<?p q?>c</r>
+
+onlyif flatql
+query
+select xmlserialize(content xmlforest(1 as "a", 2 as "b" returning sequence) as varchar(99)), xmlforest(1 as "a", 'x' as "b" returning sequence)
+----
+'<a>1</a><b>2</b>',<a>1</a><b>x</b>
+
+onlyif flatql
+statement error
+select xmlserialize(document xmlelement(name "a" returning sequence) as varchar(99))
+----
+not an XML document
+
+onlyif flatql
+query
+select xmlagg(xmlelement(name "i", id) order by id desc returning sequence), xmlagg(xmltext(id || ' ') order by id returning content) from t
+----
+<i>4</i><i>3</i><i>2</i><i>1</i>,1 2 3 4 
+
+onlyif flatql
+query
+select xmlagg(xmltext('a' returning sequence) returning sequence) is content, xmlagg(xmltext('a') returning sequence) is content from t where id = 1
+----
+0,1
+
+onlyif flatql
+query
+select xmlforest(1 as "a" option null on null returning sequence), xmlelement(name "a", null option nil on null returning sequence)
+----
+<a>1</a>,<a xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:nil="true"/>
+
+onlyif flatql
+statement error
+select xmlcomment('a' returning) 
+----
+near ")": syntax error
+
+# In tables made of queries, arrays, rows, JSON and routines
+onlyif flatql
+query
+create table m as select s, d, xmltext('q' returning sequence) as q, xmltext('r') as r from t
+----
+
+onlyif flatql
+query
+select column_name from information_schema.columns where table_name = 'm'
+----
+'s'
+'d'
+'q'
+'r'
+
+onlyif flatql
+query
+insert into m (q) values (xmlcomment('k' returning sequence))
+----
+
+onlyif flatql
+statement error
+insert into m (r) values (xmlcomment('k' returning sequence))
+----
+not an XQuery document node
+
+onlyif flatql
+query
+select array[xmltext('a' returning sequence), xmltext('b')], cast(array['<a/>'] as xml(document) array), cast(row(xmlcomment('x' returning sequence)) as row(f xml(sequence)))
+----
+[[{"text":"a"}],"b"],["<a/>"],{"f":[{"comment":"x"}]}
+
+onlyif flatql
+statement error
+select cast(array['a'] as xml(document) array)
+----
+not an XML document
+
+onlyif flatql
+query
+create function f (x xml(document)) returns xml(sequence) return xmlconcat(x, xmltext('t') returning sequence)
+----
+
+onlyif flatql
+query
+select f('<a/>'), f('<a/>') is content
+----
+<a/>t,0
+
+onlyif flatql
+statement error
+select f('a')
+----
+not an XML document
+
+onlyif flatql
+statement ok
+create domain dd as xml(document(any)) check (value is not null)
+
+onlyif flatql
+query
+select cast('<a/>' as dd)
+----
+<a/>
+
+onlyif flatql
+statement error
+select cast('a' as dd)
+----
+not an XML document
+
+onlyif flatql
+statement error
+alter table t alter column x type xml(document)
+----
+not an XML document
+
+onlyif flatql
+statement ok
+update t set x = '<a/>'
+
+onlyif flatql
+statement ok
+alter table t alter column x type xml(document)
+
+onlyif flatql
+statement error
+insert into t (x) values ('n')
+----
+not an XML document
+
+# The type of several (10.3): a sequence when one is
+onlyif flatql
+query
+create table w as select case when id = 1 then d else xmltext('z' returning sequence) end as a, coalesce(d, x) as b, xmlagg(x returning sequence) over (order by id) as c from t
+----
+
+onlyif flatql
+query
+insert into w (a, c) values (xmltext('p' returning sequence), xmltext('q' returning sequence))
+----
+
+onlyif flatql
+statement error
+insert into w (b) values (xmltext('p' returning sequence))
+----
+not an XQuery document node
+
+onlyif flatql
+statement ok
+create function g (x xml(sequence)) returns integer return 1
+
+onlyif flatql
+statement ok
+create function g (x xml) returns integer return 2
+
+onlyif flatql
+query
+select g(xmltext('a')), g(xmltext('a' returning sequence)), g(cast('a' as xml(document))) from t where id = 0
+----
+
+onlyif flatql
+query
+select g(xmltext('a')), g(xmltext('a' returning sequence))
+----
+2,1

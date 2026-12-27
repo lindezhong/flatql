@@ -313,7 +313,7 @@ local function convert_rows(columns, raws, fmt, opts, where)
         v = opts.default and opts.default(def, cid) or NULL -- a missing key (design 7.6)
       elseif col.generated then
         -- STORED: what the file has, computed again by opts.fill (the expression wins).
-        local listed = STRUCTURED[col.affinity]
+        local listed = STRUCTURED[col.affinity] or col.affinity == "XML"
         v = v ~= NULL and (listed and T.store(v, col, true) or T.coerce(v, col.affinity)) or NULL
       elseif v ~= NULL then
         local aff = col.affinity
@@ -332,6 +332,12 @@ local function convert_rows(columns, raws, fmt, opts, where)
           c = T.json(jsonvalue.quote(v)) -- (a JSON string; CSV has JSON's text)
         elseif aff == "DECIMAL" or aff == "DECFLOAT" then
           c = T.store(v, col, true)
+        elseif aff == "XML" then
+          local ok, x = pcall(T.store, v, col, true) -- (a sequence is read, xmlvalue.lua)
+          if not ok then
+            where(r)("column %s: %s", col.name, type(x) == "table" and x.message or tostring(x))
+          end
+          c = x
         elseif STRUCTURED[aff] then
           -- a JSON array, a row's object; in CSV its text
           if type(v) == "string" and (opts.infer or fmt.infer) == "text" then
@@ -659,6 +665,9 @@ function encoding(v, fmt, col) ---@return string, any
   elseif t == "text" then
     return "string", v
   elseif t == "xml" then
+    if rawget(v, "seq") or col and (col.type or ""):upper() == "XML(SEQUENCE)" then
+      return "tree", T.json_tree(T.json(require("flatql.xmlvalue").json_text(v)))
+    end
     return "string", v.s
   elseif t == "blob" then
     return "string", base64.encode(v.s)

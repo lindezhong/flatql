@@ -71,6 +71,60 @@ describe("XML in Lua", function()
     db:close()
   end)
 
+  it("is a list of its items in a file when it is a sequence", function()
+    for _, ext in ipairs({ "json", "yaml", "csv" }) do
+      with_dir(function(dir)
+        local db = assert(flatql.open(dir))
+        assert(
+          db:exec(
+            "CREATE TABLE t (id INTEGER, s XML(SEQUENCE), a XML(SEQUENCE) ARRAY) USING " .. ext
+          )
+        )
+        assert(db:exec([[INSERT INTO t VALUES
+        (1, XMLFOREST(1 AS "a", 2 AS "b" RETURNING SEQUENCE), ARRAY[XMLTEXT('c' RETURNING SEQUENCE)]),
+        (2, XMLTEXT('[1]'), ARRAY[XMLTEXT('d')]),
+        (3, XMLCONCAT(XMLCOMMENT('c' RETURNING SEQUENCE), XMLTEXT('t' RETURNING SEQUENCE),
+          XMLPI(NAME "p", 'v w' RETURNING SEQUENCE), XMLPI(NAME "e" RETURNING SEQUENCE),
+          XMLTEXT('f') RETURNING SEQUENCE), NULL)]]))
+        db:close()
+        db = assert(flatql.open(dir))
+        local rows = {}
+        for r in
+          db:rows("SELECT s AS s, s IS CONTENT AS c, a[1] IS CONTENT AS a FROM t ORDER BY id")
+        do
+          rows[#rows + 1] = { tostring(r.s), r.c, r.a }
+        end
+        assert.same({
+          { "<a>1</a><b>2</b>", 0, 0 },
+          { "[1]", 1, 1 },
+          { "<!--c-->t<?p v w?><?e?>f", 0, NULL },
+        }, rows)
+        db:close()
+      end)
+    end
+  end)
+
+  it("is no sequence when its file has something else", function()
+    for _, s in ipairs({ '"[1]"', '[{"element":"<a"}]', '[{"element":"a"}]', '["a"]', '{"a":"b"}' }) do
+      with_dir(function(dir)
+        local db = assert(flatql.open(dir))
+        assert(db:exec("CREATE TABLE t (id INTEGER, s XML(SEQUENCE)) USING json"))
+        assert(db:exec("INSERT INTO t VALUES (1, NULL)"))
+        db:close()
+        local path = dir .. "/t.json"
+        local had = file(path) --[[@as string]]
+        file(path, (had:gsub('"s": null', function()
+          return '"s": ' .. s
+        end)))
+        db = assert(flatql.open(dir))
+        local ok, e = db:exec("SELECT s FROM t")
+        assert.is_nil(ok)
+        assert.matches("column s: invalid XML content", (e or {}).message)
+        db:close()
+      end)
+    end
+  end)
+
   it("is read by the XML option of its own connection", function()
     local a, b = assert(flatql.open(":memory:")), assert(flatql.open(":memory:"))
     assert(a:exec("SET XML OPTION DOCUMENT"))

@@ -1056,6 +1056,9 @@ function M.parse(sql, file, dynamic)
         expect_kw("BY")
         node.order_by = order_terms()
       end
+      if fname:lower() == "xmlagg" then
+        later_parsers("xml").aggregate_options(node)
+      end
     end
     expect_op(")")
     t.plain_call = t.semantics -- (parsepattern.lua: RUNNING, FINAL)
@@ -3496,7 +3499,10 @@ function M.parse(sql, file, dynamic)
       return nil
     end
     local text = table.concat(words, " ")
-    if accept_op("(") then
+    if #words == 1 and text:upper() == "XML" and not peek(-1).quoted and accept_op("(") then
+      text = text .. "(" .. later_parsers("xml").modifier() .. ")"
+      expect_op(")")
+    elseif accept_op("(") then
       local args = {}
       repeat
         local sign = ""

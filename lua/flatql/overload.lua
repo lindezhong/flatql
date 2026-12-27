@@ -35,6 +35,8 @@ local SAME = {
 -- The numeric types, each with precedence over those after it (9.7 SR 9; DECFLOAT the last, as
 -- Db2's).
 local NUMBERS = { "SMALLINT", "INTEGER", "BIGINT", "DECIMAL", "REAL", "DOUBLE", "DECFLOAT" }
+-- An XML type; those of documents and content have one designator, XML (9075-14 6.1).
+local SEQUENCE = "XML(SEQUENCE)"
 -- The other types' precedence lists.
 local LISTS = {
   CHAR = { "CHAR", "VARCHAR", "CLOB" },
@@ -50,6 +52,8 @@ local LISTS = {
   ["INTERVAL YEAR"] = { "INTERVAL YEAR", "INTERVAL" },
   ["INTERVAL DAY"] = { "INTERVAL DAY", "INTERVAL" },
   INTERVAL = { "INTERVAL", "INTERVAL DAY", "INTERVAL YEAR" },
+  XML = { "XML", SEQUENCE }, -- (9075-14 4.2.4: each to the other, which looks at the value)
+  [SEQUENCE] = { SEQUENCE, "XML" },
 }
 local KNOWN = { CLOB = true, BLOB = true, BOOLEAN = true, JSON = true, XML = true, ANY = true }
 local NUMBER = {} -- a numeric type's place
@@ -217,6 +221,9 @@ function builtin(name)
       or "INTERVAL DAY"
   elseif kind then
     return kind
+  end
+  if u == SEQUENCE then
+    return u
   end
   local precision = tonumber(u:match("%(%s*(%d+)"))
   u = u:gsub("%s*%b()%s*", " "):gsub("^ ", ""):gsub(" $", "")
@@ -563,6 +570,8 @@ function common(types, n)
     if u and t and u ~= t then
       if NUMBER[u] and NUMBER[t] then
         t = NUMBER[u] > NUMBER[t] and u or t
+      elseif (u == SEQUENCE or t == SEQUENCE) and (u == "XML" or t == "XML") then
+        t = SEQUENCE -- (9075-14 10.3)
       elseif element_type(u) and element_type(t) then
         local a, kind = element_type(t)
         local b, other = element_type(u)
@@ -683,8 +692,10 @@ local function of_call(e, cx)
     return designator(cx.session, type(to) == "table" and to.type or to)
   elseif name:find("^json") and not GIVES[name] then
     return "JSON"
+  elseif name == "xmlagg" then
+    return (e.opts or {}).sequence and SEQUENCE or "XML"
   elseif e.std and name:find("^xml") then
-    return name == "xmlserialize" and "VARCHAR" or "XML"
+    return name == "xmlserialize" and "VARCHAR" or e.opts.sequence and SEQUENCE or "XML"
   elseif name == "iif" or name == "if" then
     local types, n = {}, 0
     for k = 2, #args do

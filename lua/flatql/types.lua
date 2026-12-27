@@ -12,7 +12,7 @@
 --   { n = cardinality, [1..n] } ARRAY_MT -> an array (array.lua; its text is s)
 --   the same, MULTISET_MT -> a multiset (multiset.lua)
 --   { n = degree, [1..n], ty = its type } ROW_MT -> a row (rowvalue.lua)
---   { s = text } or { doc = tree } XML_MT -> XML (xmlvalue.lua)
+--   { s = text }, { doc = tree } or { seq = items } XML_MT -> XML (xmlvalue.lua)
 --
 -- INTEGER values are Lua numbers that may be floats on Lua 5.3+ (arithmetic is done in
 -- floating point so that it never wraps): they are never printed with tostring (see
@@ -1994,6 +1994,7 @@ function M.coerce(v, decl)
     if decl == "XML" then
       return t == "string" and require("flatql.xmlvalue").raw(v)
         or getmetatable(v) == XML_MT and v
+        or M.is_json(v) and require("flatql.xmlvalue").of_json(M.json_tree(v)) -- (a sequence's)
         or nil
     end
     return decl == "TEXT" and v.s
@@ -2359,9 +2360,7 @@ function limit_of(name)
       return v
     end
   elseif base == "XML" then
-    limit = function(v, _, loose)
-      return loose and v or require("flatql.xmlvalue").checked(v)
-    end
+    limit = require("flatql.xmlvalue").limit(args and args:match("^%a+"))
   elseif (base == "JSON" or base == "JSONB") and n then
     limit = function(v, _, loose)
       if not loose and require("flatql.utf8util").length(v.s) > n then

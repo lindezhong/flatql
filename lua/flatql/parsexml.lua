@@ -147,6 +147,45 @@ function M.new(p)
     return node(fname, { x }, "xmlserialize", o, t), ty, tytok
   end
 
+  -- [RETURNING {CONTENT | SEQUENCE}] (11.4): whether it is a sequence.
+  local function returning()
+    if not (accept_kw("RETURNING") or accept_word("RETURNING")) then
+      return nil
+    elseif accept_word("SEQUENCE") then
+      return true
+    end
+    expect_word("CONTENT")
+    return nil
+  end
+
+  ---XMLAGG's, at the end of its call.
+  function P.aggregate_options(e)
+    e.opts = { sequence = returning() }
+  end
+
+  ---The XML type's modifier (6.1), the cursor after "(": DOCUMENT(UNTYPED), SEQUENCE and the like.
+  function P.modifier()
+    local word
+    for _, w in ipairs({ "DOCUMENT", "CONTENT", "SEQUENCE" }) do
+      word = word or accept_word(w) and w
+    end
+    if not word then
+      p.syntax()
+    elseif word ~= "SEQUENCE" and accept_op("(") then
+      local t = peek()
+      if accept_word("XMLSCHEMA") then
+        p.fail_at(t, "UNSUPPORTED", "XML types of an XML schema are not supported")
+      elseif accept_word("UNTYPED") then
+        word = word .. "(UNTYPED)"
+      else
+        expect_word("ANY")
+        word = word .. "(ANY)"
+      end
+      expect_op(")")
+    end
+    return word
+  end
+
   -- The namespaces in scope where the parser is (10.12): prefix, or "" for the default one, to URI.
   local scope = {
     xml = names.XML_NS,
@@ -325,6 +364,7 @@ function M.new(p)
         end
       end
     end
+    o.sequence = returning()
     scope = outer
     return node(fname, args, "xmlelement", o, t)
   end
@@ -338,6 +378,7 @@ function M.new(p)
     end
     named_values(args, o.names)
     o.n, o.option = #args, content_option()
+    o.sequence = returning()
     scope = outer
     return node(fname, args, "xmlforest", o, t)
   end
@@ -347,19 +388,22 @@ function M.new(p)
     repeat
       args[#args + 1] = xml_arg()
     until not accept_op(",")
-    return node(fname, args, "xmlconcat", {}, t)
+    return node(fname, args, "xmlconcat", { sequence = returning() }, t)
   end
 
   function parse.xmldocument(fname, t)
-    return node(fname, { xml_arg() }, "xmldocument", {}, t)
+    local x = xml_arg()
+    return node(fname, { x }, "xmldocument", { sequence = returning() }, t)
   end
 
   function parse.xmlcomment(fname, t)
-    return node(fname, { parse_expr() }, "xmlcomment", {}, t)
+    local x = parse_expr()
+    return node(fname, { x }, "xmlcomment", { sequence = returning() }, t)
   end
 
   function parse.xmltext(fname, t)
-    return node(fname, { parse_expr() }, "xmltext", {}, t)
+    local x = parse_expr()
+    return node(fname, { x }, "xmltext", { sequence = returning() }, t)
   end
 
   -- XMLPI(NAME n [, x]
@@ -372,7 +416,8 @@ function M.new(p)
     elseif not names.ncname(name) then
       p.fail_at(nt, "SYNTAX", '"%s" cannot be the name of an XML processing instruction', name)
     end
-    return node(fname, accept_op(",") and { parse_expr() } or {}, "xmlpi", { name = name }, t)
+    local args = accept_op(",") and { parse_expr() } or {}
+    return node(fname, args, "xmlpi", { name = name, sequence = returning() }, t)
   end
 
   ---A function's call after its "(", the cursor then at its ")"; the type its result is made one
@@ -397,14 +442,15 @@ function M.new(p)
 
   ---Whether IS is followed by a predicate of XML.
   function P.is_next()
-    return is_word("DOCUMENT") and not (is_op("(", 1) or is_op(".", 1))
+    return (is_word("DOCUMENT") or is_word("CONTENT")) and not (is_op("(", 1) or is_op(".", 1))
   end
 
-  ---left IS [NOT] DOCUMENT, the cursor at the word.
+  ---left IS [NOT] DOCUMENT | CONTENT, the cursor at the word.
   function P.is(left, negated)
     local t = peek()
     advance(1)
-    return node("is document", { left }, "is_document", { negated = negated or nil }, t)
+    local what = t.value:lower()
+    return node("is " .. what, { left }, "is_" .. what, { negated = negated or nil }, t)
   end
 
   return P

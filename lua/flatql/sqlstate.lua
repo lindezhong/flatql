@@ -293,6 +293,7 @@ local RULES = {
     { "^invalid XML document", "2200M" }, -- 9075-14's
     { "^invalid XML content", "2200N" },
     { "^not an XML document$", "2200L" },
+    { "^not an XQuery document node$", "2200U" },
     { "^invalid XML comment$", "2200S" },
     { "^invalid XML processing instruction", "2200T" },
     { "^SQL/XML mapping error", "0N002" }, -- invalid XML character
