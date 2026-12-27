@@ -149,6 +149,35 @@ end
 
 M.retyped = retyped
 
+---The type of a column of a table of the database home as LIKE declares it in the database schema:
+---a domain, a distinct or a structured type of another database with that before its name; those of
+---another directory cannot be named: a domain gives way to its base type.
+---@param session table
+---@param typename string
+---@param home string
+---@param schema string
+---@return string
+function M.liked(session, typename, home, schema)
+  local d, sc = session.dbs:unit_of(schema)
+  local from, inner = session.dbs:unit_of(home)
+  if not (d.catalog and from.catalog) then
+    return typename
+  end
+  return retyped(typename, function(t)
+    local row, distinct = from.catalog:domain_row(inner, t)
+    if not row then
+      return xmlschema.liked(from.catalog, inner, t, from == d and sc or nil)
+    elseif from == d and d.catalog:domain_row(sc, t) == row then
+      return nil
+    elseif from == d then
+      return row[1] .. "." .. row[2]
+    elseif distinct then
+      E.raise("ERROR", 'type "%s" is of another database', t)
+    end
+    return M.liked(session, tostring(row[3]), home, schema)
+  end)
+end
+
 -- Whether a type is the one of the domain's row or has it in it.
 local function made_of(cat, schema, typename, row)
   return mentions(typename, function(t)

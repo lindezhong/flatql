@@ -1,0 +1,141 @@
+# CREATE TABLE ... (LIKE s.t): the types of its columns are those of s (9075-2 11.3 SR 6 b iii), as in
+# PostgreSQL: domains, distinct and structured types, those of registered XML schemas
+onlyif flatql
+statement ok
+CREATE SCHEMA s
+
+onlyif flatql
+statement ok
+CREATE DOMAIN s.d AS integer CHECK (VALUE > 0)
+
+onlyif flatql
+statement ok
+CREATE DOMAIN s."my d" AS s.d
+
+onlyif flatql
+statement ok
+CREATE TYPE s.y AS (a d)
+
+onlyif flatql
+statement ok
+CREATE TYPE s.dt AS integer
+
+onlyif flatql
+statement ok
+CREATE XMLSCHEMA s.x AS '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a" type="xs:int"/></xs:schema>'
+
+onlyif flatql
+statement ok
+CREATE TABLE s.t (a d, b y, c dt, e "my d" ARRAY, f ROW(g d, h text), i integer)
+
+onlyif flatql
+statement ok
+CREATE TABLE l (LIKE s.t)
+
+onlyif flatql
+statement ok
+CREATE TABLE s.l (LIKE s.t)
+
+onlyif flatql
+query
+SELECT schema, tbl_name, name, type FROM flatql.columns WHERE tbl_name = 'l'
+----
+'main','l','a','s.d'
+'main','l','b','s.y'
+'main','l','c','s.dt'
+'main','l','e','s.my d ARRAY'
+'main','l','f','ROW(g s.d, h text)'
+'main','l','i','integer'
+'s','l','a','d'
+'s','l','b','y'
+'s','l','c','dt'
+'s','l','e','my d ARRAY'
+'s','l','f','ROW(g d, h text)'
+'s','l','i','integer'
+
+onlyif flatql
+statement error
+INSERT INTO l (a) VALUES (-1)
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+INSERT INTO l (e) VALUES (ARRAY[-1])
+----
+value for domain my d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+INSERT INTO l (f) VALUES (ROW(-1, 'x'))
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement ok
+INSERT INTO l (a, b, c, e, f) VALUES (1, s.y(), 5, ARRAY[2], ROW(3, 'y'))
+
+onlyif flatql
+query
+SELECT a, c, e, f FROM l
+----
+1,5,[2],{"g":3,"h":"y"}
+
+onlyif flatql
+statement ok
+CREATE TABLE s.xt (v XML(DOCUMENT(XMLSCHEMA ID x)), k int)
+
+onlyif flatql
+statement ok
+CREATE TABLE lx (LIKE s.xt)
+
+onlyif flatql
+query
+SELECT type FROM flatql.columns WHERE tbl_name = 'lx'
+----
+'XML(DOCUMENT(XMLSCHEMA ID s.x))'
+'int'
+
+onlyif flatql
+statement error
+INSERT INTO lx (v) VALUES (XMLPARSE(DOCUMENT '<b/>'))
+----
+validation failure: element "b": it is not declared
+
+onlyif flatql
+statement error
+DROP DOMAIN s.d
+----
+cannot drop type d because other objects depend on it
+
+onlyif flatql
+statement ok
+CREATE TEMP TABLE tl (LIKE s.t)
+
+onlyif flatql
+statement ok
+CREATE TABLE back (LIKE tl)
+
+onlyif flatql
+query
+SELECT name, type FROM flatql.columns WHERE tbl_name = 'back'
+----
+'a','s.d'
+'b','s.y'
+'c','s.dt'
+'e','s.my d ARRAY'
+'f','ROW(g s.d, h text)'
+'i','integer'
+
+onlyif flatql
+statement ok
+DROP SCHEMA s CASCADE
+
+onlyif flatql
+query
+SELECT tbl_name, name FROM flatql.columns
+----
+'l','i'
+'lx','k'
+'tl','i'
+'back','i'

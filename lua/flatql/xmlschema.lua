@@ -416,6 +416,30 @@ function M.create(session, s)
   return 0
 end
 
+---A type of a column of the database sc of a catalog as LIKE declares it in its database into, or
+---(nil) in another directory, where it has no schema; nil when it stays as it is.
+---@param cat table
+---@param sc string
+---@param typename string
+---@param into string?
+---@return string?
+function M.liked(cat, sc, typename, into)
+  local ty = M.type_of(typename)
+  local x = ty and M.within(cat, sc, ty.ref)
+  if not ty or not x or x.permanent then
+    return nil
+  elseif not into then
+    return "XML(" .. ty.what:upper() .. ")"
+  end
+  local mine = M.within(cat, into, ty.ref)
+  if mine and mine.row == x.row then
+    return nil
+  end
+  local ref = { schema = x.sc, name = x.row[2] }
+  ref.namespace, ref.element = ty.ref.namespace, ty.ref.element
+  return "XML(" .. M.modifier(ty.what:upper(), ref) .. ")"
+end
+
 ---The database to write before a schema's name in the text of an object of the database own
 ---(sqlpath.lua): nil when it is found from there.
 ---@param session table

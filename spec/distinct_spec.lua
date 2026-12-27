@@ -94,6 +94,9 @@ describe("distinct types", function()
       CREATE TABLE p (x usd);
       INSERT INTO p VALUES (1);
       CREATE VIEW pv AS SELECT x, usd(1) = x AS same FROM p;
+      CREATE DOMAIN short AS varchar(3) CHECK (VALUE <> 'x');
+      CREATE CHARACTER SET own AS GET latin1;
+      CREATE TABLE q (a short, b varchar(5) CHARACTER SET own);
     ]]))
     o:close()
     assert(db:exec("ATTACH '" .. other .. "' AS o"))
@@ -102,6 +105,11 @@ describe("distinct types", function()
     refused("SELECT x = usd(1) FROM o.p", "42883") -- (main's type of the name)
     assert.are.same({ 1 }, row("SELECT x = o.usd(1) FROM o.p"))
     refused("CREATE TABLE bad (x o.usd)", "42P17")
+    refused("CREATE TABLE bad (LIKE o.p)", "42P17")
+    -- LIKE: what cannot be named from here gives way to what it is made from.
+    assert(db:exec("CREATE TABLE q (LIKE o.q)"))
+    local typed = "SELECT group_concat(type, ', ') FROM flatql.columns WHERE tbl_name = 'q'"
+    assert.are.same({ "varchar(3), varchar(5) CHARACTER SET LATIN1" }, row(typed))
     db:close()
     db = assert(flatql.open(dir))
   end)

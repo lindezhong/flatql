@@ -3026,6 +3026,15 @@ local function as_select(session, s, param)
   return s, plan.run()
 end
 
+-- The type of a column that LIKE takes from a table of the database home, as declared in schema.
+local function type_of_like(session, typename, home, schema)
+  if not typename or home == schema then
+    return typename
+  end
+  local kept = require("flatql.domain").liked(session, typename, home, schema)
+  return T.charsets and require("flatql.usercharset").liked(session, kept, home, schema) or kept
+end
+
 -- CREATE TABLE's LIKE clauses (the standard's <like clause>; PostgreSQL's
 -- parse_utilcmd.c transformTableLikeClause): each puts the columns of a table or view
 -- where it stands, with their types, NOT NULL and collations; INCLUDING DEFAULTS their
@@ -3082,10 +3091,7 @@ local function like_columns(session, s)
     for _, c in ipairs(source) do
       local n = {
         name = c.name,
-        type = T.charsets
-            and c.type
-            and require("flatql.usercharset").liked(session, c.type, sc, target)
-          or c.type,
+        type = type_of_like(session, c.type, sc, target),
         notnull = c.notnull == true,
         autoincrement = false,
         unique = false,

@@ -3433,12 +3433,14 @@ add more:
 - `INCLUDING GENERATED`: their expressions (without it a generated column is an ordinary
   one).
 
-`EXCLUDING` takes one back; the last one said holds. A view's columns are typed as `CREATE
-TABLE ... AS` types them. Keys, `CHECK`s, indexes and comments are not copied, and
-PostgreSQL's other options (`INCLUDING ALL`, `CONSTRAINTS`, `INDEXES`, ...) are
-`UNSUPPORTED`. A name met twice is `column "a" specified more than once`. Where SQLite
-reads `LIKE t` as a column named `like` of type `t`, flatql reads the clause: such a
-column is written `"like"`.
+`EXCLUDING` takes one back; the last one said holds. A view's columns are typed as `CREATE TABLE
+... AS` types them. A domain, a type or a character set of the table's database stays that one,
+`sales.price` in another database of the directory; from an attached one a domain gives way to its
+base type, a character set to the built-in one, and a type is an error. Keys, `CHECK`s, indexes and
+comments are not copied, and PostgreSQL's other options (`INCLUDING ALL`, `CONSTRAINTS`, `INDEXES`,
+...) are `UNSUPPORTED`. A name met twice is `column "a" specified more than once`. Where SQLite
+reads `LIKE t` as a column named `like` of type `t`, flatql reads the clause: such a column is
+written `"like"`.
 
 ### COMMENT ON
 
