@@ -784,6 +784,13 @@ function M.validate(self, sql)
       fail("types", row, "the methods of type %s are not as CREATE TYPE writes them", row[2])
     elseif require("flatql.ordering").form(row) == false then
       fail("types", row, "the ordering of type %s is not as CREATE ORDERING writes it", row[2])
+    elseif not require("flatql.transform").groups(row) then
+      fail(
+        "types",
+        row,
+        "the transforms of type %s are not as CREATE TRANSFORM writes them",
+        row[2]
+      )
     elseif not require("flatql.reference").representation(row) then
       fail("types", row, "the reference of type %s is not as CREATE TYPE writes it", row[2])
     elseif type(row[9]) == "string" and not supertype(r.types, row) then

@@ -96,7 +96,7 @@ function M.result(db, sql)
   local ok, res = require("flatql.error").pcall(function()
     local last
     for _, s in ipairs(parser.parse(sql)) do
-      last = executor.run(db, s, function()
+      last = executor.program(db, s, function()
         return T.NULL
       end)
     end

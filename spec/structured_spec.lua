@@ -436,6 +436,64 @@ describe("structured types", function()
     a:close()
   end)
 
+  it("leave SQL and come in by the transform group of the session", function()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir))
+    assert(db:exec([[
+      CREATE TYPE p AS (n integer, s text) NOT FINAL
+        METHOD of_text (t text) RETURNS p SELF AS RESULT DETERMINISTIC;
+      CREATE METHOD of_text (t text) FOR p RETURN SELF.n(length(t)).s(t);
+      CREATE FUNCTION p_text (x p) RETURNS text DETERMINISTIC RETURN x.s || x.n;
+      CREATE TYPE mm AS integer;
+      CREATE FUNCTION mm_out (x mm) RETURNS integer DETERMINISTIC RETURN integer(x) / 10;
+      CREATE FUNCTION mm_in (x integer) RETURNS mm DETERMINISTIC RETURN mm(x * 10);
+      CREATE TRANSFORM FOR p g (TO SQL WITH METHOD of_text (text) FOR p,
+        FROM SQL WITH FUNCTION p_text);
+      CREATE TRANSFORM FOR mm g (TO SQL WITH FUNCTION mm_in, FROM SQL WITH FUNCTION mm_out);
+      CREATE TABLE t (id integer, x p, w mm);
+    ]]))
+    db:close()
+    db = assert(flatql.open(dir))
+    local function rows(sql, params, st)
+      local out = {}
+      for r in st and st:rows(params) or db:rows(sql, params) do
+        out[#out + 1] = { r[1], r[2] }
+      end
+      return out
+    end
+    local plain = assert(db:prepare("SELECT x, w FROM t WHERE id = ?"))
+    assert(db:exec("INSERT INTO t VALUES (?, ?, ?)", { 1, { n = 1, s = "a" }, 20 }))
+    assert(db:exec("SET DEFAULT TRANSFORM GROUP 'g'"))
+    for i = 2, 3 do
+      assert(db:exec("INSERT INTO t VALUES (?, ?, ?)", { i, ("b"):rep(i), i }))
+    end
+    assert.same({ { "a1", 2 }, { "bb2", 2 }, { "bbb3", 3 } }, rows("SELECT x, w FROM t"))
+    assert.same({ { 2, 2 } }, rows("SELECT id, w FROM t WHERE x = :x", { x = "bb" }))
+    assert.same({ { 3, 5 } }, rows("UPDATE t SET w = ? WHERE id = 3 RETURNING id, w", { 5 }))
+    local new = assert(db:prepare("SELECT x, w FROM t WHERE w = ?"))
+    local _, err = db:exec("SELECT * FROM t WHERE w = ?", { "x" })
+    assert.are.equal("07006", assert(err).sqlstate)
+    -- a prepared statement keeps the groups it was made with
+    assert.same({ { { n = 2, s = "bb" }, 20 } }, rows("", { 2 }, plain))
+    assert(db:exec("SET DEFAULT TRANSFORM GROUP 'flatql'"))
+    assert.same({ { "bbb3", 5 } }, rows("", { 5 }, new))
+    assert.same({ { "a1", 2 }, { "bb2", 2 } }, rows("", { 2 }, new))
+    assert.same({ { { n = 1, s = "a" }, 20 } }, rows("SELECT x, w FROM t WHERE id = 1"))
+    db:close()
+    -- transforms written by hand
+    local path = dir .. "/.flatql/types.json"
+    local file = assert(io.open(path, "rb"))
+    local text = file:read("*a")
+    file:close()
+    file = assert(io.open(path, "wb"))
+    file:write((text:gsub('group\\"', 'grop\\"', 1)))
+    file:close()
+    local bad
+    bad, err = flatql.open(dir)
+    assert.is_nil(bad)
+    assert.truthy(assert(err).message:find("the transforms of type ", 1, true))
+  end)
+
   it("have views of a type in a file and in an attached database", function()
     local dir = helpers.tmpdir()
     local db = assert(flatql.open(dir))

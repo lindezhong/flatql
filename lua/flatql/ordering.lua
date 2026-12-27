@@ -603,7 +603,7 @@ local function put(session, d, set, form, name)
       return nil
     end
     local copy = {}
-    for k = 1, math.max(#r, ROUTINE) do
+    for k = 1, #catalog.SYSTEM.types do
       copy[k] = r[k] == nil and NULL or r[k]
     end
     copy[FORM], copy[ROUTINE] = form, name

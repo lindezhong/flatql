@@ -4688,7 +4688,9 @@ local function run_set_session(session, s, param)
   end
   local v = planner.value(s.value, planner.context(session, nil, param))
   local text = type(v) == "string" and v:match("^%s*(.-)%s*$")
-  if not text and s.what == "path" then
+  if s.what == "transform group" then
+    require("flatql.transform").set(session, v, s.type)
+  elseif not text and s.what == "path" then
     E.raise("ERROR", "invalid schema name list specification: %s", tostring(v))
   elseif not text then
     E.raise(
@@ -5376,6 +5378,9 @@ local WRITES = {
   drop_cast = true,
   create_ordering = true,
   drop_ordering = true,
+  create_transform = true,
+  alter_transform = true,
+  drop_transform = true,
   drop_collation = true,
   create_assertion = true,
   drop_assertion = true,
@@ -5721,6 +5726,8 @@ function dispatch(session, s, param, cache, autocommit)
     return result(ordering.drop(session, s, function(st)
       dispatch(session, st, param, nil, autocommit)
     end))
+  elseif k == "create_transform" or k == "alter_transform" or k == "drop_transform" then
+    return result(require("flatql.transform")[k:match("^%a+")](session, s))
   elseif k == "comment" then
     return result(require("flatql.comment").run(session, s))
   elseif k == "merge" then
@@ -6051,15 +6058,36 @@ end
 ---@param into (fun(res: table): table)? what takes the rows it gives
 ---@return table
 function M.run(session, s, param, cache, into)
+  -- What a program runs (host): the transform groups its values and its rows pass by, or true.
+  local host = session.host
+  session.host = nil
+  local transforms = type(host) == "table" and host or nil
+  if transforms and s.kind ~= "execute" and s.kind ~= "execute_immediate" then
+    local transform = require("flatql.transform")
+    cache = cache or {}
+    param = transform.param(session, transforms, s, param, cache)
+    into = into
+      or function(res)
+        local own = res.transforms -- (a dynamic cursor's)
+        return transform.rows(session, own == nil and transforms or own, res)
+      end
+  end
   if s.kind == "execute" or s.kind == "execute_immediate" then
     -- What a CALL left that failed (run_statement): the names here are the session's.
     session.routine_frames, session.routine_body, session.body_cursors = nil, nil, nil
     if session.flagging then
       require("flatql.flagging").statement(session, s)
     end
-    local ok, res = pcall(require("flatql.dynamic").execute, session, s, param, function(...)
-      return M.run(session, ...)
-    end)
+    local ok, res = pcall(
+      require("flatql.dynamic").execute,
+      session,
+      s,
+      param,
+      function(st, p, plans, to, groups)
+        session.host = host and groups or nil -- (its own: those it was prepared with)
+        return M.run(session, st, p, plans, to)
+      end
+    )
     if not ok then
       error(located(res, s), 0)
     end
@@ -6082,6 +6110,19 @@ function M.run(session, s, param, cache, into)
     error(res, 0)
   end
   return res
+end
+
+---Run a statement of a program, to which its rows go and which gives its parameters: values of
+---user-defined types pass by the session's transform groups (transform.lua).
+---@param session table
+---@param s table
+---@param param fun(e: table): flatql.Value
+---@param cache table?
+---@param transforms table|true|nil a prepared statement's, true for none; nil: those there are
+---@return table
+function M.program(session, s, param, cache, transforms)
+  session.host = transforms or session.transforms or true
+  return M.run(session, s, param, cache)
 end
 
 require("flatql.routine").savepoints = { enter = enter_body, leave = leave_body }

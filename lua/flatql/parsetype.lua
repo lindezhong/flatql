@@ -502,6 +502,115 @@ function M.new(p)
     return type_into({})
   end
 
+  -- The function of an ordering or a transform (10.6 <specific routine designator>).
+  local function designator()
+    local f = { specific = accept_word("SPECIFIC") or nil }
+    local method = p.method_at(peek(), peek(1))
+    f.method_kind = method and P.method_kind() or nil
+    f.kind = method and "method" or accept_word("FUNCTION") and "function"
+    f.kind = f.kind or accept_word("ROUTINE") and "routine" or syntax()
+    f.schema, f.name = p.qualified()
+    f.types = not f.specific and p.routine().signature() or nil
+    f.of = method and not f.specific and P.method_of() or nil
+    return f
+  end
+
+  -- (TO SQL [WITH f], FROM SQL [WITH f]), each once, after "(" to ")" (11.67, 11.69, 11.70).
+  local function transform_elements(with)
+    local list, seen = {}, {}
+    repeat
+      local t = peek()
+      local way = accept_kw("FROM") and "from_sql" or expect_kw("TO") or "to_sql"
+      expect_word("SQL")
+      if seen[way] then
+        syntax(t)
+      end
+      seen[way] = true
+      if with then
+        expect_kw("WITH")
+      end
+      list[#list + 1] = { way = way, routine = with and designator() or nil }
+    until not accept_op(",")
+    return list
+  end
+
+  ---CREATE TRANSFORM FOR t g (elements) ... (9075-2 11.67), ALTER TRANSFORM FOR t g (ADD
+  ---(elements), DROP (kinds RESTRICT | CASCADE)) ... (11.68), DROP TRANSFORM ALL | g FOR t
+  ---RESTRICT | CASCADE (11.71).
+  ---@param what string create, alter or drop
+  ---@return table s
+  function P.transform(what)
+    advance(2)
+    local s = { kind = what .. "_transform" }
+    if what == "drop" then
+      if not accept_kw("ALL") then
+        s.group = (name(true))
+      end
+      expect_kw("FOR")
+      type_into(s)
+      s.cascade = p.drop_behavior()
+      return s
+    end
+    expect_kw("FOR")
+    type_into(s)
+    s.groups = {}
+    repeat
+      if is_word("LANGUAGE") and not is_op("(", 1) then
+        fail_at(peek(), "UNSUPPORTED", "transforms for a procedural language are not supported")
+      end
+      local g = { name = (name(true)) }
+      expect_op("(")
+      if what == "create" then
+        g.elements = transform_elements(true)
+      else
+        g.actions = {}
+        repeat
+          local a = { add = accept_kw("ADD") and true or false }
+          if not a.add then
+            expect_kw("DROP")
+          end
+          expect_op("(")
+          a.elements = transform_elements(a.add)
+          a.cascade = not a.add and p.drop_behavior() or nil
+          expect_op(")")
+          g.actions[#g.actions + 1] = a
+        until not accept_op(",")
+      end
+      expect_op(")")
+      s.groups[#s.groups + 1] = g
+    until not p.is_name(0, true)
+    return s
+  end
+
+  ---SET DEFAULT TRANSFORM GROUP v, SET TRANSFORM GROUP FOR TYPE t v (19.9), if one is next.
+  ---@return table? s
+  function P.set_transform()
+    local default = is_kw("DEFAULT") and is_word("TRANSFORM", 1)
+    if not default and not (is_word("TRANSFORM") and is_kw("GROUP", 1)) then
+      return nil
+    end
+    advance(default and 2 or 1)
+    expect_kw("GROUP")
+    local s = { kind = "set_session", what = "transform group" }
+    if not default then
+      expect_kw("FOR")
+      expect_word("TYPE")
+      type_into(s)
+    end
+    s.value = p.parse_expr()
+    return s
+  end
+
+  ---CURRENT_TRANSFORM_GROUP_FOR_TYPE t (6.4), after its first word, t.
+  ---@param t table
+  ---@return table node
+  function P.transform_group(t)
+    local node =
+      { kind = "call", name = ".transform_group", subtype = "transform_group", args = {} }
+    node.distinct, node.star, node.line, node.col = false, false, t.line, t.col
+    return type_into(node)
+  end
+
   ---CREATE ORDERING FOR t EQUALS ONLY BY | ORDER FULL BY (RELATIVE | MAP) WITH a routine | STATE
   ---[name] (9075-2 11.65), and DROP ORDERING FOR t RESTRICT | CASCADE (11.66).
   ---@param what string create or drop
@@ -535,15 +644,7 @@ function M.new(p)
     end
     s.by = accept_word("MAP") and "MAP" or accept_word("RELATIVE") and "RELATIVE" or syntax()
     expect_kw("WITH")
-    local f = { specific = accept_word("SPECIFIC") or nil }
-    local method = p.method_at(peek(), peek(1))
-    f.method_kind = method and P.method_kind() or nil
-    f.kind = method and "method" or accept_word("FUNCTION") and "function"
-    f.kind = f.kind or accept_word("ROUTINE") and "routine" or syntax()
-    f.schema, f.name = p.qualified()
-    f.types = not f.specific and p.routine().signature() or nil
-    f.of = method and not f.specific and P.method_of() or nil
-    s.routine = f
+    s.routine = designator()
     return s
   end
 

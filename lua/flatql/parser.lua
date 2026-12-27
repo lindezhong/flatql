@@ -111,6 +111,10 @@
 --   { kind = "create_ordering", type, tytok, equals, by ("RELATIVE", "MAP", "STATE"), routine
 --     (as create_cast's, with kind)?, specific? }, { kind = "drop_ordering", type, tytok,
 --     cascade } (ordering.lua)
+--   { kind = "create_transform", type, tytok, groups = { name, elements = { way ("to_sql",
+--     "from_sql"), routine }... }... }, { kind = "alter_transform", type, tytok, groups = {
+--     name, actions = { add, elements, cascade }... }... }, { kind = "drop_transform", group?
+--     (nil: ALL), type, tytok, cascade } (transform.lua)
 --   { kind = "create_collation", schema?, name, if_not_exists?, charset?, source ("c",
 --     "db.c"), pad? (PAD SPACE: true, NO PAD: false) }
 --   { kind = "drop_collation", if_exists, names ({ schema?, name }), cascade }
@@ -1417,6 +1421,8 @@ function M.parse(sql, file, dynamic)
         i = i + 1
       elseif is_op("::") then
         return later_parsers("type").static(n1, t1, t)
+      elseif #n1 == 32 and not q1 and n1:lower() == "current_transform_group_for_type" then
+        return later_parsers("type").transform_group(t)
       end
       -- tok, ttok, stok: the tokens of the name, the table's and the schema's.
       if accept_op(".") then
@@ -7247,7 +7253,10 @@ function M.parse(sql, file, dynamic)
           return { kind = "set_session", what = what:lower(), value = parse_expr() }
         end
       end
-      if is_word("ROLE") and (is_name(1) or peek(1).type == "string") then
+      local group = later_parsers("type").set_transform()
+      if group then
+        return group
+      elseif is_word("ROLE") and (is_name(1) or peek(1).type == "string") then
         no_privileges(peek(), "SET ROLE")
       elseif is_word("SESSION") and is_word("AUTHORIZATION", 1) then
         no_privileges(peek(), "SET SESSION AUTHORIZATION")
@@ -7437,12 +7446,13 @@ function M.parse(sql, file, dynamic)
             and ek ~= "create_collation"
             and ek ~= "create_cast"
             and ek ~= "create_ordering"
+            and ek ~= "create_transform"
           then
             fail_at(
               u,
               "SYNTAX",
               "CREATE SCHEMA takes CREATE TABLE, VIEW, INDEX, SEQUENCE, TRIGGER, FUNCTION, "
-                .. "PROCEDURE, TYPE, COLLATION, CAST"
+                .. "PROCEDURE, TYPE, COLLATION, CAST, ORDERING, TRANSFORM"
             )
           end
           el.line, el.col = el.line or u.line, el.col or u.col
@@ -7467,6 +7477,11 @@ function M.parse(sql, file, dynamic)
         return later_parsers("routine").create_cast()
       elseif is_word("ORDERING", 1) and (kw == "CREATE" or kw == "DROP") then
         return later_parsers("type").ordering(kw:lower())
+      elseif
+        (is_word("TRANSFORM", 1) or is_word("TRANSFORMS", 1))
+        and (kw == "CREATE" or kw == "ALTER" or kw == "DROP")
+      then
+        return later_parsers("type").transform(kw:lower())
       elseif kw == "CREATE" then
         return parse_create()
       elseif kw == "DROP" and is_word("SCHEMA", 1) then
@@ -8591,6 +8606,41 @@ MED_DUMP.create_ordering = function(s)
     f.of and " for " .. f.of.type or ""
   )
 end
+MED_DUMP.create_transform = function(s)
+  local out = {}
+  local function add(e)
+    local f = e.routine
+    out[#out + 1] = " " .. e.way:gsub("_", "-")
+    if f then
+      out[#out + 1] = (" with%s %s"):format(f.specific and " specific" or "", q(f.schema, f.name))
+      out[#out + 1] = f.types and " (" .. table.concat(f.types, ", ") .. ")" or ""
+      out[#out + 1] = f.of and " for " .. f.of.type or ""
+    end
+  end
+  for _, g in ipairs(s.groups) do
+    out[#out + 1] = " (" .. g.name
+    for _, e in ipairs(g.elements or {}) do
+      add(e)
+    end
+    for _, a in ipairs(g.actions or {}) do
+      out[#out + 1] = a.add and " (add" or " (drop"
+      for _, e in ipairs(a.elements) do
+        add(e)
+      end
+      out[#out + 1] = (a.cascade and " cascade" or "") .. ")"
+    end
+    out[#out + 1] = ")"
+  end
+  return "(" .. s.kind:gsub("_", "-") .. " " .. s.type .. table.concat(out)
+end
+MED_DUMP.alter_transform = MED_DUMP.create_transform
+MED_DUMP.drop_transform = function(s)
+  return ("(drop-transform %s %s%s"):format(
+    s.group or "all",
+    s.type,
+    s.cascade and " cascade" or ""
+  )
+end
 MED_DUMP.drop_ordering = function(s)
   return "(drop-ordering " .. s.type .. (s.cascade and " cascade" or "")
 end
@@ -8993,7 +9043,7 @@ function M.dump(s)
     lines[1] = "(use " .. s.name
   elseif k == "set_session" then
     local value = s.value and dump_expr(s.value) or s.what == "collation" and "none" or "local"
-    lines[1] = "(set-" .. s.what:gsub(" ", "-") .. " " .. value
+    lines[1] = "(set-" .. s.what:gsub(" ", "-") .. " " .. (s.type and s.type .. " " or "") .. value
   elseif k == "load" then
     lines[1] = "(load " .. s.name
   elseif k == "create_extension" then

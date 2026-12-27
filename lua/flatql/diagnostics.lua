@@ -103,6 +103,8 @@ local OTHERS = {
   drop_trigger = { "DROP TRIGGER", 34 },
   drop_cast = { "DROP CAST", 78 },
   drop_ordering = { "DROP ORDERING", 115 },
+  drop_transform = { "DROP TRANSFORM", 116 },
+  alter_transform = { "ALTER TRANSFORM", 127 },
   drop_view = { "DROP VIEW", 36 },
   rollback = { "ROLLBACK WORK", 62 },
   create_schema = { "CREATE SCHEMA", 64 },
@@ -115,6 +117,7 @@ local OTHERS = {
   truncate = { "TRUNCATE TABLE", 139 },
   create_cast = { "CREATE CAST", 52 },
   create_ordering = { "CREATE ORDERING", 114 },
+  create_transform = { "CREATE TRANSFORM", 117 },
   create_type = { "CREATE TYPE", 83 },
   create_view = { "CREATE VIEW", 84 },
 }

@@ -73,6 +73,7 @@ end
 ---@field n_changes integer changes() (executor.lua counted)
 ---@field n_total integer total_changes()
 ---@field last_rowid integer last_insert_rowid()
+---@field transforms table? the transform groups SET names (transform.lua)
 local DB = {}
 DB.__index = DB
 
@@ -344,7 +345,7 @@ local function run_with(self, e, i, params)
   local box = e.box
   local saved, saved_vals = box.params, box.vals
   box.params, box.vals = params, {}
-  local ok, res = pcall(executor.run, self, e.stmts[i], e.bind, e.caches[i])
+  local ok, res = pcall(executor.program, self, e.stmts[i], e.bind, e.caches[i], e.transforms)
   box.params, box.vals = saved, saved_vals
   if not ok then
     error(res, 0)
@@ -442,6 +443,7 @@ function DB:prepare(sql)
     end
     local box = {}
     local e = { stmts = stmts, box = box, bind = binder(box), caches = { {} } }
+    e.transforms = self.transforms or true -- (transform.lua: SET after it does not change them)
     return setmetatable({ db = self, e = e, closed = false }, Stmt)
   end)
   if not ok then

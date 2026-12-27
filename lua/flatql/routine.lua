@@ -320,6 +320,9 @@ local SCHEMA_STATEMENTS = {
   drop_cast = true,
   create_ordering = true,
   drop_ordering = true,
+  create_transform = true,
+  alter_transform = true,
+  drop_transform = true,
   drop_collation = true,
   create_assertion = true,
   drop_assertion = true,
@@ -507,6 +510,7 @@ local function create_method(session, s, schema)
     local new = { schema = schema, d = d, sc = sc, row = row }
     require("flatql.usercast").replaced(session, new)
     require("flatql.ordering").replaced(session, new)
+    require("flatql.transform").replaced(session, new)
   end
   return 0
 end
@@ -585,6 +589,7 @@ function M.create(session, s, schema)
   if old then
     require("flatql.usercast").replaced(session, new)
     require("flatql.ordering").replaced(session, new)
+    require("flatql.transform").replaced(session, new)
   end
   if callers and before then
     -- What calls a routine calls the one it was made with (9075-2 10.4: found once).
@@ -1166,14 +1171,16 @@ end
 -- (vals) when it gives none (res nil).
 local function output_row(session, s, params, res, vals)
   local names, row = {}, {}
+  local given = {} -- (the parameters, whose types transform.lua asks for)
   if not res then
     for k, p in ipairs(params) do
       if p.mode then
+        given[#given + 1] = p
         names[#names + 1] = p.name or ("column" .. #names + 1)
         row[#names] = vals[k]
       end
     end
-    return { changes = 0, names = names, rows = { row } }
+    return { changes = 0, names = names, rows = { row }, given = given }
   end
   local got = res.names or {}
   local rows = res.rows or {}
@@ -1198,13 +1205,14 @@ local function output_row(session, s, params, res, vals)
   for _, p in ipairs(params) do
     if p.mode then
       local n = #names + 1
+      given[n] = p
       names[n] = p.name or ("column" .. n)
       local conv = distinct.pass(session, p, p.home, (res.last or {})[n])
       local value = { kind = "literal", value = distinct.put(conv, first[n]) }
       row[n] = planner.compile(converted(p.home, value, p.type), cx).f(nil)
     end
   end
-  return { changes = 0, names = names, rows = { row } }
+  return { changes = 0, names = names, rows = { row }, given = given }
 end
 
 -- A copy of a statement, for a schema statement to work on (it runs at each CALL).
@@ -1274,6 +1282,11 @@ local function put_element(session, p, array, at, v)
   return out
 end
 
+local function user_defined(session, p, home)
+  local dom = require("flatql.domain").of_cast(session, p.type, home)
+  return dom and dom.key and not dom.ref and not dom.composite
+end
+
 -- FETCH ... INTO, EXECUTE ... INTO and GET DESCRIPTOR in a body: the values of the row they give
 -- (res) into the parameters; without a row these stay.
 local function put_into(session, st, name, params, vals, res)
@@ -1295,8 +1308,18 @@ local function put_into(session, st, name, params, vals, res)
     local k = diagnostics.target(name, params, x, what)
     local p = params[k]
     local to = x.index and { name = p.name, type = T.collection_type(p.type) or p.type } or p
-    local conv = distinct.pass(session, to, p.home, (res.last or {})[i])
-    local v = distinct.put(conv, row[i])
+    local m, v = (res.last or {})[i], row[i]
+    if res.transforms and not user_defined(session, to, p.home) then
+      -- Dynamic SQL: a value of a user-defined type for a parameter of a predefined one leaves it
+      -- by a FROM SQL function (20.11 GR 6 d iii).
+      local transform = require("flatql.transform")
+      local from_sql, t =
+        transform.output(session, res.transforms, transform.given(session, res, i))
+      if from_sql then
+        v, m = from_sql(v), { type = overload.name(t) }
+      end
+    end
+    v = distinct.put(distinct.pass(session, to, p.home, m), v)
     if x.index then
       got[i] = { k, index_of(session, x.index), v }
     else
@@ -1317,7 +1340,7 @@ end
 -- that sees no parameter of the procedure. Gives its result, and the statement.
 local function run_text(session, st, exec, put)
   local res, prepared
-  require("flatql.dynamic").execute(session, st, null_param, function(x, param, plans, into)
+  require("flatql.dynamic").execute(session, st, null_param, function(x, param, plans, into, groups)
     prepared = x
     if not IN_PROCEDURE[x.kind] and not SCHEMA_STATEMENTS[x.kind] then
       E.raise("ERROR", "%s is not allowed in a procedure's body", assigning(x))
@@ -1333,6 +1356,7 @@ local function run_text(session, st, exec, put)
     else
       res = exec(x, param, plans)
     end
+    res.transforms = groups
     session.routine_body = scope
     if st.into then
       put(res)

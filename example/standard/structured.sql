@@ -228,3 +228,21 @@ SELECT cost FROM stock WHERE id = 2;
 -- 6
 DROP VIEW items;
 -- error: cannot drop view items because other objects depend on it
+
+-- A transform: what a value of a type is outside SQL.
+CREATE TYPE temp_c AS decimal(4, 1);
+CREATE FUNCTION temp_text (t temp_c) RETURNS varchar(10)
+  DETERMINISTIC RETURN CAST(decimal(t) AS varchar(8)) || ' C';
+CREATE TRANSFORM FOR temp_c nice (FROM SQL WITH FUNCTION temp_text (temp_c));
+CREATE TABLE days (day integer, high temp_c);
+INSERT INTO days VALUES (1, temp_c(21.5));
+SET DEFAULT TRANSFORM GROUP 'nice';
+SELECT high FROM days;
+-- high
+-- 21.5 C
+SET DEFAULT TRANSFORM GROUP 'flatql';
+SELECT high FROM days;
+-- high
+-- 21.5
+ALTER TRANSFORM FOR temp_c nice (DROP (FROM SQL));
+DROP TRANSFORM ALL FOR temp_c;

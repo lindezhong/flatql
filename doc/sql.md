@@ -150,6 +150,9 @@ CREATE ORDERING FOR type EQUALS ONLY BY STATE [specific_name]
 CREATE ORDERING FOR type EQUALS ONLY | ORDER FULL BY MAP | RELATIVE
   WITH [SPECIFIC] FUNCTION f [(types)] | WITH METHOD m [()] FOR type
 DROP ORDERING FOR type [CASCADE | RESTRICT]
+CREATE TRANSFORM FOR type group (TO SQL WITH FUNCTION f, FROM SQL WITH FUNCTION g) ...
+ALTER TRANSFORM FOR type group (ADD (TO SQL WITH FUNCTION f) | DROP (FROM SQL), ...) ...
+DROP TRANSFORM group | ALL FOR type [CASCADE | RESTRICT]
 
 CREATE COLLATION [IF NOT EXISTS] [db.]name [FOR charset] FROM collation [NO PAD | PAD SPACE]
 DROP COLLATION [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
@@ -202,6 +205,7 @@ USE database | SET SCHEMA 'database' | SET PATH 'database, ...'
 SET TIME ZONE interval | LOCAL | DEFAULT | hours | 'zone'
 SET CATALOG 'flatql'   SET NAMES 'UTF8' | 'SQL_TEXT'
 SET COLLATION 'name' [FOR charset, ...] | SET NO COLLATION [FOR charset, ...]
+SET DEFAULT TRANSFORM GROUP 'group' | SET TRANSFORM GROUP FOR TYPE type 'group'
 CREATE DATABASE [IF NOT EXISTS] name
 DROP DATABASE [IF EXISTS] name
 CREATE SCHEMA [IF NOT EXISTS] name [AUTHORIZATION user] [PATH name, ...]
@@ -3472,6 +3476,49 @@ a structured type, with references to them. PostgreSQL and SQLite have none.
   `CASCADE` drops the ones, and leaves the others without a scope. `ALTER TYPE` renames an attribute
   with `CASCADE`, but does not add, drop or change one while its type has a view (`2BP01`).
 - `INFORMATION_SCHEMA.TABLES` and `flatql.tables` have the type as a typed table's.
+
+#### Transforms
+
+```sql
+CREATE TYPE temp_c AS decimal(4, 1);
+CREATE FUNCTION temp_text (t temp_c) RETURNS varchar(10)
+  DETERMINISTIC RETURN CAST(decimal(t) AS varchar(8)) || ' C';
+CREATE FUNCTION text_temp (s varchar(10)) RETURNS temp_c
+  DETERMINISTIC
+  RETURN temp_c(CAST(substring(s FROM 1 FOR position(' ' IN s) - 1) AS decimal(4, 1)));
+CREATE TRANSFORM FOR temp_c nice
+  (TO SQL WITH FUNCTION text_temp (varchar(10)), FROM SQL WITH FUNCTION temp_text (temp_c));
+CREATE TABLE days (day integer, high temp_c);
+INSERT INTO days VALUES (1, temp_c(21.5));
+SET DEFAULT TRANSFORM GROUP 'nice';
+SELECT high FROM days;                                                             -- 21.5 C
+SET TRANSFORM GROUP FOR TYPE temp_c 'flatql';
+SELECT high FROM days;                                                             -- 21.5
+```
+
+A transform (the standard's S241, S242) says what a value of a distinct or a structured type is
+outside SQL. PostgreSQL's `CREATE TRANSFORM` is another thing, for its procedural languages
+(`0A000`); SQLite has none.
+
+- **A group** has up to two functions, `DETERMINISTIC` ones of the type's database: `FROM SQL`
+  makes a value of a built-in type (no array, multiset or row) of one of the type, `TO SQL` the
+  other way. `TO SQL WITH METHOD m (t) FOR type` is a [method](#methods) `SELF AS RESULT`, called
+  on a new value. A type has a group's name once, also with the types over and under it.
+- **`SET TRANSFORM GROUP FOR TYPE t 'g'`** makes `g` the group of `t` and its subtypes in this
+  session, **`SET DEFAULT TRANSFORM GROUP 'g'`** that of the types without one. A type is
+  transformed by the functions of the type it is under, when it has none. Every type has the group
+  `flatql`, the one at first: tables in Lua, JSON as text. `ROLLBACK` does not undo it.
+- **Where**: the rows that Lua and the command line get, and the parameters Lua gives, where the
+  statement says that they are of the type (a column, a comparison, a `CAST`). Also a value that
+  `EXECUTE` or a dynamic cursor's `FETCH` puts `INTO` a parameter or a descriptor's item of a
+  built-in type, and one that `USING` gives for a `?` of the type. In SQL, and in files, values stay
+  as they are; so do those in an array, a multiset or a row.
+- Without a function in the group it is an error (`0700B`), and with a value of another type than
+  `TO SQL` takes (`07006`).
+- A prepared statement keeps the groups it was prepared with, Lua's too.
+- `CURRENT_DEFAULT_TRANSFORM_GROUP` and `CURRENT_TRANSFORM_GROUP_FOR_TYPE t` are the names.
+- **`ALTER TRANSFORM`** adds functions to groups or takes them out. `DROP FUNCTION` of one is
+  refused (`2BP01`), `CASCADE` drops its groups.
 
 ### Casts of your own
 

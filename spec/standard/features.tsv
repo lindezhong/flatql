@@ -392,8 +392,8 @@ S211	User-defined cast functions	yes
 S231	Structured type locators	host	locators
 S232	Array locators	host	locators
 S233	Multiset locators	host	locators
-S241	Transform functions	no	no transforms
-S242	Alter transform statement	no	no transforms
+S241	Transform functions	yes	
+S242	Alter transform statement	yes	
 S251	User-defined orderings	partial	a distinct type keeps its own ordering
 S261	Specific type method	yes	
 S271	Basic multiset support	yes	

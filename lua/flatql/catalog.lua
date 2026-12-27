@@ -223,7 +223,8 @@ M.SYSTEM = {
   -- collate? }, whether it is FINAL and INSTANTIABLE, and the type it is UNDER, whose attributes
   -- come before its own; the methods specified, a JSON array (method.lua); its ordering, with
   -- the specific name of its function (ordering.lua); and what references to it are made of when
-  -- the system does not generate them, USING type or FROM [attributes] (reference.lua).
+  -- the system does not generate them, USING type or FROM [attributes] (reference.lua). The
+  -- transform groups of either kind of type, a JSON array (transform.lua).
   types = {
     { "schema", "TEXT" },
     { "name", "TEXT" },
@@ -238,6 +239,7 @@ M.SYSTEM = {
     { "ordering", "TEXT", omit = true },
     { "ordering_routine", "TEXT", omit = true },
     { "reference", "TEXT", omit = true },
+    { "transforms", "TEXT", omit = true },
   },
   -- User-defined casts (the standard's S211, CREATE CAST; usercast.lua): the two types as
   -- written, a distinct type by its name; the specific name of the function; whether it converts

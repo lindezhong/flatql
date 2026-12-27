@@ -1,0 +1,559 @@
+# Transforms (the standard's S241, S242; 9075-2 4.7.6, 11.67 to 11.71, 19.9)
+onlyif flatql
+statement ok
+create type addr as (street varchar(20), zip integer) not final method of_text (t varchar(40)) returns addr self as result deterministic
+
+onlyif flatql
+statement ok
+create method of_text (t varchar(40)) for addr return self.street(substring(t from 1 for position(' ' in t) - 1)).zip(cast(substring(t from position(' ' in t) + 1) as integer))
+
+onlyif flatql
+statement ok
+create function addr_text (a addr) returns varchar(40) deterministic return a.street || ' ' || cast(a.zip as varchar(10))
+
+onlyif flatql
+statement ok
+create type usd as decimal(10,2) final
+
+onlyif flatql
+statement ok
+create function usd_text (a usd) returns varchar(40) deterministic return '$' || cast(decimal(a) as varchar(20))
+
+onlyif flatql
+statement ok
+create function text_usd (a varchar(40)) returns usd deterministic return usd(cast(substring(a from 2) as decimal(10,2)))
+
+onlyif flatql
+statement ok
+create transform for addr line (from sql with function addr_text (addr), to sql with method of_text (varchar(40)) for addr)
+
+onlyif flatql
+statement ok
+create transforms for usd line (to sql with function text_usd (varchar(40)), from sql with function usd_text) other (from sql with specific function usd_text)
+
+onlyif flatql
+statement ok
+create table t (id integer, a addr, p usd)
+
+onlyif flatql
+statement ok
+insert into t values (1, new addr().street('Main').zip(5), usd(3.50)), (2, null, null)
+
+# the group every type has
+onlyif flatql
+query
+values (current_default_transform_group, current_transform_group_for_type addr)
+----
+'flatql','flatql'
+
+onlyif flatql
+query
+select * from t
+----
+1,{"street":"Main","zip":5},3.50
+2,NULL,NULL
+
+onlyif flatql
+statement ok
+set default transform group 'line'
+
+onlyif flatql
+query
+values (current_default_transform_group, current_transform_group_for_type addr)
+----
+'line','line'
+
+onlyif flatql
+query
+select * from t
+----
+1,'Main 5','$3.50'
+2,NULL,NULL
+
+onlyif flatql
+query
+insert into t values (3, new addr().street('X').zip(6), usd(1)) returning a, p
+----
+'X 6','$1.00'
+
+# in SQL the values are as they were
+onlyif flatql
+query
+select a, a.zip, count(*) from t where a is not null group by a order by a.zip desc
+----
+'X 6',6,1
+'Main 5',5,1
+
+onlyif flatql
+query
+select array[p] from t where id = 1
+----
+[3.50]
+
+# one type's own group, then a name written as a delimited identifier
+onlyif flatql
+statement ok
+set transform group for type addr 'flatql'
+
+onlyif flatql
+query
+select * from t where id = 1
+----
+1,{"street":"Main","zip":5},'$3.50'
+
+onlyif flatql
+statement ok
+set transform group for type usd ' "OTHER" '
+
+onlyif flatql
+query
+select p from t where id = 1
+----
+'$3.50'
+
+onlyif flatql
+statement ok
+set transform group for type usd 'nope'
+
+onlyif flatql
+statement error
+select p from t where id = 1
+----
+data type transform function violation: type usd has no FROM SQL function in the group nope
+
+onlyif flatql
+query
+select id from t where id = 1
+----
+1
+
+onlyif flatql
+statement ok
+set transform group for type usd 'line'
+
+onlyif flatql
+statement error
+set default transform group 'a b'
+----
+invalid transform group name specification: a b
+
+onlyif flatql
+statement error
+set default transform group null
+----
+invalid transform group name specification: NULL
+
+onlyif flatql
+statement error
+set transform group for type nope 'line'
+----
+type "nope" does not exist
+
+# dynamic SQL: the groups are those of the PREPARE (19.9 NOTE 536)
+onlyif flatql
+statement ok
+set transform group for type addr 'line'
+
+onlyif flatql
+statement ok
+prepare st from 'select a, p from t where a = ?'
+
+onlyif flatql
+statement ok
+set transform group for type addr 'flatql'
+
+onlyif flatql
+query
+execute st using 'Main 5'
+----
+'Main 5','$3.50'
+
+onlyif flatql
+query
+execute st using new addr().street('Main').zip(5)
+----
+'Main 5','$3.50'
+
+onlyif flatql
+statement error
+execute st using 5
+----
+restricted data type attribute violation: integer value for type character varying of function of_text
+
+# USING and INTO in a body
+onlyif flatql
+statement ok
+create procedure dyn (in k varchar(40), out o varchar(40), out n varchar(40)) begin atomic execute st into o, n using k; end
+
+onlyif flatql
+query
+call dyn('X 6', null, null)
+----
+'X 6','$1.00'
+
+onlyif flatql
+statement ok
+create procedure same (out o addr, out n usd) begin atomic execute st into o, n using 'X 6'; end
+
+onlyif flatql
+query
+call same(null, null)
+----
+{"street":"X","zip":6},'$1.00'
+
+onlyif flatql
+statement ok
+set transform group for type addr 'line'
+
+onlyif flatql
+query
+call same(null, null)
+----
+'X 6','$1.00'
+
+# descriptor areas: an item of a predefined type
+onlyif flatql
+statement ok
+allocate descriptor d
+
+onlyif flatql
+statement ok
+set descriptor d count = 2
+
+onlyif flatql
+statement ok
+set descriptor d value 1 type = 12, length = 40
+
+onlyif flatql
+statement ok
+set descriptor d value 2 type = 12, length = 40
+
+onlyif flatql
+statement ok
+execute st into sql descriptor d using 'Main 5'
+
+onlyif flatql
+query
+get descriptor d value 1 v = data
+----
+'Main 5'
+
+onlyif flatql
+query
+get descriptor d value 2 v = data
+----
+'$3.50'
+
+# cursors
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare c cursor for select a from t order by id
+
+onlyif flatql
+query
+fetch 2 from c
+----
+'Main 5'
+NULL
+
+onlyif flatql
+statement ok
+declare e cursor for st
+
+onlyif flatql
+statement ok
+open e using 'X 6'
+
+onlyif flatql
+query
+fetch e
+----
+'X 6','$1.00'
+
+onlyif flatql
+statement ok
+commit
+
+# ALTER TRANSFORM
+onlyif flatql
+statement error
+alter transform for usd line (add (from sql with function usd_text))
+----
+transform group "line" already has a FROM SQL function
+
+onlyif flatql
+statement ok
+alter transform for usd line (drop (to sql, from sql restrict), add (from sql with function usd_text (usd))) other (add (to sql with function text_usd))
+
+onlyif flatql
+query
+select transforms from flatql.types where name = 'usd'
+----
+'[{"group":"line","from_sql":"usd_text"},{"group":"other","to_sql":"text_usd","from_sql":"usd_text"}]'
+
+onlyif flatql
+statement ok
+alter transform for usd other (drop (to sql cascade))
+
+onlyif flatql
+statement error
+alter transform for usd other (drop (to sql))
+----
+transform group "other" has no TO SQL function
+
+onlyif flatql
+statement error
+alter transform for usd nope (drop (to sql))
+----
+transform group "nope" for type usd does not exist
+
+# a function of a transform
+onlyif flatql
+statement error
+drop function usd_text (usd) restrict
+----
+cannot drop function usd_text because other objects depend on it
+
+onlyif flatql
+statement ok
+create or replace function usd_text (a usd) returns varchar(40) deterministic return 'USD ' || cast(decimal(a) as varchar(20))
+
+onlyif flatql
+query
+select p from t where id = 1
+----
+'USD 3.50'
+
+onlyif flatql
+statement error
+create or replace function usd_text (a usd) returns varchar(40) return 'USD'
+----
+transform function usd_text must be DETERMINISTIC
+
+onlyif flatql
+statement ok
+drop function usd_text (usd) cascade
+
+onlyif flatql
+query
+select transforms from flatql.types where name = 'usd'
+----
+NULL
+
+onlyif flatql
+statement error
+drop transform line for usd restrict
+----
+transform group "line" for type usd does not exist
+
+onlyif flatql
+statement ok
+drop transform line for addr restrict
+
+onlyif flatql
+statement ok
+drop transform all for addr cascade
+
+onlyif flatql
+statement error
+select a from t where id = 1
+----
+data type transform function violation: type addr has no FROM SQL function in the group line
+
+reset
+
+# subtypes: a group is of one type of a family, and of those under it
+onlyif flatql
+statement ok
+create type a as (n integer) not final
+
+onlyif flatql
+statement ok
+create type b under a as (m integer) not final
+
+onlyif flatql
+statement ok
+create type c under b as (k integer) not final
+
+onlyif flatql
+statement ok
+create function a_out (x a) returns integer deterministic return x.n
+
+onlyif flatql
+statement ok
+create function a_in (x integer) returns a deterministic return new a().n(x)
+
+onlyif flatql
+statement ok
+create function b_out (x b) returns integer deterministic return x.m
+
+onlyif flatql
+statement ok
+create transform for a g (from sql with function a_out, to sql with function a_in)
+
+onlyif flatql
+statement error
+create transform for b g (from sql with function b_out)
+----
+transform group "g" for type a already exists
+
+onlyif flatql
+statement ok
+create transform for b h (from sql with function b_out)
+
+onlyif flatql
+statement error
+create transform for a h (from sql with function a_out)
+----
+transform group "h" for type b already exists
+
+onlyif flatql
+statement ok
+set transform group for type a 'g'
+
+onlyif flatql
+query
+values (new a().n(1), new b().n(2), new c().n(3))
+----
+1,2,3
+
+onlyif flatql
+statement ok
+set transform group for type b 'h'
+
+onlyif flatql
+query
+values (new a().n(1), new b().n(2).m(7), new c().m(9))
+----
+1,7,9
+
+onlyif flatql
+query
+values (current_transform_group_for_type a, current_transform_group_for_type b, current_transform_group_for_type c)
+----
+'g','h','h'
+
+# what the functions have to be (11.67 SR 4)
+onlyif flatql
+statement ok
+create function writes (x a) returns integer modifies sql data deterministic return 1
+
+onlyif flatql
+statement ok
+create function loose (x a) returns integer return 1
+
+onlyif flatql
+statement ok
+create function many (x a) returns integer array deterministic return array[1]
+
+onlyif flatql
+statement ok
+create function day (x a) returns date deterministic return date '2024-01-01'
+
+onlyif flatql
+statement error
+create transform for a m (from sql with function writes)
+----
+transform function writes must not be declared MODIFIES SQL DATA
+
+onlyif flatql
+statement error
+create transform for a m (from sql with function loose)
+----
+transform function loose must be DETERMINISTIC
+
+onlyif flatql
+statement error
+create transform for a m (from sql with function many)
+----
+transform function many must return a predefined type
+
+onlyif flatql
+statement error
+create transform for a m (from sql with function b_out)
+----
+transform function b_out must have one parameter, of type a
+
+onlyif flatql
+statement error
+create transform for a m (from sql with function nope)
+----
+function nope does not exist
+
+onlyif flatql
+statement error
+create transform for a m (to sql with function a_out)
+----
+transform function a_out must have one parameter, of a predefined type
+
+onlyif flatql
+statement error
+create transform for b m (to sql with function a_in)
+----
+transform function a_in must return type b
+
+onlyif flatql
+statement error
+create transform for a m (from sql with function day, to sql with function a_in)
+----
+transform functions of the group m are of types integer and date
+
+onlyif flatql
+statement error
+create transform for a m (from sql with function a_out, from sql with function a_out)
+----
+near "from": syntax error
+
+onlyif flatql
+statement error
+create transform for a m (from sql with function a_out) m (from sql with function a_out)
+----
+transform group "m" is specified more than once
+
+onlyif flatql
+statement error
+create transform for a flatql (from sql with function a_out)
+----
+transform group "flatql" for type a already exists
+
+onlyif flatql
+statement error
+create transform for nope m (from sql with function a_out)
+----
+type "nope" does not exist
+
+onlyif flatql
+statement error
+create transform for a language plperl (from sql with function a_out)
+----
+transforms for a procedural language are not supported
+
+onlyif flatql
+statement error
+drop type b restrict
+----
+cannot drop type b because other objects depend on it
+
+onlyif flatql
+statement ok
+drop type a cascade
+
+onlyif flatql
+query
+select count(*) from flatql.types
+----
+0
+
+onlyif flatql
+statement ok
+create schema s create type d as integer final create function d_out (x d) returns integer deterministic return integer(x) create transform for d g (from sql with function d_out)
+
+onlyif flatql
+query
+select schema, name, transforms from flatql.types
+----
+'s','d','[{"group":"g","from_sql":"d_out"}]'

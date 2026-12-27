@@ -163,7 +163,7 @@ local function run_sql(S, sql, line)
         draw_plan(S, executor.run(db, { kind = "explain", stmt = s }, no_params).rows)
       end
       local t0 = os.clock()
-      local res = executor.run(db, s, no_params)
+      local res = executor.program(db, s, no_params)
       if s.kind == "explain" then
         draw_plan(S, res.rows)
       elseif res.names then

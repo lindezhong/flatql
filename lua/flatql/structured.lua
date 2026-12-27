@@ -497,6 +497,14 @@ local function subtype(e, name, x, cx)
   return dom
 end
 
+---CURRENT_TRANSFORM_GROUP_FOR_TYPE t.
+---@param e table
+---@param cx table
+---@return table
+function M.transform_group(e, cx)
+  return require("flatql.transform").current(e, cx)
+end
+
 ---TREAT(x AS t) (9075-2 6.16): x, which must be of the type t or a subtype of it.
 ---@param e table
 ---@param cx table
@@ -695,6 +703,7 @@ function M.create(session, s, schema, d, sc)
   row[7], row[8], row[9] = s.final ~= false, s.instantiable ~= false, super or NULL
   row[10] = require("flatql.method").specified(s, d, sc, schema, session)
   row[11], row[12], row[13] = NULL, NULL, require("flatql.reference").written(s)
+  row[14] = NULL -- (CREATE TRANSFORM's)
   session.journal:push(d.catalog:insert_rows({ { "types", row } }))
   local dom = assert(d.catalog:domain(sc, s.name))
   for _, a in ipairs(later) do

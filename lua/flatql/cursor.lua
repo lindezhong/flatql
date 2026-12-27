@@ -634,7 +634,12 @@ function M.fetch(session, s, param)
   local out = {}
   fetch(c, s.dir, s.count, out)
   as_now(session, c, out)
-  return { names = c.names, rows = out, last = c.last }
+  -- (a dynamic cursor's rows leave SQL by the groups its statement was prepared with)
+  local groups = nil
+  if c.prepared then
+    groups = c.prepared.transforms or false
+  end
+  return { names = c.names, rows = out, last = c.last, transforms = groups }
 end
 
 -- A received cursor has the next result set of its sequence.

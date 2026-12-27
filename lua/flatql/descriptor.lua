@@ -880,9 +880,10 @@ end
 ---@param n integer the parameters of the statement
 ---@param param function
 ---@return flatql.Value[]
+---@return table types the designators of their types
 function M.values(session, x, n, param)
   local message = "using clause does not match dynamic parameter specifications"
-  local out = {}
+  local out, types = {}, {}
   for k, top in ipairs(tops(find(session, x, param), n, message)) do
     local v = top.x.DATA
     if (top.x.INDICATOR or 0) < 0 then
@@ -891,8 +892,9 @@ function M.values(session, x, n, param)
       E.raise("ERROR", "%s: item %d of the descriptor has no DATA", message, top.at)
     end
     out[k] = v
+    types[k] = top.type and overload.designator(session, top.type) or nil
   end
-  return out
+  return out, types
 end
 
 ---INTO DESCRIPTOR (20.11): the function that puts the row a statement gives into the area, and
@@ -916,6 +918,15 @@ function M.into(session, x, param)
     end
     for k, top in ipairs(places) do
       local v = row[k]
+      local groups = res.transforms
+      if groups and not overload.distinct(overload.designator(session, top.type or "")) then
+        -- A value of a user-defined type for an item of a predefined one (20.11 GR 6 d iii).
+        local transform = require("flatql.transform")
+        local from_sql = transform.output(session, groups, transform.given(session, res, k))
+        if from_sql then
+          v = from_sql(v)
+        end
+      end
       if v ~= NULL and top.type then
         v = dynamic.cast(session, v, top.type)
       end

@@ -337,7 +337,7 @@ end
 -- cache }.
 -- given: the types PostgreSQL's PREPARE writes; attributes: a cursor's of it.
 local function prepare(session, st, given, attrs)
-  local typing = {}
+  local typing = {} ---@type table
   for k, name in ipairs(given or {}) do
     local key = overload.designator(session, name)
     if not key then
@@ -375,6 +375,7 @@ local function prepare(session, st, given, attrs)
     inputs = inputs(st, n, params, at, r),
     box = box,
     cache = {},
+    transforms = session.transforms,
     attributes = attrs or {},
     param = function(e)
       return box.vals[e.index] or NULL
@@ -385,8 +386,16 @@ end
 -- Running -------------------------------------------------------------------------------
 
 -- A value as a parameter of a type has it (20.10 GR 6): by a CAST, but a character string of
--- any length, which the place it goes to checks.
-local function converted(session, v, t)
+-- any length, which the place it goes to checks. One of a predefined type becomes one of a
+-- user-defined type by its TO SQL function in the group used (transform.lua). from: the designator
+-- of the value's type, where it is known.
+local function converted(session, v, t, from, transforms)
+  local to_sql = transforms
+    and not (overload.distinct(from) or T.is_row(v))
+    and require("flatql.transform").input(session, transforms, t.key)
+  if to_sql then
+    return to_sql(v)
+  end
   local key = v ~= NULL and overload.plain(session, t.key)
   return key and M.cast(session, v, paramtype.named(key)) or v
 end
@@ -405,12 +414,23 @@ local function count(p, n)
   end
 end
 
--- The values as the parameters of a statement have them, by their numbers.
-local function convert(session, p, vals)
+-- The values as the parameters of a statement have them, by their numbers. types: the designators
+-- of the values' types, where they are known.
+local function convert(session, p, vals, types)
   local out = {}
   for k, v in ipairs(vals) do
     local index = p.inputs[k].index
-    out[index] = converted(session, v, p.types[index])
+    out[index] = converted(session, v, p.types[index], types and types[k], p.transforms)
+  end
+  return out
+end
+
+-- The designators of the types of USING's values, which only a transform asks for.
+local function value_types(session, p, list)
+  local out = {}
+  for k, e in ipairs(p.transforms and list or {}) do
+    local ok, t = pcall(overload.type_of, e, planner.context(session, nil, null_param))
+    out[k] = ok and t or nil
   end
   return out
 end
@@ -421,6 +441,7 @@ end
 ---@param s table the statement
 ---@param param fun(e: table): flatql.Value
 ---@return flatql.Value[]
+---@return table types the designators of their types, where they are known
 function M.given(session, p, s, param)
   if s.using_descriptor then
     return require("flatql.descriptor").values(session, s.using_descriptor, #p.inputs, param)
@@ -429,7 +450,21 @@ function M.given(session, p, s, param)
   for k, e in ipairs(s.using or {}) do
     vals[k] = M.eval(session, e, param)
   end
-  return vals
+  return vals, value_types(session, p, s.using)
+end
+
+---The types of a statement's parameters, by their numbers (paramtype.lua's), where its places tell
+---them.
+---@param session table
+---@param st table
+---@return table
+function M.types_of(session, st)
+  local outer, typing = session.typing, {}
+  session.typing = typing
+  paramtype.clauses(session, st)
+  local ok = pcall(plan, session, st)
+  session.typing = outer
+  return ok and typing or {} -- (what it fails by it fails by when it runs)
 end
 
 ---What DESCRIBE tells of a prepared statement, as the tables are now: { stmt, plan (of the rows
@@ -472,10 +507,11 @@ end
 ---@param session table
 ---@param p table M.query's
 ---@param vals flatql.Value[] USING's
+---@param types table? those of M.given
 ---@return fun(e: table): flatql.Value param
-function M.bound(session, p, vals)
+function M.bound(session, p, vals, types)
   count(p, #vals)
-  vals = convert(session, p, vals)
+  vals = convert(session, p, vals, types)
   return function(e)
     return vals[e.index] or NULL
   end
@@ -485,7 +521,7 @@ end
 ---@param session table
 ---@param s table
 ---@param param function
----@param run fun(st: table, param: function, cache: table?, into: function?): table
+---@param run fun(st: table, param: function, cache: table?, into: function?, groups: any): table
 ---@return table result
 function M.execute(session, s, param, run)
   local text = s.kind == "execute_immediate" and values(session, { s.text }, param, run)[1]
@@ -496,7 +532,7 @@ function M.execute(session, s, param, run)
     elseif st.nparams > 0 then
       E.raise("SYNTAX", "EXECUTE IMMEDIATE takes no parameters: PREPARE the statement")
     end
-    return run(st, null_param)
+    return run(st, null_param, nil, nil, session.transforms or false)
   end
   local key = key_of(session, s.name, param, run)
   local p, list = find(session, key), s.args or s.using or {}
@@ -507,14 +543,24 @@ function M.execute(session, s, param, run)
   elseif #list ~= p.n then
     E.raise("ERROR", 'wrong number of parameters for prepared statement "%s"', shown(key))
   end
-  local given = list and values(session, list, param, run)
-    or require("flatql.descriptor").values(session, s.using_descriptor, #p.inputs, param)
-  local vals = convert(session, p, given)
-  local into = s.into_descriptor
-    and require("flatql.descriptor").into(session, s.into_descriptor, param)
+  local given, from
+  if list then
+    given, from = values(session, list, param, run), value_types(session, p, list)
+  else
+    given, from = require("flatql.descriptor").values(session, s.using_descriptor, #p.inputs, param)
+  end
+  local vals = convert(session, p, given, from)
+  local into ---@type function?
+  if s.into_descriptor then
+    local put = require("flatql.descriptor").into(session, s.into_descriptor, param)
+    into = function(res)
+      res.transforms = p.transforms
+      return put(res)
+    end
+  end
   local saved = p.box.vals
   p.box.vals = vals
-  local ok, res = pcall(run, p.stmt, p.param, p.cache, into)
+  local ok, res = pcall(run, p.stmt, p.param, p.cache, into, p.transforms or false)
   p.box.vals = saved
   if not ok then
     error(res, 0)

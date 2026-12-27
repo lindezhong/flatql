@@ -1903,60 +1903,239 @@ select cast(cast(5 as usd) as decimal(10, 2))
 42846
 
 feature S241
-# PostgreSQL's transforms are for its procedural languages: by hand
+# by hand: PostgreSQL's transforms are for its procedural languages (4.7.6, 11.67)
 skipif postgresql
 statement ok
-create type num as (n integer) final
+create type num as (n integer) not final
 
-# by hand
 skipif postgresql
 statement ok
-create function num_out (m num) returns integer return m.n()
+create function num_out (m num) returns integer deterministic return m.n()
 
-# by hand
 skipif postgresql
 statement ok
-create function num_in (i integer) returns num return new num().n(i)
+create function num_in (i integer) returns num deterministic return new num().n(i)
 
-# no transforms
 skipif postgresql
-xfail flatql
 statement ok
 create transform for num g (to sql with function num_in (integer), from sql with function num_out (num))
 
-# no transforms
+# by hand: 11.67 SR 4 d
 skipif postgresql
-xfail flatql
+statement error
+create transform for num g (from sql with function num_out (num))
+----
+42710
+
+skipif postgresql
 statement ok
-drop transform g for num
+create type big under num as (b integer) not final
+
+# by hand: nor has a supertype it (SR 4 e)
+skipif postgresql
+statement error
+create transform for big g (from sql with function num_out (num))
+----
+42710
+
+skipif postgresql
+statement ok
+create function loose (m num) returns integer not deterministic return 1
+
+# by hand: SR 4 c
+skipif postgresql
+statement error
+create transform for num h (from sql with function loose (num))
+----
+42P17
+
+# by hand: SR 4 f
+skipif postgresql
+statement error
+create transform for num h (to sql with function num_out (num))
+----
+42P17
+
+skipif postgresql
+statement ok
+create transforms for num h (from sql with function num_out (num)) i (from sql with function num_out (num))
+
+skipif postgresql
+statement ok
+create table nums (v num)
+
+skipif postgresql
+statement ok
+insert into nums values (new num().n(5))
+
+# by hand: 19.9
+skipif postgresql
+statement ok
+set default transform group 'g'
+
+# by hand: 6.4 GR 20
+skipif postgresql
+query
+select current_default_transform_group from nums
+----
+'g'
+
+# by hand: a value of the type leaves SQL by the from-sql function (4.7.6)
+skipif postgresql
+query
+select v from nums
+----
+5
+
+skipif postgresql
+statement ok
+prepare p from 'select v from nums where v = ?'
+
+# by hand: and comes in by the to-sql function (20.10 GR 6 c iii)
+skipif postgresql
+query
+execute p using 5
+----
+5
+
+skipif postgresql
+statement error
+execute p using 'x'
+----
+07006
+
+skipif postgresql
+statement ok
+set transform group for type num 'h'
+
+# by hand: 6.4 GR 21
+skipif postgresql
+query
+select current_transform_group_for_type num from nums
+----
+'h'
+
+# by hand: of its subtypes too (19.9 GR 1 b i)
+skipif postgresql
+query
+select current_transform_group_for_type big from nums
+----
+'h'
+
+skipif postgresql
+statement ok
+prepare q from 'select v from nums where v = ?'
+
+# by hand: no to-sql function (20.10 GR 6 c iii 3 B)
+skipif postgresql
+statement error
+execute q using 5
+----
+0700B
+
+# by hand: a prepared statement keeps its groups (NOTE 536)
+skipif postgresql
+query
+execute p using 5
+----
+5
+
+skipif postgresql
+statement error
+set default transform group 'a b'
+----
+0S000
+
+# by hand: 11.71
+skipif postgresql
+statement ok
+drop transform h for num restrict
+
+skipif postgresql
+statement error
+drop transform h for num restrict
+----
+42704
+
+# by hand: 11.62 SR
+skipif postgresql
+statement error
+drop function num_out (num) restrict
+----
+2BP01
+
+skipif postgresql
+statement ok
+drop transforms all for num cascade
+
+skipif postgresql
+statement ok
+drop function num_out (num) restrict
 
 feature S242
-# PostgreSQL's transforms are for its procedural languages: by hand
+# by hand: PostgreSQL's transforms are for its procedural languages (11.68)
 skipif postgresql
 statement ok
-create type num as (n integer) final
+create type num as (n integer) not final
 
-# by hand
 skipif postgresql
 statement ok
-create function num_out (m num) returns integer return m.n()
+create function num_out (m num) returns integer deterministic return m.n()
 
-# by hand
 skipif postgresql
 statement ok
-create function num_in (i integer) returns num return new num().n(i)
+create function num_in (i integer) returns num deterministic return new num().n(i)
 
-# no transforms
 skipif postgresql
-xfail flatql
 statement ok
 create transform for num g (to sql with function num_in (integer), from sql with function num_out (num))
 
-# no transforms
 skipif postgresql
-xfail flatql
 statement ok
-alter transform for num g (drop to sql)
+alter transform for num g (drop (to sql restrict))
+
+# by hand: 11.70 SR 4
+skipif postgresql
+statement error
+alter transform for num g (drop (to sql restrict))
+----
+42704
+
+# by hand: 11.69 SR 6
+skipif postgresql
+statement error
+alter transform for num g (add (from sql with function num_out (num)))
+----
+42710
+
+# by hand: 11.68 SR 3 b
+skipif postgresql
+statement error
+alter transform for num h (add (from sql with function num_out (num)))
+----
+42704
+
+skipif postgresql
+statement ok
+alter transforms for num g (add (to sql with function num_in (integer)), drop (from sql cascade))
+
+skipif postgresql
+statement ok
+set default transform group 'g'
+
+skipif postgresql
+statement ok
+create table one (v num)
+
+skipif postgresql
+statement ok
+insert into one values (new num().n(5))
+
+skipif postgresql
+statement error
+select v from one
+----
+0700B
 
 feature S251
 # PostgreSQL has no CREATE ORDERING: by hand

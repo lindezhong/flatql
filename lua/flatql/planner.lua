@@ -605,6 +605,14 @@ local SESSION_VALUES = {
       aff = AFFINITY.TEXT,
     }
   end,
+  current_default_transform_group = function(session)
+    return {
+      f = function()
+        return require("flatql.transform").group(session.transforms)
+      end,
+      aff = AFFINITY.TEXT,
+    }
+  end,
   current_path = function(session)
     local path = require("flatql.sqlpath")
     return {

@@ -279,6 +279,16 @@
   (column (col map))
   (column (col relative))
   (from t))
+-- CREATE TRANSFORM FOR db.a g (TO SQL WITH FUNCTION f (integer), FROM SQL WITH SPECIFIC FUNCTION db.h) i (FROM SQL WITH METHOD m () FOR a); ALTER TRANSFORMS FOR a g (ADD (TO SQL WITH FUNCTION f), DROP (FROM SQL, TO SQL CASCADE)); DROP TRANSFORM g FOR a RESTRICT; DROP TRANSFORMS ALL FOR db.a CASCADE; SET DEFAULT TRANSFORM GROUP 'g'; SET TRANSFORM GROUP FOR TYPE db.a 'g'; SELECT CURRENT_DEFAULT_TRANSFORM_GROUP, CURRENT_TRANSFORM_GROUP_FOR_TYPE db.a AS x
+(create-transform db.a (g to-sql with f (integer) from-sql with specific db.h) (i from-sql with m () for a))
+(alter-transform a (g (add to-sql with f) (drop from-sql to-sql cascade)))
+(drop-transform g a)
+(drop-transform all db.a cascade)
+(set-transform-group 'g')
+(set-transform-group db.a 'g')
+(select
+  (column (col CURRENT_DEFAULT_TRANSFORM_GROUP))
+  (column (.transform_group db.a) as x))
 -- CREATE CAST (usd AS decimal(10, 2)) WITH SPECIFIC FUNCTION f AS ASSIGNMENT; CREATE CAST (integer AS db.len) WITH FUNCTION db.f (integer); DROP CAST (usd AS double precision); DROP CAST IF EXISTS (usd AS db.len) CASCADE; SELECT CAST(x AS usd)
 (create-cast usd as decimal(10,2) with specific f assignment)
 (create-cast integer as db.len with db.f (integer))

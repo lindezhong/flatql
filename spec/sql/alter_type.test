@@ -388,8 +388,8 @@ onlyif flatql
 query
 select * from flatql.types
 ----
-'main','human',NULL,NULL,NULL,'[{"name": "name", "type": "varchar(10)"}, {"name": "age", "type": "integer", "default": "1"}]',false,true,NULL,'[{"name": "human", "kind": "constructor", "params": [{"name": "n", "type": "text"}], "returns": "human", "specific": "person", "result": true}, {"name": "older", "kind": "instance", "params": [{"name": "n", "type": "integer"}], "returns": "integer", "specific": "older"}]','EQUALS ONLY BY STATE','equals',NULL
-'main','pupil',NULL,NULL,NULL,'[{"name": "school", "type": "text"}]',false,true,'human',NULL,NULL,NULL,NULL
+'main','human',NULL,NULL,NULL,'[{"name": "name", "type": "varchar(10)"}, {"name": "age", "type": "integer", "default": "1"}]',false,true,NULL,'[{"name": "human", "kind": "constructor", "params": [{"name": "n", "type": "text"}], "returns": "human", "specific": "person", "result": true}, {"name": "older", "kind": "instance", "params": [{"name": "n", "type": "integer"}], "returns": "integer", "specific": "older"}]','EQUALS ONLY BY STATE','equals',NULL,NULL
+'main','pupil',NULL,NULL,NULL,'[{"name": "school", "type": "text"}]',false,true,'human',NULL,NULL,NULL,NULL,NULL
 
 onlyif flatql
 query

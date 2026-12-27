@@ -829,7 +829,7 @@ function M.create(session, s)
   end
   domain.declared(session, s.type, schema)
   local row = { sc, s.name, s.type, s.to_distinct or NULL, s.to_source or NULL, NULL }
-  for k = 6, 13 do
+  for k = 6, #require("flatql.catalog").SYSTEM.types do
     row[k] = NULL
   end
   session.journal:push(d.catalog:insert_rows({ { "types", row } }))

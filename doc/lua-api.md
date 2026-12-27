@@ -157,6 +157,10 @@ A number with a point in SQL is a [decimal](sql.md#exact-decimals), so `SELECT 0
 string `"0.5"`, and so does `price * 1.2` of a `DECIMAL` column (of a `REAL` one, a number).
 For a number, write `tonumber(v)` in Lua or `CAST(... AS REAL)` in the query.
 
+A value of a distinct or a structured type is what its [transform](sql.md#transforms) makes of it
+once the session has named a group (`SET DEFAULT TRANSFORM GROUP 'g'`), and a parameter for one goes
+through the group's `TO SQL` function. A statement of `db:prepare` keeps the groups there were.
+
 ## Transactions
 
 ```lua
