@@ -675,10 +675,10 @@ X076	XMLSerialize: VERSION	yes
 X077	XMLSerialize: explicit ENCODING option	yes	
 X078	XMLSerialize: explicit XML declaration	yes	
 X080	Namespaces in XML publishing	yes	
-X081	Query-level XML namespace declarations	no	no SQL/XML
-X082	XML namespace declarations in DML	no	no SQL/XML
-X083	XML namespace declarations in DDL	no	no SQL/XML
-X084	XML namespace declarations in compound statements	no	no SQL/XML
+X081	Query-level XML namespace declarations	yes	
+X082	XML namespace declarations in DML	yes	
+X083	XML namespace declarations in DDL	yes	
+X084	XML namespace declarations in compound statements	yes	
 X085	Predefined namespace prefixes	yes	
 X086	XML namespace declarations in XMLTable	no	no SQL/XML
 X090	XML document predicate	yes	
@@ -693,11 +693,11 @@ X113	Host language support for XML: STRIP WHITESPACE option	host	XML host variab
 X114	Host language support for XML: PRESERVE WHITESPACE option	host	XML host variables: embedded SQL, modules, external routines
 X120	XML parameters in SQL routines	yes	
 X121	XML parameters in external routines	host	external routines in a host language
-X131	Query-level XMLBINARY clause	no	no SQL/XML
-X132	XMLBINARY clause in DML	no	no SQL/XML
-X133	XMLBINARY clause in DDL	no	no SQL/XML
-X134	XMLBINARY clause in compound statements	no	no SQL/XML
-X135	XMLBINARY clause in subqueries	no	no SQL/XML
+X131	Query-level XMLBINARY clause	yes	
+X132	XMLBINARY clause in DML	yes	
+X133	XMLBINARY clause in DDL	yes	
+X134	XMLBINARY clause in compound statements	yes	
+X135	XMLBINARY clause in subqueries	yes	
 X141	IS VALID predicate: data-driven case	no	no SQL/XML
 X142	IS VALID predicate: ACCORDING TO clause	no	no SQL/XML
 X143	IS VALID predicate: ELEMENT clause	no	no SQL/XML

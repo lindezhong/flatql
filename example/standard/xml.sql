@@ -73,3 +73,9 @@ SELECT XMLCONCAT(XMLCOMMENT('made'), XMLPI(NAME "style", 'a.css'), XMLTEXT('1 < 
 SELECT XMLELEMENT(NAME "p:a", XMLNAMESPACES('http://x.y' AS "p"), XMLELEMENT(NAME "p:b", 1)) AS x;
 -- x
 -- <p:a xmlns:p="http://x.y"><p:b>1</p:b></p:a>
+
+-- For a whole statement: namespaces, and binary strings in hexadecimal
+WITH XMLNAMESPACES('http://x.y' AS "p"), XMLBINARY HEX
+SELECT XMLFOREST(1 AS "p:a", x'0aff' AS "p:b") AS x;
+-- x
+-- <p:a xmlns:p="http://x.y">1</p:a><p:b xmlns:p="http://x.y">0AFF</p:b>

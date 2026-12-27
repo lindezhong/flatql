@@ -14,6 +14,16 @@ for w in ("ENCODING VERSION INCLUDING EXCLUDING INDENT NO WITH"):gmatch("%S+") d
   AFTER_TYPE[w] = true
 end
 
+local function copy(t)
+  local c = {}
+  for k, v in pairs(t) do
+    c[k] = v
+  end
+  return c
+end
+
+local HEX = " hex" -- (where a scope has whether XMLBINARY is HEX: no prefix)
+
 function M.new(p)
   local is_kw, is_word, is_op = p.is_kw, p.is_word, p.is_op
   local accept_kw, accept_word, accept_op = p.accept_kw, p.accept_word, p.accept_op
@@ -150,7 +160,7 @@ function M.new(p)
   local function namespaces()
     advance(1)
     expect_op("(")
-    local seen, inner = {}, setmetatable({}, { __index = scope })
+    local seen, inner = {}, copy(scope)
     repeat
       local t, prefix, uri, ut = peek(), "", false, nil ---@type table, string, any, any
       if accept_word("NO") or accept_kw("NO") then
@@ -180,6 +190,51 @@ function M.new(p)
     until not accept_op(",")
     expect_op(")")
     scope = inner
+  end
+
+  -- XMLBINARY [USING] {BASE64 | HEX} (11.3).
+  local function binary()
+    advance(1)
+    accept_kw("USING")
+    local hex = accept_word("HEX")
+    if not hex then
+      expect_word("BASE64")
+    end
+    scope = copy(scope)
+    scope[HEX] = hex
+  end
+
+  ---The cursor at the word before <XML lexically scoped options> (11.3): they are read, then what
+  ---fn reads is in their scope. verb: the word is a statement's (INSERT WITH ... INTO), which fn
+  ---is to find where they end.
+  function P.scoped(fn, verb)
+    local outer, word = scope, peek()
+    advance(verb and 2 or 1)
+    local seen = {}
+    repeat
+      local t = peek()
+      local w = t.value:upper()
+      if seen[w] then
+        p.fail_at(t, "SYNTAX", "%s is there twice", w)
+      end
+      seen[w] = true
+      if w == "XMLBINARY" then
+        binary()
+      else
+        namespaces()
+      end
+      local more = is_op(",") and p.xml_options(1)
+      advance(more and 1 or 0)
+    until not more
+    if verb then
+      p.put_back(word)
+    end
+    local ok, r = pcall(fn) -- (what fails may be read again, as something else)
+    scope = outer
+    if not ok then
+      error(r, 0)
+    end
+    return r
   end
 
   local function at_call(word)
@@ -242,7 +297,7 @@ function M.new(p)
     expect_word("NAME")
     local nt = peek()
     local name = p.name(true)
-    local o, args, outer = { n = 0, names = {} }, {}, scope
+    local o, args, outer = { n = 0, names = {}, hex = scope[HEX] or nil }, {}, scope
     local more = accept_op(",")
     if more and at_call("XMLNAMESPACES") then
       namespaces()
@@ -276,7 +331,7 @@ function M.new(p)
 
   -- XMLFOREST([XMLNAMESPACES(...),] x [AS n], ... [OPTION ...]
   function parse.xmlforest(fname, t)
-    local o, args, outer = { names = {} }, {}, scope
+    local o, args, outer = { names = {}, hex = scope[HEX] or nil }, {}, scope
     if at_call("XMLNAMESPACES") then
       namespaces()
       expect_op(",")

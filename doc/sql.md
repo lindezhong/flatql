@@ -2253,6 +2253,24 @@ SELECT XMLELEMENT(NAME "team", XMLATTRIBUTES(team AS "name"),
   -- <p:a xmlns:p="http://x.y"><p:b>1</p:b></p:a>
   ```
 
+- **For a whole statement** these stand after `WITH` (11.3), and `XMLBINARY [USING] HEX | BASE64`,
+  how binary strings are written (base64 without it). The innermost one counts:
+
+  ```sql
+  WITH XMLNAMESPACES('http://x.y' AS "p"), XMLBINARY HEX, c (n) AS (VALUES (1))
+  SELECT XMLELEMENT(NAME "p:a", n, x'0aff') FROM c;
+  -- <p:a xmlns:p="http://x.y">10AFF</p:a>
+  INSERT WITH XMLNAMESPACES(DEFAULT 'http://x.y') INTO t VALUES (XMLELEMENT(NAME "a"));
+  CREATE TABLE u (b BLOB, CHECK (WITH XMLBINARY HEX XMLELEMENT(NAME "b", b) IS DOCUMENT));
+  CREATE FUNCTION f () RETURNS XML BEGIN ATOMIC
+    DECLARE XMLNAMESPACES('http://x.y' AS "p");
+    RETURN XMLELEMENT(NAME "p:a");
+  END;
+  ```
+
+  Their scope is the query, the statement (`UPDATE WITH ... t SET`, `DELETE WITH ... FROM`, `MERGE
+  WITH ... INTO`), the `CHECK` or generated column, the routine's body. A `CHECK`'s text in
+  `INFORMATION_SCHEMA` has them. PostgreSQL has neither.
 - **The result is written anew**: XML that goes into one of these loses what makes no difference,
   `<b ></b >` becomes `<b/>`.
 

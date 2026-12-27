@@ -755,6 +755,29 @@ function M.parse(sql, file, dynamic)
       or is_kw("TABLE", k) and not is_op("(", (k or 0) + 1) -- (TABLE(SELECT ...): a value)
   end
 
+  -- Whether <XML lexically scoped options> (9075-14 11.3) start at offset k: XMLNAMESPACES('uri'
+  -- ... or XMLBINARY HEX, not a table of WITH of that name.
+  local function xml_options(k)
+    if is_word("XMLBINARY", k) then
+      return is_kw("USING", k + 1) or is_word("HEX", k + 1) or is_word("BASE64", k + 1)
+    end
+    return is_word("XMLNAMESPACES", k)
+      and is_op("(", k + 1)
+      and (
+        peek(k + 2).type == "string"
+        or is_kw("DEFAULT", k + 2)
+        or (is_kw("NO", k + 2) or is_word("NO", k + 2)) and is_kw("DEFAULT", k + 3)
+      )
+  end
+
+  -- An expression, WITH <XML lexically scoped options> before it perhaps (CHECK, GENERATED).
+  local function xml_expr()
+    if is_kw("WITH") and xml_options(1) then
+      return later_parsers("xml").scoped(parse_expr)
+    end
+    return parse_expr()
+  end
+
   -- A query that a WITH [NO] DATA may follow (CREATE TABLE / MATERIALIZED VIEW ... AS): the
   -- trailing WITH hidden while it is read, where SQLite would take WITH for an alias
   -- (parse.y %fallback ID). The query and its first token.
@@ -2434,7 +2457,10 @@ function M.parse(sql, file, dynamic)
       else
         local from = peek()
         local all = is_name() and is_op(".", 1) and schema_star()
-        local e = parse_expr()
+        if is_kw("WITH") then
+          nonstd("WITH before an expression of SELECT") -- (a CHECK's text is read so again)
+        end
+        local e = xml_expr()
         local spread, names -- (e).*, t.a.*: a row's fields
         if M.SUBSCRIPTED[e.kind] and is_op(".") and is_op("*", 1) then
           i, spread = i + 2, e
@@ -2827,8 +2853,17 @@ function M.parse(sql, file, dynamic)
   -- WITH [RECURSIVE] name [(columns)] AS [[NOT] MATERIALIZED] (select), ... (parse.y with,
   -- wqlist). A name twice is an error (build.c sqlite3WithAdd). RECURSIVE changes nothing:
   -- a CTE is recursive when its query names it (select.c resolveFromTermToCte).
-  local function with_clause()
-    expect_kw("WITH")
+  -- after: WITH and the options of XML are read already; then nil when there are no queries.
+  local function with_clause(after)
+    if after then
+      if not accept_op(",") and not is_kw("RECURSIVE") then
+        if not (is_name() and (is_kw("AS", 1) or is_op("(", 1))) then
+          return nil
+        end
+      end
+    else
+      expect_kw("WITH")
+    end
     local w = { recursive = accept_kw("RECURSIVE"), list = {} }
     local seen = {}
     repeat
@@ -2901,11 +2936,16 @@ function M.parse(sql, file, dynamic)
   -- [LIMIT]; with: a WITH clause already read (a statement's).
   function parse_select(with)
     local start = peek()
-    if not with and is_kw("WITH") then
+    if with == nil and is_kw("WITH") then
+      if xml_options(1) then
+        return later_parsers("xml").scoped(function()
+          return parse_select(with_clause(true) or false)
+        end)
+      end
       with = with_clause()
     end
     local s = select_core()
-    s.ctes = with
+    s.ctes = with or nil
     while true do
       local op
       -- [ALL | DISTINCT] after each: INTERSECT ALL and EXCEPT ALL are the standard's
@@ -3611,7 +3651,7 @@ function M.parse(sql, file, dynamic)
     expect_kw("CHECK")
     local open = peek()
     expect_op("(")
-    local e = parse_expr()
+    local e = xml_expr()
     local close = peek()
     expect_op(")")
     local text = sql:sub(open.stop + 1, close.pos - 1):gsub("^%s+", ""):gsub("%s+$", "")
@@ -3994,7 +4034,7 @@ function M.parse(sql, file, dynamic)
         end
         expect_op("(")
         local from = peek()
-        local e = parse_expr()
+        local e = xml_expr()
         local text = sql:sub(from.pos, toks[i - 1].stop)
         expect_op(")")
         local stored = false
@@ -4863,6 +4903,11 @@ function M.parse(sql, file, dynamic)
           parse_expr = parse_expr,
           parse_select = parse_select,
           query_start = query_start,
+          xml_options = xml_options,
+          put_back = function(t)
+            i = i - 1
+            toks[i] = t
+          end,
           type_name = type_name,
           name = name,
           subscript = subscript,
@@ -5991,21 +6036,31 @@ function M.parse(sql, file, dynamic)
           elseif is_kw("BEGIN") and is_word("ATOMIC", 1) then
             i = i + 2
             s.body, s.atomic = {}, true
-            while not is_kw("END") do
-              local u = peek()
-              local st
-              if accept_word("RETURN") then
-                st = returned(u)
-              else
-                st = parse_statement()
-                if not st then
-                  syntax(u)
+            local function statements_of()
+              while not is_kw("END") do
+                local u = peek()
+                local st
+                if accept_word("RETURN") then
+                  st = returned(u)
+                else
+                  st = parse_statement()
+                  if not st then
+                    syntax(u)
+                  end
                 end
+                ---@cast st table
+                st.line, st.col = st.line or u.line, st.col or u.col
+                s.body[#s.body + 1] = st
+                expect_op(";")
               end
-              ---@cast st table
-              st.line, st.col = st.line or u.line, st.col or u.col
-              s.body[#s.body + 1] = st
-              expect_op(";")
+            end
+            if is_word("DECLARE") and xml_options(1) then
+              later_parsers("xml").scoped(function() -- (their scope: the body)
+                expect_op(";")
+                statements_of()
+              end)
+            else
+              statements_of()
             end
             i = i + 1
           elseif accept_kw("AS") then
@@ -7373,20 +7428,36 @@ function M.parse(sql, file, dynamic)
     return s
   end
 
-  function parse_statement(explained)
+  function parse_statement(explained, with)
     local t = peek()
-    if t.type == "keyword" then
+    if
+      t.type ~= "eof"
+      and is_kw("WITH", 1)
+      and xml_options(2)
+      and (is_kw("INSERT") or is_kw("UPDATE") or is_kw("DELETE") or is_word("MERGE"))
+    then
+      return later_parsers("xml").scoped(function()
+        return parse_statement(explained)
+      end, true)
+    elseif with == nil and is_kw("WITH") and xml_options(1) then
+      return later_parsers("xml").scoped(function()
+        return parse_statement(explained, with_clause(true) or false)
+      end)
+    end
+    if t.type == "keyword" or with ~= nil then
       local kw = t.value
-      if kw == "EXPLAIN" and explained then
+      if kw == "EXPLAIN" and (explained or with ~= nil) then
         syntax(t)
       elseif kw == "EXPLAIN" and is_kw("QUERY", 1) then
         -- EXPLAIN QUERY PLAN statement (parse.y ecmd ::= explain cmdx): its plan, not run.
         i = i + 2
         expect_kw("PLAN")
         return { kind = "explain", stmt = parse_statement(true) }
-      elseif kw == "WITH" then
+      elseif kw == "WITH" or with ~= nil then
         -- A statement's WITH: before SELECT, INSERT, UPDATE or DELETE (parse.y cmd).
-        local with = with_clause()
+        if with == nil then
+          with = with_clause()
+        end
         local u = peek()
         local s
         if
@@ -7405,14 +7476,14 @@ function M.parse(sql, file, dynamic)
         elseif is_kw("REPLACE") then
           s = parse_insert(true)
         elseif is_word("MERGE") and is_kw("INTO", 1) then
-          if with.recursive then
+          if with and with.recursive then
             fail_at(u, "SYNTAX", "WITH RECURSIVE is not supported for MERGE statement")
           end
           s = later_parsers("merge")()
         else
           syntax(u)
         end
-        s.ctes = with
+        s.ctes = with or nil
         return s
       elseif kw == "SELECT" or kw == "VALUES" or kw == "TABLE" then
         return parse_select()

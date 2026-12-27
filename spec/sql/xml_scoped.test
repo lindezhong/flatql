@@ -1,0 +1,293 @@
+# WITH <XML lexically scoped options> (9075-14 11.3) before a query: their scope is the query.
+onlyif flatql
+statement ok
+create table t (id integer, a varchar(200))
+
+onlyif flatql
+statement ok
+insert into t values (1, 'x'), (2, 'y')
+
+onlyif flatql
+query
+with xmlnamespaces('u' as "p") select xmlelement(name "p:a", xmlattributes(id as "p:i")) from t order by id
+----
+<p:a xmlns:p="u" p:i="1"/>
+<p:a xmlns:p="u" p:i="2"/>
+
+onlyif flatql
+query
+with xmlnamespaces(default 'u') select xmlelement(name "a", xmlelement(name "b")), (select xmlforest(1 as "c"))
+----
+<a xmlns="u"><b/></a>,<c xmlns="u">1</c>
+
+onlyif flatql
+query
+with xmlnamespaces('u' as "p", default 'v'), xmlbinary hex select xmlforest(x'0aff' as "p:a", x'01' as "b")
+----
+<p:a xmlns:p="u">0AFF</p:a><b xmlns="v">01</b>
+
+onlyif flatql
+query
+with xmlbinary using hex, xmlnamespaces('u' as "p"), c (n) as (values (x'0a')) select xmlelement(name "p:a", n) from c
+----
+<p:a xmlns:p="u">0A</p:a>
+
+onlyif flatql
+query
+with xmlnamespaces('u' as "p") c (n) as (select xmlelement(name "p:x")) select n, xmlelement(name "p:a", n) from c
+----
+<p:x xmlns:p="u"/>,<p:a xmlns:p="u"><p:x/></p:a>
+
+onlyif flatql
+query
+with xmlnamespaces('u' as "p"), recursive r (n) as (values (1) union all select n + 1 from r where n < 3) select xmlagg(xmlelement(name "p:n", n) order by n) from r
+----
+<p:n xmlns:p="u">1</p:n><p:n xmlns:p="u">2</p:n><p:n xmlns:p="u">3</p:n>
+
+onlyif flatql
+query
+with xmlnamespaces('u' as "p") values (xmlelement(name "p:a"))
+----
+<p:a xmlns:p="u"/>
+
+onlyif flatql
+query
+with xmlnamespaces('u' as "p") select xmlelement(name "p:a") union all select xmlelement(name "p:b")
+----
+<p:a xmlns:p="u"/>
+<p:b xmlns:p="u"/>
+
+# The innermost one counts, and it ends with its query.
+onlyif flatql
+query
+with xmlnamespaces('u' as "p"), xmlbinary hex select (with xmlnamespaces('v' as "p"), xmlbinary base64 select xmlelement(name "p:a", x'01')), xmlelement(name "p:a", x'01'), xmlelement(name "p:a", xmlnamespaces('w' as "p"), x'01')
+----
+<p:a xmlns:p="v">AQ==</p:a>,<p:a xmlns:p="u">01</p:a>,<p:a xmlns:p="w">01</p:a>
+
+onlyif flatql
+statement error
+select (with xmlnamespaces('u' as "p") select xmlelement(name "p:a")), xmlelement(name "p:b")
+----
+the XML namespace prefix "p" is not declared
+
+onlyif flatql
+query
+select (with xmlbinary hex select xmlelement(name "a", x'01ff')), xmlelement(name "a", x'01ff')
+----
+<a>01FF</a>,<a>Af8=</a>
+
+onlyif flatql
+query
+with xmlbinary hex select xmlelement(name "a", xmlattributes(x'01ff' as "x"), array[x'0a', x'0b'])
+----
+<a x="01FF"><element>0A</element><element>0B</element></a>
+
+onlyif flatql
+statement error
+with xmlnamespaces('u' as "p"), xmlnamespaces('v' as "q") select 1
+----
+XMLNAMESPACES is there twice
+
+onlyif flatql
+statement error
+with xmlbinary hex, xmlbinary base64 select 1
+----
+XMLBINARY is there twice
+
+onlyif flatql
+statement error
+with xmlnamespaces('u' as "xml") select 1
+----
+"xml" cannot be an XML namespace prefix
+
+onlyif flatql
+statement error
+with xmlnamespaces('u' as "p"), select 1
+----
+near "select": syntax error
+
+onlyif flatql
+statement error
+with xmlnamespaces('u' as "p") create table u (a)
+----
+near "create": syntax error
+
+# Tables of WITH may have these names.
+onlyif flatql
+query
+with xmlnamespaces (a) as (values (1)), xmlbinary as (select 2 as b) select a, b from xmlnamespaces, xmlbinary
+----
+1,2
+
+# INSERT, UPDATE, DELETE, MERGE
+onlyif flatql
+statement ok
+insert with xmlnamespaces('u' as "p"), xmlbinary hex into t values (3, xmlserialize(xmlelement(name "p:a", x'0a') as varchar(200)))
+
+onlyif flatql
+statement ok
+update with xmlbinary hex t set a = xmlserialize(xmlelement(name "b", x'0b') as varchar(200)) where id = 2
+
+onlyif flatql
+statement ok
+merge with xmlnamespaces('u' as "p") into t using (values (1), (4)) as s (id) on t.id = s.id when matched then update set a = xmlserialize(xmlelement(name "p:m") as varchar(200)) when not matched then insert values (s.id, xmlserialize(xmlelement(name "p:n") as varchar(200)))
+
+onlyif flatql
+query
+select id, a from t order by id
+----
+1,'<p:m xmlns:p="u"/>'
+2,'<b>0B</b>'
+3,'<p:a xmlns:p="u">0A</p:a>'
+4,'<p:n xmlns:p="u"/>'
+
+onlyif flatql
+statement ok
+delete with xmlnamespaces('u' as "p") from t where a = xmlserialize(xmlelement(name "p:m") as varchar(200))
+
+onlyif flatql
+query
+with xmlnamespaces('u' as "p") insert into t select 5, xmlserialize(xmlelement(name "p:w") as varchar(200)) returning a
+----
+'<p:w xmlns:p="u"/>'
+
+onlyif flatql
+statement error
+insert with xmlnamespaces('u' as "p") into t values (6, ''); select xmlelement(name "p:a")
+----
+the XML namespace prefix "p" is not declared
+
+onlyif flatql
+query
+select count(*) from t
+----
+4
+
+# CHECK, generated columns, domains and assertions: with the constraint, wherever its text goes.
+onlyif flatql
+statement ok
+create table c (id integer, g varchar(99) generated always as (with xmlnamespaces('u' as "p"), xmlbinary hex xmlserialize(xmlelement(name "p:g", id, x'0a') as varchar(99))) stored, b varchar(99), constraint is_b check (with xmlnamespaces('u' as "p") b = xmlserialize(xmlelement(name "p:b", id) as varchar(99))))
+
+onlyif flatql
+statement ok
+insert into c (id, b) values (1, '<p:b xmlns:p="u">1</p:b>')
+
+onlyif flatql
+statement error
+insert into c (id, b) values (2, '<p:b xmlns:p="u">1</p:b>')
+----
+CHECK constraint failed: is_b
+
+onlyif flatql
+statement ok
+alter table c rename column id to n
+
+onlyif flatql
+query
+select * from c
+----
+1,'<p:g xmlns:p="u">10A</p:g>','<p:b xmlns:p="u">1</p:b>'
+
+onlyif flatql
+statement ok
+insert into c (n, b) values (2, '<p:b xmlns:p="u">2</p:b>')
+
+onlyif flatql
+statement ok
+alter table c add constraint short check (with xmlbinary hex g <> xmlserialize(xmlelement(name "x", x'0a') as varchar(99)))
+
+onlyif flatql
+query
+select constraint_name, check_clause from information_schema.check_constraints where constraint_name in ('is_b', 'short') order by 1
+----
+'is_b','with xmlnamespaces(''u'' as "p") b = xmlserialize(xmlelement(name "p:b", n) as varchar(99))'
+'short','with xmlbinary hex g <> xmlserialize(xmlelement(name "x", x''0a'') as varchar(99))'
+
+onlyif flatql
+query
+select generation_expression from information_schema.columns where table_name = 'c' and column_name = 'g'
+----
+'with xmlnamespaces(''u'' as "p"), xmlbinary hex xmlserialize(xmlelement(name "p:g", n, x''0a'') as varchar(99))'
+
+onlyif flatql
+statement ok
+create domain d as varchar(99) check (with xmlbinary hex value <> xmlserialize(xmlelement(name "x", x'0a') as varchar(99)))
+
+onlyif flatql
+query
+select cast('<x>Cg==</x>' as d)
+----
+'<x>Cg==</x>'
+
+onlyif flatql
+statement error
+select cast('<x>0A</x>' as d)
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement ok
+create assertion s check (with xmlbinary hex not exists (select * from c where b = xmlserialize(xmlelement(name "x", x'0a') as varchar(99))))
+
+onlyif flatql
+statement ok
+drop assertion s
+
+# Views and routines
+onlyif flatql
+statement ok
+create view v as with xmlnamespaces('u' as "p"), xmlbinary hex select xmlelement(name "p:v", x'0c', n) as x from c
+
+onlyif flatql
+statement ok
+alter table c rename column n to m
+
+onlyif flatql
+statement error
+select x from v order by 1
+----
+ORDER BY cannot be used with type xml
+
+onlyif flatql
+query
+select xmlagg(x) from v
+----
+<p:v xmlns:p="u">0C1</p:v><p:v xmlns:p="u">0C2</p:v>
+
+onlyif flatql
+statement ok
+create function f (i integer) returns xml begin atomic declare xmlnamespaces('u' as "p"), xmlbinary hex; return xmlelement(name "p:f", x'0d', i); end
+
+onlyif flatql
+query
+select f(7)
+----
+<p:f xmlns:p="u">0D7</p:f>
+
+onlyif flatql
+statement ok
+create procedure ins (i integer) begin atomic declare xmlnamespaces('u' as "p"); insert into t values (i, xmlserialize(xmlelement(name "p:i") as varchar(99))); insert into t values (i + 1, xmlserialize(xmlelement(name "p:j") as varchar(99))); end
+
+onlyif flatql
+statement ok
+call ins(10)
+
+onlyif flatql
+query
+select a from t where id >= 10 order by id
+----
+'<p:i xmlns:p="u"/>'
+'<p:j xmlns:p="u"/>'
+
+onlyif flatql
+statement error
+create function g () returns xml begin atomic declare xmlbinary hex; return xmlelement(name "p:f"); end
+----
+the XML namespace prefix "p" is not declared
+
+# (a text that is read again has them before an expression; so may a SELECT)
+onlyif flatql
+query
+select with xmlbinary hex xmlelement(name "a", x'0a'), xmlelement(name "b", x'0a')
+----
+<a>0A</a>,<b>Cg==</b>
