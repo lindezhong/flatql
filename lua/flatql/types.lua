@@ -1731,12 +1731,12 @@ function M.row_type(name)
       while good and i <= stop do
         i = find(name, "%S", i) --[[@as integer]]
         local field, e = field_name(name, i)
-        local from, depth, quoted = (e or 0) + 1, 0, false
+        local from, depth, quoted = (e or 0) + 1, 0, nil ---@type integer, integer, string?
         local j = from
         while field and j <= stop do
           local c = sub(name, j, j)
-          if c == '"' then
-            quoted = not quoted
+          if (c == '"' or c == "'") and (not quoted or quoted == c) then
+            quoted = not quoted and c or nil -- (a name, or a URI in XML's modifiers)
           elseif not quoted and c == "(" then
             depth = depth + 1
           elseif not quoted and c == ")" then

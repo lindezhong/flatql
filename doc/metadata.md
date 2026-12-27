@@ -368,9 +368,11 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `sql_sizing` | the standard's limits: `supported_value` 0 is no limit of flatql's own, NULL one that has no meaning here |
 
 What the views tell of a type of [XML](sql.md#xml) comes last: `xml_primary_modifier` (`DOCUMENT`,
-`CONTENT`, `SEQUENCE`) and `xml_secondary_modifier` (`ANY`, `UNTYPED`) in `columns`, `domains`,
-`attributes`, `fields`, `element_types`, `parameters` and `routines`, there with
-`xml_passing_mechanism` and `xml_return_mechanism` (`BY REF`, `BY VALUE`, as written).
+`CONTENT`, `SEQUENCE`) and `xml_secondary_modifier` (`ANY`, `UNTYPED`, `XMLSCHEMA`) in `columns`,
+`domains`, `attributes`, `fields`, `element_types`, `parameters` and `routines`, there with
+`xml_passing_mechanism` and `xml_return_mechanism` (`BY REF`, `BY VALUE`, as written). Of a type of
+[an XML schema](sql.md#xml-schemas) `xml_schema_catalog`, `xml_schema_schema` and `xml_schema_name`
+are that schema, `xml_schema_namespace` and `xml_schema_element` what the type names in it.
 
 `created` and `last_altered` are when a routine was made, and when `CREATE OR REPLACE` or the
 renaming of a table or column in its text last changed it; `triggers`' `created` is when the

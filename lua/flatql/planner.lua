@@ -2698,15 +2698,13 @@ function returning(name, cx, home)
     and require("flatql.domain").of_cast(cx.session, name, home)
   if dom then
     local base = returning(dom.base, cx, home)
-    local check, session = require("flatql.domain").check, cx.session
+    local finish = require("flatql.domain").caster(cx.session, dom)
     return {
       name = name,
       base = base.base or base.name, -- the type a column of it has
       decl = base.decl,
       finish = function(v)
-        v = base.finish(v)
-        check(session, dom, v)
-        return v
+        return finish(base.finish(v))
       end,
       aff = base.aff,
       coll = collations.of_column(cx.realm, dom) or base.coll,
@@ -3375,16 +3373,14 @@ local function compile_node(e, cx)
       local node = { kind = "cast", expr = e.expr, type = dom.base, format = e.format }
       node.assign, node.within = e.assign, true
       local inner = compile(node, cx)
-      local g, session = inner.f, cx.session
-      local check = require("flatql.domain").check
+      local g = inner.f
+      local finish = require("flatql.domain").caster(cx.session, dom)
       if e.subrow then
         g = e.subrow(cx, g, compile) -- (reference.lua)
       end
       return {
         f = function(row)
-          local v = g(row)
-          check(session, dom, v)
-          return v
+          return finish(g(row))
         end,
         aff = inner.aff,
         coll = collations.of_column(cx.realm, dom) or inner.coll,

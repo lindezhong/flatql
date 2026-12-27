@@ -1,0 +1,402 @@
+# XML(DOCUMENT(XMLSCHEMA ...)) and XML(CONTENT(XMLSCHEMA ...)) (9075-14 6.1): types whose values are
+# valid by a registered schema, wherever a type is named.
+onlyif flatql
+statement ok
+create xmlschema o as '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a"><xs:complexType><xs:sequence><xs:element name="n" type="xs:integer"/></xs:sequence><xs:attribute name="k" default="d"/></xs:complexType></xs:element><xs:element name="b" type="xs:date"/></xs:schema>'
+
+# a column takes what is valid, with its text as it was written
+onlyif flatql
+statement ok
+create table t (id integer, x xml(document(xmlschema id o)), y xml(content(xmlschema id o element b)))
+
+onlyif flatql
+statement ok
+insert into t values (1, '<a ><n>5</n></a>', '<b>2020-01-01</b><!--c-->'), (2, null, null)
+
+onlyif flatql
+statement error
+insert into t values (3, '<a><n>x</n></a>', null)
+----
+validation failure: element "n": "x" is no value of the type "integer"
+
+onlyif flatql
+statement error
+insert into t values (3, '<c/>', null)
+----
+validation failure: element "c": it is not declared
+
+onlyif flatql
+statement error
+insert into t values (3, '<b>2020-01-01</b><b>2020-01-01</b>', null)
+----
+not an XML document
+
+onlyif flatql
+statement error
+insert into t values (3, null, '<a><n>1</n></a>')
+----
+no XML element with the specified QName: it is "a"
+
+onlyif flatql
+statement error
+update t set x = '<b>2020</b>' where id = 1
+----
+validation failure: element "b": "2020" is no value of the type "date"
+
+onlyif flatql
+query
+select id, x, y from t
+----
+1,<a ><n>5</n></a>,<b>2020-01-01</b><!--c-->
+2,NULL,NULL
+
+# CAST gives what XMLVALIDATE does: with the default attribute
+onlyif flatql
+query
+select cast('<a><n>5</n></a>' as xml(document(xmlschema id o))), cast(x as xml(document(xmlschema id o))) from t where id = 1
+----
+<a k="d"><n>5</n></a>,<a k="d"><n>5</n></a>
+
+onlyif flatql
+query
+select cast(array['<a><n>5</n></a>', '<b>2020-01-01</b>', null] as xml(document(xmlschema id o)) array)
+----
+["<a k=\"d\"><n>5</n></a>","<b>2020-01-01</b>",null]
+
+onlyif flatql
+query
+select cast(row('<a><n>5</n></a>', 1) as row(p xml(content(xmlschema id o)), q integer))
+----
+{"p":"<a k=\"d\"><n>5</n></a>","q":1}
+
+onlyif flatql
+statement error
+select cast(array['<b>2020-01-32</b>'] as xml(document(xmlschema id o)) array)
+----
+validation failure: element "b": "2020-01-32" is no value of the type "date"
+
+onlyif flatql
+statement error
+select xmlcast(xmlparse(document '<b>x</b>') as xml(document(xmlschema id o)))
+----
+validation failure: element "b": "x" is no value of the type "date"
+
+onlyif flatql
+statement error
+select x from xmltable('/r/*' passing xmlparse(document '<r><a><n>5</n></a><b>q</b></r>') columns x xml(document(xmlschema id o)) path '.')
+----
+validation failure: element "b": "q" is no value of the type "date"
+
+# the clause is read when the type is named
+onlyif flatql
+statement error
+create table u (x xml(document(xmlschema id zz)))
+----
+XML schema "zz" does not exist
+
+onlyif flatql
+statement error
+create table u (x xml(document(xmlschema uri 'zz')) array)
+----
+no XML schema of the namespace "zz" is registered
+
+onlyif flatql
+statement error
+create table u (x xml(document(xmlschema id o element zz)))
+----
+global element not declared: "zz"
+
+onlyif flatql
+statement error
+create table u (x xml(document(xmlschema id o namespace 'zz')))
+----
+element namespace not declared: "zz"
+
+onlyif flatql
+statement error
+select cast(null as xml(document(xmlschema id zz)))
+----
+XML schema "zz" does not exist
+
+onlyif flatql
+statement error
+select cast('<a/>' as xml(sequence(xmlschema id o)))
+----
+near "(": syntax error
+
+# arrays, rows, domains, distinct types, structured types
+onlyif flatql
+statement ok
+create table u (x xml(document(xmlschema no namespace)) array, r row(x xml(content(xmlschema id o)), y integer))
+
+onlyif flatql
+statement ok
+insert into u values (array['<b>2020-01-01</b>'], row('<b>2020-01-01</b>', 1))
+
+onlyif flatql
+statement error
+insert into u values (array['<b>q</b>'], null)
+----
+validation failure: element "b": "q" is no value of the type "date"
+
+onlyif flatql
+statement error
+insert into u values (null, row('<b>q</b>', 1))
+----
+validation failure: element "b": "q" is no value of the type "date"
+
+onlyif flatql
+query
+select x, r from u
+----
+["<b>2020-01-01</b>"],{"x":"<b>2020-01-01</b>","y":1}
+
+onlyif flatql
+statement ok
+create domain dx as xml(document(xmlschema id o)) check (value is not null)
+
+onlyif flatql
+query
+select cast('<a><n>5</n></a>' as dx)
+----
+<a k="d"><n>5</n></a>
+
+onlyif flatql
+statement error
+select cast('<b>q</b>' as dx)
+----
+validation failure: element "b": "q" is no value of the type "date"
+
+onlyif flatql
+statement error
+select cast(null as dx)
+----
+value for domain dx violates check constraint "dx_check"
+
+onlyif flatql
+statement ok
+create type tx as xml(document(xmlschema id o)) final
+
+onlyif flatql
+query
+select tx(cast('<a><n>5</n></a>' as xml))
+----
+<a k="d"><n>5</n></a>
+
+onlyif flatql
+statement error
+select tx(cast('<b>q</b>' as xml))
+----
+validation failure: element "b": "q" is no value of the type "date"
+
+onlyif flatql
+statement ok
+create type st as (p xml(document(xmlschema id o)), q integer)
+
+onlyif flatql
+statement ok
+create table s (s st)
+
+onlyif flatql
+statement ok
+insert into s values (st().p('<b>2020-01-01</b>').q(1))
+
+onlyif flatql
+statement error
+insert into s values (st().p('<b>q</b>').q(1))
+----
+validation failure: element "b": "q" is no value of the type "date"
+
+onlyif flatql
+query
+select s from s
+----
+{"p":"<b>2020-01-01</b>","q":1}
+
+# routines and views
+onlyif flatql
+statement ok
+create function f(x xml(document(xmlschema id o))) returns xml(content(xmlschema id o)) return x
+
+onlyif flatql
+query
+select f('<a><n>5</n></a>')
+----
+<a k="d"><n>5</n></a>
+
+onlyif flatql
+statement error
+select f('<a><n>w</n></a>')
+----
+validation failure: element "n": "w" is no value of the type "integer"
+
+onlyif flatql
+statement ok
+create view v as select cast(y as xml(content(xmlschema id o))) as y from t where id = 1
+
+onlyif flatql
+query
+select y from v
+----
+<b>2020-01-01</b><!--c-->
+
+# ALTER TABLE looks at the values there are
+onlyif flatql
+statement ok
+create table w (id integer, x xml)
+
+onlyif flatql
+statement ok
+insert into w values (1, '<b>q</b>')
+
+onlyif flatql
+statement error
+alter table w alter column x type xml(document(xmlschema id o))
+----
+validation failure: element "b": "q" is no value of the type "date"
+
+onlyif flatql
+statement ok
+update w set x = '<b>2020-01-01</b>'
+
+onlyif flatql
+statement ok
+alter table w alter column x type xml(document(xmlschema id o))
+
+onlyif flatql
+statement error
+alter table w add column z xml(document(xmlschema id o)) default '<c/>'
+----
+validation failure: element "c": it is not declared
+
+onlyif flatql
+statement error
+update w set x = '<b>q</b>'
+----
+validation failure: element "b": "q" is no value of the type "date"
+
+# INFORMATION_SCHEMA
+onlyif flatql
+query
+select table_name, column_name, xml_primary_modifier, xml_secondary_modifier, xml_schema_catalog, xml_schema_schema, xml_schema_name, xml_schema_namespace, xml_schema_element from information_schema.columns where table_schema = 'main' and data_type = 'xml' order by 1, 2
+----
+'t','x','DOCUMENT','XMLSCHEMA','flatql','main','o',NULL,NULL
+'t','y','CONTENT','XMLSCHEMA','flatql','main','o','','b'
+'v','y','CONTENT','ANY',NULL,NULL,NULL,NULL,NULL
+'w','x','DOCUMENT','XMLSCHEMA','flatql','main','o',NULL,NULL
+
+onlyif flatql
+query
+select object_name, xml_primary_modifier, xml_schema_name from information_schema.element_types where object_name = 'u'
+----
+'u','DOCUMENT','o'
+
+onlyif flatql
+query
+select object_name, field_name, xml_primary_modifier, xml_schema_name from information_schema.fields where object_name = 'u'
+----
+'u','x','CONTENT','o'
+'u','y',NULL,NULL
+
+onlyif flatql
+query
+select domain_name, xml_secondary_modifier, xml_schema_name from information_schema.domains
+----
+'dx','XMLSCHEMA','o'
+
+onlyif flatql
+query
+select parameter_name, xml_primary_modifier, xml_schema_name from information_schema.parameters
+----
+'x','DOCUMENT','o'
+
+# DROP XMLSCHEMA: what is declared with it
+onlyif flatql
+statement error
+drop xmlschema o
+----
+cannot drop XML schema o because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table u
+
+onlyif flatql
+statement ok
+drop table s
+
+onlyif flatql
+statement ok
+drop view v
+
+onlyif flatql
+statement ok
+drop xmlschema o cascade
+
+onlyif flatql
+query
+select column_name from information_schema.columns where table_name in ('t', 'w') and table_schema = 'main' order by 1
+----
+'id'
+'id'
+
+onlyif flatql
+query
+select count(*) from information_schema.domains
+----
+0
+
+onlyif flatql
+query
+select count(*) from information_schema.routines
+----
+0
+
+# a schema of another database
+onlyif flatql
+statement ok
+attach ':memory:' as aux
+
+onlyif flatql
+statement ok
+create xmlschema aux.p as '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="b" type="xs:date"/></xs:schema>'
+
+onlyif flatql
+statement ok
+create table aux.t (x xml(document(xmlschema id p)))
+
+onlyif flatql
+statement error
+insert into aux.t values ('<b>1</b>')
+----
+validation failure: element "b": "1" is no value of the type "date"
+
+onlyif flatql
+statement error
+create table z (x xml(document(xmlschema id aux.p)))
+----
+XML schema "p" is of another database
+
+onlyif flatql
+statement ok
+set path 'aux, main'
+
+onlyif flatql
+statement ok
+create view v as select cast('<b>2020-01-01</b>' as xml(document(xmlschema id p))) as c
+
+onlyif flatql
+statement ok
+set path 'main'
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'v'
+----
+'CREATE VIEW v AS select cast(''<b>2020-01-01</b>'' as XML(DOCUMENT(XMLSCHEMA ID aux.p))) as c'
+
+onlyif flatql
+query
+select c from v
+----
+<b>2020-01-01</b>

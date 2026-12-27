@@ -174,6 +174,37 @@ function M.new(p)
     e.opts = { sequence = returning() }
   end
 
+  -- A schema's or an element's namespace: 'uri', "" for none by NO NAMESPACE; nil for neither.
+  -- word: what is before the URI.
+  local function namespace(word)
+    if (is_word("NO") or is_kw("NO")) and is_word("NAMESPACE", 1) then
+      advance(2)
+      return ""
+    elseif accept_word(word) then
+      return (text())
+    end
+    return nil
+  end
+
+  -- [ACCORDING TO XMLSCHEMA what [element clause]] (11.6), the cursor at XMLSCHEMA: { uri,
+  -- location? } or { schema?, name, tok }, with namespace? and element?.
+  local function schema_named()
+    expect_word("XMLSCHEMA")
+    local a = {}
+    if accept_word("ID") then
+      a.tok = peek()
+      a.schema, a.name = p.qualified()
+    else
+      a.uri = namespace("URI") or p.syntax()
+      a.location = accept_word("LOCATION") and text() or nil
+    end
+    a.namespace = namespace("NAMESPACE")
+    if accept_word("ELEMENT") then
+      a.element = p.name(true)
+    end
+    return a
+  end
+
   ---The XML type's modifier (6.1), the cursor after "(": DOCUMENT(UNTYPED), SEQUENCE and the like.
   function P.modifier()
     local word
@@ -183,9 +214,8 @@ function M.new(p)
     if not word then
       p.syntax()
     elseif word ~= "SEQUENCE" and accept_op("(") then
-      local t = peek()
-      if accept_word("XMLSCHEMA") then
-        p.fail_at(t, "UNSUPPORTED", "XML types of an XML schema are not supported")
+      if is_word("XMLSCHEMA") then
+        word = require("flatql.xmlschema").modifier(word, schema_named())
       elseif accept_word("UNTYPED") then
         word = word .. "(UNTYPED)"
       else
@@ -400,37 +430,6 @@ function M.new(p)
       args[#args + 1] = xml_arg()
     until not accept_op(",")
     return node(fname, args, "xmlconcat", { sequence = returning() }, t)
-  end
-
-  -- A schema's or an element's namespace: 'uri', "" for none by NO NAMESPACE; nil for neither.
-  -- word: what is before the URI.
-  local function namespace(word)
-    if (is_word("NO") or is_kw("NO")) and is_word("NAMESPACE", 1) then
-      advance(2)
-      return ""
-    elseif accept_word(word) then
-      return (text())
-    end
-    return nil
-  end
-
-  -- [ACCORDING TO XMLSCHEMA what [element clause]] (11.6), the cursor at XMLSCHEMA: { uri,
-  -- location? } or { schema?, name, tok }, with namespace? and element?.
-  local function schema_named()
-    expect_word("XMLSCHEMA")
-    local a = {}
-    if accept_word("ID") then
-      a.tok = peek()
-      a.schema, a.name = p.qualified()
-    else
-      a.uri = namespace("URI") or p.syntax()
-      a.location = accept_word("LOCATION") and text() or nil
-    end
-    a.namespace = namespace("NAMESPACE")
-    if accept_word("ELEMENT") then
-      a.element = p.name(true)
-    end
-    return a
   end
 
   local function according()

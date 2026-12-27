@@ -225,6 +225,9 @@ function builtin(name)
   if u == SEQUENCE then
     return u
   end
+  if u:find("^ ?XML ?%(") then -- (a schema's name in it may have parentheses)
+    return "XML"
+  end
   local precision = tonumber(u:match("%(%s*(%d+)"))
   u = u:gsub("%s*%b()%s*", " "):gsub("^ ", ""):gsub(" $", "")
   u = u:gsub("^NATIONAL ", ""):gsub("^NCLOB$", "CLOB"):gsub("^NCHAR", "CHAR")

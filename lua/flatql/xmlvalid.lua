@@ -22,6 +22,15 @@ local ERRORS = {
   invalid = "validation failure: %s",
 }
 
+-- What the clause a, of the schema found, adds to a plan.
+local function clause(out, a, found)
+  out.found, out.S = found, registered.components(found)
+  out.name, out.uri = a.element, a.namespace
+  if a.element and not a.namespace then
+    out.uri = out.S.target
+  end
+end
+
 ---What a clause ACCORDING TO XMLSCHEMA means (11.6), looked up when a statement is planned: with
 ---the options of a call.
 ---@param session table
@@ -30,14 +39,8 @@ local ERRORS = {
 ---@return table
 function M.plan(session, o, home)
   local out = { session = session, home = home, what = o.what, negated = o.negated }
-  local a = o.according
-  if a then
-    out.found = registered.need(session, a, home)
-    out.S = registered.components(out.found)
-    out.name, out.uri = a.element, a.namespace
-    if a.element and not a.namespace then
-      out.uri = out.S.target
-    end
+  if o.according then
+    clause(out, o.according, registered.need(session, o.according, home))
   end
   return out
 end
@@ -160,6 +163,30 @@ function M.validate(p, v)
     end
   end
   return values.of_items(out)
+end
+
+---The plan of a type of a schema, kept with it; an error when its schema is none, or has not the
+---element it names.
+---@param x table a domain's xmlschema (xmlschema.lua domain)
+---@return table
+function M.of_type(x)
+  if not x.plan then
+    local p = { what = x.what }
+    clause(p, x.ref, x.found or registered.missing(x.ref))
+    declared(p)
+    x.plan = p
+  end
+  return x.plan
+end
+
+---An error when a value is none of a type of a schema.
+---@param x table
+---@param v table
+function M.check(x, v)
+  local out, how, why = validated(M.of_type(x), v)
+  if not out then
+    E.raise("ERROR", ERRORS[how], why)
+  end
 end
 
 ---x IS VALID: nil when no schema is found and nothing else is wrong.

@@ -2200,7 +2200,8 @@ most of it but XQuery, SQLite nothing.
   files, and what a file has is read whatever it is: an error comes where it is used as XML.
 - **`XML(DOCUMENT)`** takes only documents (one element, with comments and processing instructions
   beside it; else error `2200L`), **`XML(CONTENT)`**, which `XML` alone is, those and other
-  content; `(ANY)` or `(UNTYPED)` may follow the word, `XML(DOCUMENT(UNTYPED))`.
+  content; `(ANY)` or `(UNTYPED)` may follow the word, `XML(DOCUMENT(UNTYPED))`, or
+  [an XML schema](#xml-schemas), `XML(DOCUMENT(XMLSCHEMA ID orders))`.
   **`XML(SEQUENCE)`** takes any sequence of nodes and of values such as `xs:integer`s
   (`XMLCAST(1 AS XML(SEQUENCE))`) too, as `RETURNING SEQUENCE` makes them:
   `XMLFOREST(1 AS "a", 2 AS "b" RETURNING SEQUENCE)` is two elements, without it (or with
@@ -2541,6 +2542,27 @@ SELECT XML '<a xmlns="http://no.schema"/>' IS VALID DOCUMENT;                   
 What `XMLVALIDATE` has an error for is false; but it is unknown when no schema is registered for a
 namespace (and nothing else is wrong), as of a NULL. A schema, a namespace or an element named by
 `ACCORDING TO` that is not there is an error here too.
+
+A type may name a schema (6.1), with what `ACCORDING TO XMLSCHEMA` has, for a document or a content:
+
+```sql
+CREATE TABLE stored (id INTEGER, x XML(DOCUMENT(XMLSCHEMA ID stock)));
+INSERT INTO stored VALUES (1, '<item n="5"/>');                        -- kept as it is written
+INSERT INTO stored VALUES (2, '<item n="a"/>');
+-- validation failure: attribute "n" of the element "item": "a" is no value of the type "integer"
+SELECT CAST('<item n="5"/>' AS XML(DOCUMENT(XMLSCHEMA ID stock ELEMENT item)));
+-- <item n="5" unit="kg"/>
+```
+
+- It may be wherever a type is: of a column, an element, a field, a domain, a distinct type, an
+  attribute, a parameter, a result. The schema, and the element, must be there when the type is
+  named; for a column, a domain or a type, in its own database.
+- `CAST` gives what `XMLVALIDATE` does, and so do a parameter and a result; a value stored is
+  checked by the same rules and its text left alone. The standard takes only values of the same
+  type there (4.2.4), so that one is to be cast or validated first; here any XML is looked at.
+- What a file has already is read as it is, and `ALTER COLUMN TYPE` looks at every row.
+- `DROP XMLSCHEMA` is refused while something is declared with such a type; with `CASCADE` its
+  columns, domains and types go too.
 
 ### Dates and times
 

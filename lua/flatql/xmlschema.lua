@@ -113,6 +113,33 @@ function M.same(a, b)
   return a.permanent == b.permanent and a.row == b.row
 end
 
+local function row_of(cat, sc, ref)
+  for _, row in ipairs(cat.rows.xmlschemas) do
+    local found
+    if ref.uri then
+      local at = row[4] ~= NULL and row[4] or ""
+      found = row[3] == ref.uri and (not ref.location or ref.location == at)
+    else
+      found = lower(row[2]) == lower(ref.name)
+    end
+    if found and row[1] == sc then
+      return row
+    end
+  end
+  return nil
+end
+
+local function always(ref)
+  for _, p in ipairs(PERMANENT) do
+    if
+      ref.uri and p.uri == ref.uri and not ref.location or ref.name and lower(ref.name) == p.name
+    then
+      return { permanent = p }
+    end
+  end
+  return nil
+end
+
 ---The schema a clause means (11.6): by { schema?, name } or by { uri, location? }; in an object of
 ---the database home, or in a statement. nil without one.
 ---@param session table
@@ -123,18 +150,8 @@ function M.find(session, ref, home)
   local dbs = session.dbs
   local function of(sch)
     local ok, d, sc = pcall(dbs.unit_of, dbs, sch)
-    for _, row in ipairs(ok and d.catalog and d.catalog.rows.xmlschemas or {}) do
-      local found
-      if ref.uri then
-        local at = row[4] ~= NULL and row[4] or ""
-        found = row[3] == ref.uri and (not ref.location or ref.location == at)
-      else
-        found = lower(row[2]) == lower(ref.name)
-      end
-      if found and row[1] == sc then
-        return { d = d, sc = sc, row = row, schema = sch }
-      end
-    end
+    local row = ok and d.catalog and row_of(d.catalog, sc, ref)
+    return row and { d = d, sc = sc, row = row, schema = sch } or nil
   end
   local only = ref.schema and (dbs:database(ref.schema) or ref.schema)
   local path = only and { only }
@@ -148,14 +165,24 @@ function M.find(session, ref, home)
       return x
     end
   end
-  for _, p in ipairs((not only or only == HOME) and PERMANENT or {}) do
-    if
-      ref.uri and p.uri == ref.uri and not ref.location or ref.name and lower(ref.name) == p.name
-    then
-      return { permanent = p }
+  return (not only or only == HOME) and always(ref) or nil
+end
+
+---The same for the type of what is declared in a database (a column, a domain, an attribute): of
+---that database, of main too for TEMP's.
+---@param cat table
+---@param sc string the database's name in it
+---@param ref table
+---@return table?
+function M.within(cat, sc, ref)
+  local at = ref.schema
+  for _, sch in ipairs({ at and lower(at) or sc, not at and sc == "temp" and "main" or nil }) do
+    local row = row_of(cat, sch, ref)
+    if row then
+      return { d = { catalog = cat }, sc = sch, row = row, schema = sch }
     end
   end
-  return nil
+  return (not at or lower(at) == HOME) and always(ref) or nil
 end
 
 ---The same; an error without one.
@@ -164,14 +191,183 @@ end
 ---@param home string?
 ---@return table
 function M.need(session, ref, home)
-  local x = M.find(session, ref, home)
-  if not x and ref.uri then
+  return M.find(session, ref, home) or M.missing(ref)
+end
+
+---The error of a clause that means no schema.
+---@param ref table
+---@return table never
+function M.missing(ref)
+  if ref.uri then
     local at = ref.location and (' at "%s"'):format(ref.location) or ""
     E.raise("ERROR", 'no XML schema of the namespace "%s"%s is registered', ref.uri, at)
-  elseif not x then
-    E.raise("ERROR", 'XML schema "%s" does not exist', ref.name)
   end
-  return x --[[@as table]]
+  E.raise("ERROR", 'XML schema "%s" does not exist', ref.name)
+  return {}
+end
+
+-- XML(DOCUMENT(XMLSCHEMA ...)) and XML(CONTENT(XMLSCHEMA ...)) (6.1) ----------------------------
+--
+-- Such a type is, wherever a domain may be, one without a name of its own: XML(DOCUMENT(ANY)) or
+-- XML(CONTENT(ANY)) whose values are valid by the schema (domain.lua check). Its name is written
+-- by M.modifier alone, so that M.type_of reads that only.
+
+local function literal(s)
+  return "'" .. s:gsub("'", "''") .. "'"
+end
+
+---The modifier of such a type as its name has it.
+---@param what string DOCUMENT or CONTENT
+---@param a table the clause (parsexml.lua)
+---@return string
+function M.modifier(what, a)
+  local quote = catalog.quote_name
+  local out = { "XMLSCHEMA" }
+  if a.uri then
+    out[2] = a.uri == "" and "NO NAMESPACE" or "URI " .. literal(a.uri)
+    out[3] = a.location and "LOCATION " .. literal(a.location) or nil
+  else
+    out[2] = "ID " .. (a.schema and quote(a.schema) .. "." or "") .. quote(a.name)
+  end
+  if a.namespace then
+    out[#out + 1] = a.namespace == "" and "NO NAMESPACE" or "NAMESPACE " .. literal(a.namespace)
+  end
+  if a.element then
+    out[#out + 1] = "ELEMENT " .. quote(a.element)
+  end
+  return what .. "(" .. table.concat(out, " ") .. ")"
+end
+
+local types = {} -- by name, false: another type
+
+---What the name of such a type says: { what, ref } (ref the clause); nil for another type.
+---@param name any
+---@return table?
+function M.type_of(name)
+  if type(name) ~= "string" then
+    return nil
+  end
+  local ty = types[name]
+  if ty == nil then
+    local what, rest = name:match("^[xX][mM][lL]%((%a+)%(XMLSCHEMA (.*)%)%)$")
+    ty = false
+    if what then
+      local i, ref = 1, {}
+      local function quoted(q) -- a text in quotes, or a name without
+        local out = {}
+        if rest:sub(i, i) ~= q then
+          local word = rest:match("^[^%s.]+", i)
+          i = i + #word
+          return word
+        end
+        repeat
+          local e = rest:find(q, i + 1, true) --[[@as integer]]
+          out[#out + 1] = rest:sub(i + 1, e - 1)
+          i = e + 1
+        until rest:sub(i, i) ~= q
+        return table.concat(out, q)
+      end
+      while i <= #rest do
+        local word, after = rest:match("^%s*(%u+)%s*()", i)
+        i = after
+        if word == "ID" then
+          ref.name = quoted('"')
+          if rest:sub(i, i) == "." then
+            i = i + 1
+            ref.schema, ref.name = ref.name, quoted('"')
+          end
+        elseif word == "ELEMENT" then
+          ref.element = quoted('"')
+        elseif word == "NO" then
+          i = i + #"NAMESPACE"
+          ref[(ref.name or ref.uri) and "namespace" or "uri"] = ""
+        else
+          ref[word:lower()] = quoted("'")
+        end
+      end
+      ty = { what = what:lower(), ref = ref }
+    end
+    types[name] = ty
+  end
+  return ty or nil
+end
+
+---Whether the name of a type has that of such a type in it.
+---@param name any
+---@return boolean
+function M.in_type(name)
+  return type(name) == "string" and name:find("(XMLSCHEMA ", 1, true) ~= nil
+end
+
+---Such a type as Catalog:domain gives a domain; nil for another. find: the schema its clause means.
+---@param name string
+---@param schema string
+---@param find fun(ref: table): table?
+---@return table?
+function M.domain(name, schema, find)
+  local ty = M.type_of(name)
+  return ty
+      and {
+        schema = schema,
+        name = name,
+        base = "XML(" .. ty.what:upper() .. "(ANY))",
+        notnull = false,
+        checks = {},
+        unnamed = true,
+        checked = true,
+        xmlschema = { name = name, what = ty.what, ref = ty.ref, found = find(ty.ref) },
+      }
+    or nil
+end
+
+-- fn(ref) for each such type in a type; whether one gave true.
+local function each_ref(typename, fn)
+  return M.in_type(typename)
+    and require("flatql.domain").mentions(typename, function(t)
+      local ty = M.type_of(t)
+      return ty and fn(ty.ref) or false
+    end)
+end
+
+---An error when a type names a schema that is none, or one of another database than schema, that of
+---what is declared with it; or an element the schema does not declare.
+---@param session table
+---@param typename any
+---@param schema string?
+function M.known(session, typename, schema)
+  each_ref(typename, function(ref)
+    local x = M.need(session, ref, schema)
+    if schema then
+      local d, sc = session.dbs:unit_of(schema)
+      local mine = d.catalog and M.within(d.catalog, sc, ref)
+      if not mine then
+        E.raise("ERROR", 'XML schema "%s" is of another database', ref.name or ref.uri)
+      end
+      x = mine --[[@as table]]
+    end
+    require("flatql.xmlvalid").of_type({ what = "content", ref = ref, found = x })
+  end)
+end
+
+---A type whose schemas have the databases M.bound tells before their names; nil when none has.
+---@param session table
+---@param typename string
+---@param own string
+---@return string?
+function M.bound_type(session, typename, own)
+  local any = false
+  local name = M.in_type(typename)
+    and require("flatql.domain").retyped(typename, function(t)
+      local ty = M.type_of(t)
+      local at = ty and M.bound(session, ty.ref, own)
+      if not (ty and at) then
+        return nil
+      end
+      any = true
+      local ref = setmetatable({ schema = at }, { __index = ty.ref })
+      return "XML(" .. M.modifier(ty.what:upper(), ref) .. ")"
+    end)
+  return any and name or nil
 end
 
 -- CREATE XMLSCHEMA, DROP XMLSCHEMA ---------------------------------------------------------------
@@ -235,14 +431,61 @@ function M.bound(session, ref, own)
   return nil
 end
 
--- What a node of an object's text names by ACCORDING TO XMLSCHEMA.
-local function named(session, node, home)
+-- Whether a node of an object's text names the schema x: by ACCORDING TO XMLSCHEMA, or in a type.
+local function names(session, node, home, x)
+  local function is(ref)
+    local y = M.find(session, ref, node.home or home)
+    return y ~= nil and M.same(x, y)
+  end
   local a = node.kind == "call" and node.std and type(node.opts) == "table" and node.opts.according
-  return a and M.find(session, a, node.home or home) or nil
+  if a and is(a) then
+    return true
+  end
+  for at, field in pairs(require("flatql.domain").NAMES) do
+    if node[at] and each_ref(node[field], is) then
+      return true
+    end
+  end
+  return false
 end
 
----What needs a schema (callers.drop's): the schemas that import it, and what validates by it; not
----what names none (it takes the one there is).
+-- What is declared with a type of the schema x: columns, domains and types, by add.
+local function declared_with(x, add)
+  local cat = x.d.catalog
+  local function is(sc, typename)
+    return each_ref(typename, function(ref)
+      local y = M.within(cat, sc, ref)
+      return y ~= nil and M.same(x, y)
+    end)
+  end
+  for _, c in ipairs(cat.rows.columns) do
+    if is(c[1], c[5]) and not (cat:def(c[1], c[2]) or {}).of_type then
+      local drop = { kind = "alter_table", action = "drop_column", table = c[2], column = c[4] }
+      add(c, "column " .. c[4] .. " of table " .. c[2], drop)
+    end
+  end
+  for _, r in ipairs(cat.rows.domains) do
+    if is(r[1], r[3]) then
+      add(r, "type " .. r[2], { kind = "drop_domain", names = { { name = r[2] } } })
+    end
+  end
+  for _, r in ipairs(cat.rows.types) do
+    local list = require("flatql.method").types_of(r)
+    list[#list + 1] = r[3] ~= NULL and r[3] or nil
+    for _, a in ipairs(require("flatql.structured").attributes(r) or {}) do
+      list[#list + 1] = a.type
+    end
+    for _, t in ipairs(list) do
+      if is(r[1], t) then
+        add(r, "type " .. r[2], { kind = "drop_type", names = { { name = r[2] } }, cascade = true })
+        break
+      end
+    end
+  end
+end
+
+---What needs a schema (callers.drop's): the schemas that import it, what validates by it and what
+---is declared with a type of it; not what names none (it takes the one there is).
 ---@param session table
 ---@param x table { d, sc, row }
 ---@return table[]
@@ -265,11 +508,15 @@ function M.uses(session, x)
       end
     end
   end
+  declared_with(x, function(row, label, drop)
+    local schema = session.dbs:name_of(x.d, row[1])
+    drop.schema = drop.kind == "alter_table" and schema or nil
+    out[#out + 1] = { unit = x.d, row = row, schema = schema, label = label, drop = drop }
+  end)
   callers.each_object(session, { "xmlschema" }, function(o, tree)
     local home, found = o.schema ~= "temp" and o.schema or nil, false
     callers.each_node(tree, function(node)
-      local y = not found and named(session, node, home)
-      found = found or y and M.same(x, y) or false
+      found = found or names(session, node, home, x)
     end)
     seen[o.row] = seen[o.row] or {} -- (a row may have two texts)
     if found and not seen[o.row][o.label] then

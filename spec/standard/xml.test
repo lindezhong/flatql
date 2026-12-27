@@ -1601,7 +1601,6 @@ FALSE,TRUE
 feature X191
 # by hand: 9075-14, 6.1, 6.5; no SQL/XML
 skipif postgresql
-xfail flatql
 query
 select cast(xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) as xml(document(xmlschema uri 'http://www.w3.org/2001/XMLSchema')) by value) is document, cast(null as xml(document(xmlschema uri 'http://www.w3.org/2001/XMLSchema'))) is null
 ----
@@ -1616,7 +1615,6 @@ select cast(xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSc
 feature X192
 # by hand: 9075-14, 6.1, 6.5; no SQL/XML
 skipif postgresql
-xfail flatql
 query
 select cast(xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) as xml(content(xmlschema uri 'http://www.w3.org/2001/XMLSchema')) by value) is document, cast(null as xml(content(xmlschema uri 'http://www.w3.org/2001/XMLSchema'))) is null
 ----
@@ -1911,19 +1909,16 @@ select id, xmlexists('$x[2]' passing by value a as "x") from t order by id
 feature X256
 # by hand: 9075-14, 12.1; no SQL/XML
 skipif postgresql
-xfail flatql
 statement ok
 create table t (id integer, a xml(document(xmlschema uri 'http://www.w3.org/2001/XMLSchema')))
 
 # by hand: 9075-14, 12.1; no SQL/XML
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (1, xmlvalidate(document xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) according to xmlschema uri 'http://www.w3.org/2001/XMLSchema')), (2, null)
 
 # by hand: 9075-14, 12.1; no SQL/XML
 skipif postgresql
-xfail flatql
 query
 select id, a is document from t order by id
 ----
@@ -1933,19 +1928,16 @@ select id, a is document from t order by id
 feature X257
 # by hand: 9075-14, 12.1; no SQL/XML
 skipif postgresql
-xfail flatql
 statement ok
 create table t (id integer, a xml(content(xmlschema uri 'http://www.w3.org/2001/XMLSchema')))
 
 # by hand: 9075-14, 12.1; no SQL/XML
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (1, xmlvalidate(content xmlparse(content '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) according to xmlschema uri 'http://www.w3.org/2001/XMLSchema')), (2, null)
 
 # by hand: 9075-14, 12.1; no SQL/XML
 skipif postgresql
-xfail flatql
 query
 select id, a is content from t order by id
 ----
@@ -1955,7 +1947,6 @@ select id, a is content from t order by id
 feature X260
 # by hand: 9075-14, 6.1, 6.5; no SQL/XML
 skipif postgresql
-xfail flatql
 query
 select cast(xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) as xml(document(xmlschema uri 'http://www.w3.org/2001/XMLSchema' element "schema")) by value) is document, cast(null as xml(document(xmlschema uri 'http://www.w3.org/2001/XMLSchema' element "schema"))) is null
 ----
@@ -1970,7 +1961,6 @@ select cast(xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSc
 feature X261
 # by hand: 9075-14, 6.1, 6.5; no SQL/XML
 skipif postgresql
-xfail flatql
 query
 select cast(xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) as xml(document(xmlschema uri 'http://www.w3.org/2001/XMLSchema' namespace 'http://www.w3.org/2001/XMLSchema')) by value) is document, cast(null as xml(document(xmlschema uri 'http://www.w3.org/2001/XMLSchema' namespace 'http://www.w3.org/2001/XMLSchema'))) is null
 ----
@@ -1981,6 +1971,53 @@ skipif postgresql
 statement error
 select cast(xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="x"/>' preserve whitespace) as xml(document(xmlschema uri 'http://www.w3.org/2001/XMLSchema' namespace 'http://www.w3.org/2001/XMLSchema')) by value)
 ----
+
+feature X263
+# by hand: 9075-14, 6.1, 6.5 (how a schema is registered is the implementation's: 4.2.6)
+skipif postgresql
+statement ok
+create xmlschema s location 'http://x.y/s.xsd' as '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a" type="xs:integer"/><xs:element name="b"/></xs:schema>'
+
+# by hand: 9075-14, 6.1, 6.5
+skipif postgresql
+query
+select cast(xmlparse(document '<a>1</a>' preserve whitespace) as xml(document(xmlschema no namespace no namespace element "a")) by value) is document, cast(null as xml(content(xmlschema no namespace no namespace element "b"))) is null
+----
+TRUE,TRUE
+
+# by hand: 9075-14, 6.1, 6.5, 11.6
+skipif postgresql
+statement error
+select cast(xmlparse(document '<b/>' preserve whitespace) as xml(document(xmlschema no namespace no namespace element "a")) by value)
+----
+2201P
+
+feature X264
+# by hand: 9075-14, 6.1, 6.5 (how a schema is registered is the implementation's: 4.2.6)
+skipif postgresql
+statement ok
+create xmlschema s location 'http://x.y/s.xsd' as '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a" type="xs:integer"/><xs:element name="b"/></xs:schema>'
+
+# by hand: 9075-14, 6.1, 6.5
+skipif postgresql
+query
+select cast(xmlparse(document '<a>1</a>' preserve whitespace) as xml(document(xmlschema no namespace location 'http://x.y/s.xsd')) by value) is document
+----
+TRUE
+
+# by hand: 9075-14, 6.1, 6.5
+skipif postgresql
+statement error
+select cast(xmlparse(document '<a>x</a>' preserve whitespace) as xml(document(xmlschema no namespace location 'http://x.y/s.xsd')) by value)
+----
+2201R
+
+# by hand: 9075-14, 6.1 SR 4, 11.6
+skipif postgresql
+statement error
+create table t (a xml(document(xmlschema no namespace location 'http://x.y/t.xsd')))
+----
+42704
 
 feature X271
 # by hand: 9075-14, 6.20

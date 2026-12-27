@@ -691,7 +691,17 @@ end
 function Catalog:domain(schema, typename)
   local row, distinct = self:domain_row(schema, typename)
   if not row then
-    local any = type(typename) == "string" and (self.rows.types[1] or self.rows.domains[1])
+    local xml = type(typename) == "string" and typename:find("(XMLSCHEMA ", 1, true)
+    if xml and require("flatql.xmlschema").type_of(typename) then
+      local at = schema .. "\3" .. typename
+      local dom = self.defs[at]
+        or require("flatql.xmlschema").domain(typename, schema, function(ref)
+          return require("flatql.xmlschema").within(self, schema, ref)
+        end)
+      self.defs[at] = dom
+      return dom
+    end
+    local any = xml or type(typename) == "string" and (self.rows.types[1] or self.rows.domains[1])
     local ref = any and T.ref_type(typename)
     if ref then
       local at = schema .. "\2" .. typename
@@ -729,6 +739,10 @@ function Catalog:domain(schema, typename)
       info.to_distinct = lower(tostring(row[4] ~= NULL and row[4] or row[2]))
       info.to_source =
         lower(row[5] ~= NULL and tostring(row[5]) or require("flatql.distinct").source_name(row[3]))
+      if info.base:find("(XMLSCHEMA ", 1, true) then
+        info.source = self:domain(row[1], info.base)
+        info.base = info.source.base
+      end
     end
     self.defs[key] = info
     return info
@@ -754,6 +768,7 @@ function Catalog:domain(schema, typename)
   local inner = self:domain(chain[#chain][1], info.base)
   if inner and not inner.key then -- over arrays of a domain
     info.base, info.element, info.checked = inner.base, inner.element, inner.checked
+    info.xmlschema = inner.xmlschema
   end
   for i = #chain, 1, -1 do
     local lv, list = chain[i], {}

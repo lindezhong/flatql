@@ -584,6 +584,15 @@ function M.convert(e, cx, compile)
   elseif dom and (from == nil and makes(session, t, dom)) then
     node.type = dom.base
     overload.note_cast(e, overload.key(dom))
+    if dom.source then -- (an XML type of a schema: its values are valid by it)
+      local r, finish = compile(node, cx), require("flatql.domain").caster(session, dom.source)
+      return setmetatable({
+        f = function(row)
+          return finish(r.f(row))
+        end,
+        const = false,
+      }, { __index = r })
+    end
   elseif dom and not require("flatql.routine").find(session, e.name, home, e.schema) then
     E.raise("ERROR", "function %s%s does not exist", e.name, overload.shown({ t }, 1))
   else
@@ -827,10 +836,13 @@ function M.create(session, s)
     structured().create(session, s, schema, d, sc)
     return 0
   end
-  local routine = require("flatql.routine")
+  local routine, xml = require("flatql.routine"), require("flatql.xmlschema")
   if T.row_type(s.type) then
     E.raise("ERROR", "the source type of a distinct type is no row type (%s)", s.type)
-  elseif domain.of_cast(session, s.type, schema) or s.type:find(".", 1, true) then
+  elseif
+    not xml.type_of(s.type)
+    and (domain.of_cast(session, s.type, schema) or s.type:find(".", 1, true))
+  then
     E.raise("ERROR", "the source type of a distinct type is a built-in one, not %s", s.type)
   elseif not overload.designator(session, s.type) then
     E.raise("ERROR", 'type "%s" does not exist', s.type)

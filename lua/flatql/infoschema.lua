@@ -413,13 +413,15 @@ local DECLARED = { DECIMAL = "decimal", DEC = "decimal", FLOAT = "float" }
 -- (or ANY: any value) is NULL.
 ---@param r table
 ---@param declared any
-function M.put_type(r, declared)
+---@param find (fun(ref: table): string?, table?)? the database and the schema of an XML type
+function M.put_type(r, declared, find)
   if type(declared) ~= "string" or declared == "" then
     return
   end
   local u = declared:upper():gsub("%s+", " ")
   local a, b = u:match("%(%s*(%d+)%s*,?%s*(%d*)%s*%)")
-  local base = u:gsub("%s*%b()%s*", " "):gsub("^ ", ""):gsub(" $", "")
+  local base = u:find("^ ?XML ?%(") and "XML"
+    or u:gsub("%s*%b()%s*", " "):gsub("^ ", ""):gsub(" $", "")
   if base == "ANY" then
     return
   end
@@ -453,10 +455,20 @@ function M.put_type(r, declared)
   end
   r.data_type = t[1]
   if base == "XML" then
-    local modifier = u:gsub("%s", "")
-    r.xml_primary_modifier = modifier:match("^XML%((%a+)") or "CONTENT"
+    r.xml_primary_modifier = u:match("^ ?XML ?%( ?(%a+)") or "CONTENT"
     if r.xml_primary_modifier ~= "SEQUENCE" then
-      r.xml_secondary_modifier = modifier:match("^XML%(%a+%((%a+)") or "ANY"
+      r.xml_secondary_modifier = u:match("^ ?XML ?%( ?%a+ ?%( ?(%a+)") or "ANY"
+    end
+    local ty = require("flatql.xmlschema").type_of(declared)
+    local schema, x
+    if ty and find then
+      schema, x = find(ty.ref)
+    end
+    if ty and x then
+      local p = require("flatql.xmlvalid").of_type({ what = ty.what, ref = ty.ref, found = x })
+      r.xml_schema_catalog, r.xml_schema_schema = OWNER, schema
+      r.xml_schema_name = select(2, require("flatql.xmlschema").name(x))
+      r.xml_schema_namespace, r.xml_schema_element = p.uri, p.name
     end
   end
   -- The type by the name it was declared with (T322), a number's precision and scale as said.
@@ -736,6 +748,25 @@ local function domain_of(rel, declared)
   return dom, dom.schema == rel.inner and rel.schema or dom.schema
 end
 
+-- put_type's find for what is declared in the database sc of a unit, or named in a statement.
+local function schema_in(cx, unit, sc)
+  return function(ref)
+    local registered = require("flatql.xmlschema")
+    local x = unit and registered.within(unit.catalog, sc, ref)
+      or not unit and registered.find(cx.session, ref)
+    if not x then
+      return nil
+    end
+    return x.row and unit and cx.dbs:name_of(unit, x.sc) or (registered.name(x)), x
+  end
+end
+
+-- A domain's or a distinct type's type as it is declared.
+local function base_of(dom)
+  local of = dom.source or dom
+  return of.xmlschema and of.xmlschema.name or dom.base
+end
+
 -- of: { coll_name (as written), coll_row (a user's own) }, a column or a domain (catalog.lua).
 local function put_collation(cx, r, of)
   local coll, row = of.coll_name or of.collation, of.coll_row
@@ -892,11 +923,11 @@ function ROWS.columns(cx, emit)
         declared = nil
       elseif dom and dom.composite then
         declared = dom.key and declared or dom.base
-      elseif dom then
-        declared = dom.base
+      elseif dom and not dom.unnamed then
+        declared = base_of(dom)
         r.domain_catalog, r.domain_schema, r.domain_name = OWNER, dschema, dom.name
       end
-      put_type(r, declared)
+      put_type(r, declared, schema_in(cx, rel.unit, rel.inner))
       r.is_nullable = yes(not (c.notnull or dom and dom.notnull or never_null(rel, i)))
       put_collation(cx, r, c)
       put_identity(r, rel, c)
@@ -1297,7 +1328,7 @@ function ROWS.domains(cx, emit)
       domain_default = row[5],
       dtd_identifier = "1",
     }
-    put_type(r, dom.base)
+    put_type(r, base_of(dom), schema_in(cx, s.unit, s.inner))
     put_collation(cx, r, dom)
     emit(r)
   end)
@@ -1322,7 +1353,7 @@ function ROWS.column_domain_usage(cx, emit)
   for _, rel in ipairs(relations(cx)) do
     for _, c in shown(rel.system and {} or columns_of(cx, rel)) do
       local dom, dschema = domain_of(rel, c.type)
-      if dom and not dom.key and not dom.composite then
+      if dom and not dom.key and not dom.composite and not dom.unnamed then
         emit({
           domain_catalog = OWNER,
           domain_schema = dschema,
@@ -1366,7 +1397,7 @@ local function put_routine_type(cx, r, s, schema, declared, prefix)
     put_distinct(r, require("flatql.distinct").home(cx.session, dom), dom, prefix)
   else
     dom = s.unit.catalog:domain(s.inner, declared)
-    put_type(r, dom and dom.base or declared)
+    put_type(r, dom and base_of(dom) or declared, schema_in(cx, s.unit, s.inner))
   end
 end
 
@@ -1563,7 +1594,7 @@ function ROWS.user_defined_types(cx, emit)
         r.ordering_routine_name = row[12]
       end
     else
-      put_type(r, dom.base)
+      put_type(r, base_of(dom), schema_in(cx, s.unit, s.inner))
     end
     emit(r)
   end)
@@ -1702,7 +1733,7 @@ local function put_inner(cx, emit, about, declared, id, s, schema, what)
   local function base(name)
     local dom = typed(name)
     if dom and not dom.composite then
-      return not dom.distinct and dom.base or nil, dom
+      return not dom.distinct and base_of(dom) or nil, dom
     end
     return name, dom
   end
@@ -1713,7 +1744,7 @@ local function put_inner(cx, emit, about, declared, id, s, schema, what)
     if dom and dom.distinct then
       put_distinct(r, require("flatql.distinct").home(cx.session, dom), dom)
     else
-      put_type(r, (base(name)))
+      put_type(r, (base(name)), schema_in(cx, s.unit, s.inner))
     end
     emit(r)
   end

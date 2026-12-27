@@ -214,7 +214,7 @@ function kind(declared, home, list)
     end
   else
     local dom = declared and require("flatql.domain").of_cast(list.session, declared, home)
-    if dom then
+    if dom and not dom.unnamed then
       x = user_defined(dom, list)
     elseif declared and T.affinity(declared) == "XML" then
       x = not declared:upper():find("SEQUENCE")

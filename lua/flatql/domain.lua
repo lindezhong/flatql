@@ -18,6 +18,7 @@ local declare = require("flatql.declare")
 local parser = require("flatql.parser")
 local planner = require("flatql.planner")
 local storage = require("flatql.storage")
+local xmlschema = require("flatql.xmlschema")
 
 local NULL = T.NULL
 local lower = catalog.lower
@@ -514,16 +515,23 @@ end
 ---@param session table
 ---@param dom table Catalog:domain's
 ---@param v any
-function M.check(session, dom, v)
+---@param valid boolean? whether its XML values are known to be valid by their types' schemas
+function M.check(session, dom, v, valid)
   if dom.structured then
     dom = require("flatql.structured").actual(dom, v)
+  elseif dom.source then
+    M.check(session, dom.source, v, valid)
   end
-  if dom.checked and v ~= NULL then
+  if dom.xmlschema then
+    if v ~= NULL and not valid then
+      require("flatql.xmlvalid").check(dom.xmlschema, v)
+    end
+  elseif dom.checked and v ~= NULL then
     ---@cast v table
     for i = 1, v.n do
       local of = dom.fields and dom.fields[i] or not dom.fields and dom.element
       if of then
-        M.check(session, of, v[i])
+        M.check(session, of, v[i], valid)
       end
     end
   end
@@ -537,6 +545,64 @@ function M.check(session, dom, v)
       local about = { domain = dom, name = bad }
       constraint.fail(about, 'value for domain %s violates check constraint "%s"', dom.name, bad)
     end
+  end
+end
+
+-- fn(x) for each XML type of a schema in a type, whether there is one.
+local function each_schema(dom, fn)
+  if dom.xmlschema then
+    fn(dom.xmlschema)
+    return true
+  end
+  local any = false
+  for _, of in pairs(dom.fields or { dom.source or dom.element }) do
+    any = each_schema(of, fn) or any
+  end
+  return any
+end
+
+-- A value with its XML values of such types as XMLVALIDATE gives them.
+local function validated(dom, v)
+  if v == NULL then
+    return v
+  elseif dom.xmlschema then
+    return require("flatql.xmlvalid").validate(require("flatql.xmlvalid").of_type(dom.xmlschema), v)
+  elseif dom.source then
+    return validated(dom.source, v)
+  end
+  local out = v
+  for i = 1, v.n do
+    local of = dom.fields and dom.fields[i] or not dom.fields and dom.element
+    local x = v[i]
+    if of and each_schema(of, function() end) then
+      x = validated(of, x)
+    end
+    if not rawequal(x, v[i]) then
+      if out == v then
+        out = setmetatable({}, getmetatable(v))
+        for k, y in pairs(v) do
+          out[k] = y
+        end
+      end
+      out[i] = x
+    end
+  end
+  return out
+end
+
+---What makes a value of its base type one of a domain by CAST: checked, and an XML value with what
+---validation by its type's schema adds (9075-14 6.5 GR 3 b).
+---@param session table
+---@param dom table
+---@return fun(v: any): any
+function M.caster(session, dom)
+  local valid = not dom.structured and each_schema(dom, require("flatql.xmlvalid").of_type)
+  return function(v)
+    if valid then
+      v = validated(dom, v)
+    end
+    M.check(session, dom, v, valid)
+    return v
   end
 end
 
@@ -655,6 +721,13 @@ function M.of_cast(session, typename, home)
     return nil
   end
   local u = session.default_unit
+  if xmlschema.type_of(typename) then
+    local made = u and u.d.catalog and u.d.catalog:domain(u.sc, typename)
+    return made
+      or xmlschema.domain(typename, home or session.dbs.current, function(clause)
+        return xmlschema.find(session, clause, home)
+      end)
+  end
   if u and u.d.catalog then
     local dom = u.d.catalog:domain(u.sc, typename)
     if dom then
@@ -689,6 +762,9 @@ end
 ---@param typename string?
 ---@param schema string? the database of the column declared with it: only its unit's
 function M.known(session, typename, schema)
+  if xmlschema.in_type(typename) then
+    xmlschema.known(session, typename, schema)
+  end
   if type(typename) == "string" and T.ref_type(typename) then
     return require("flatql.reference").check(session, typename, schema)
   elseif type(typename) ~= "string" or T.row_type(typename) or not catalog.type_parts(typename) then
