@@ -1,0 +1,128 @@
+# x IS VALID (9075-14 8.5): true, false, or unknown when no schema is found; and overloading by
+# XML's predicates.
+onlyif flatql
+statement ok
+CREATE XMLSCHEMA plain LOCATION 'http://x.y/p.xsd' AS '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a" type="xs:int"/><xs:element name="b" type="xs:string"/></xs:schema>'
+
+onlyif flatql
+query
+SELECT xml '<a>5</a>' IS VALID DOCUMENT, xml '<a>x</a>' IS VALID DOCUMENT, xml '<a>x</a>' IS NOT VALID DOCUMENT, CAST(NULL AS XML) IS VALID DOCUMENT
+----
+1,0,1,NULL
+
+onlyif flatql
+query
+SELECT xml '<x xmlns="http://no"/>' IS VALID DOCUMENT, xml '<x xmlns="http://no"/>' IS NOT VALID DOCUMENT
+----
+NULL,NULL
+
+onlyif flatql
+query
+SELECT xml '<x xmlns="http://no"/><a>x</a>' IS VALID CONTENT, xml '<x xmlns="http://no"/><a>5</a>' IS VALID CONTENT, xml '<a>5</a>t' IS VALID CONTENT, xml '<!-- c -->' IS VALID CONTENT, xml '<!-- c -->' IS VALID DOCUMENT
+----
+0,NULL,0,1,0
+
+onlyif flatql
+query
+SELECT xml '<a>5</a>' IS VALID DOCUMENT ACCORDING TO XMLSCHEMA ID plain ELEMENT a, xml '<a>5</a>' IS VALID DOCUMENT ACCORDING TO XMLSCHEMA ID plain ELEMENT b, xml '<a>5</a>' IS VALID DOCUMENT ACCORDING TO XMLSCHEMA NO NAMESPACE LOCATION 'http://x.y/p.xsd' NO NAMESPACE ELEMENT a
+----
+1,0,1
+
+onlyif flatql
+statement error
+SELECT xml '<a>5</a>' IS VALID DOCUMENT ACCORDING TO XMLSCHEMA ID plain ELEMENT c
+----
+global element not declared: "c"
+
+onlyif flatql
+statement error
+SELECT xml '<a>5</a>' IS VALID DOCUMENT ACCORDING TO XMLSCHEMA ID plain NAMESPACE 'u'
+----
+element namespace not declared: "u"
+
+onlyif flatql
+statement error
+SELECT xml '<a>5</a>' IS VALID DOCUMENT ACCORDING TO XMLSCHEMA ID nope
+----
+XML schema "nope" does not exist
+
+onlyif flatql
+statement error
+SELECT 'x' IS VALID DOCUMENT
+----
+argument of IS VALID must be type xml, not type text
+
+onlyif flatql
+statement error
+SELECT 5 IS VALID
+----
+no such column: VALID
+
+onlyif flatql
+statement ok
+CREATE TABLE t (id INTEGER, x XML, valid INTEGER, CHECK (x IS VALID DOCUMENT ACCORDING TO XMLSCHEMA ID plain))
+
+onlyif flatql
+statement ok
+INSERT INTO t VALUES (1, '<a>5</a>', 1), (2, NULL, 0)
+
+onlyif flatql
+statement error
+INSERT INTO t VALUES (3, '<a>x</a>', 1)
+----
+CHECK constraint failed: x IS VALID DOCUMENT ACCORDING TO XMLSCHEMA ID plain
+
+onlyif flatql
+query
+SELECT id, id IS valid FROM t
+----
+1,1
+2,0
+
+onlyif flatql
+statement ok
+CREATE VIEW v AS SELECT id FROM t WHERE x IS VALID DOCUMENT ACCORDING TO XMLSCHEMA NO NAMESPACE ELEMENT a
+
+onlyif flatql
+query
+SELECT id FROM v
+----
+1
+
+onlyif flatql
+statement error
+DROP XMLSCHEMA plain
+----
+cannot drop XML schema plain because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP XMLSCHEMA plain CASCADE
+
+onlyif flatql
+query
+SELECT name FROM flatql.tables
+----
+'t'
+
+onlyif flatql
+statement ok
+INSERT INTO t VALUES (3, '<a>x</a>', 1)
+
+onlyif flatql
+statement ok
+CREATE FUNCTION g (a BOOLEAN) RETURNS TEXT RETURN 'boolean'
+
+onlyif flatql
+statement ok
+CREATE FUNCTION g (a INTEGER) RETURNS TEXT RETURN 'integer'
+
+onlyif flatql
+statement ok
+CREATE FUNCTION g (a TEXT) RETURNS TEXT RETURN 'text'
+
+onlyif flatql
+query
+SELECT g(xml '<a/>' IS DOCUMENT), g(xml '<a/>' IS NOT CONTENT), g(xml '<a/>' IS VALID DOCUMENT)
+----
+'boolean','boolean','boolean'

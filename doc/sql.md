@@ -2530,6 +2530,18 @@ element:   [NAMESPACE 'uri' | NO NAMESPACE] [ELEMENT name]
   `CHECK` in its own, as other names; `information_schema` has the ones always there. `DROP
   XMLSCHEMA` is refused while one of them names the schema, with `CASCADE` it drops it.
 
+`x IS [NOT] VALID` (8.5) asks the same, with the same words after it:
+
+```sql
+CREATE TABLE goods (x XML CHECK (x IS VALID DOCUMENT ACCORDING TO XMLSCHEMA ID stock));
+SELECT XML '<item n="5"/>' IS VALID DOCUMENT, XML '<item n="a"/>' IS VALID DOCUMENT;   -- 1, 0
+SELECT XML '<a xmlns="http://no.schema"/>' IS VALID DOCUMENT;                           -- NULL
+```
+
+What `XMLVALIDATE` has an error for is false; but it is unknown when no schema is registered for a
+namespace (and nothing else is wrong), as of a NULL. A schema, a namespace or an element named by
+`ACCORDING TO` that is not there is an error here too.
+
 ### Dates and times
 
 ```sql

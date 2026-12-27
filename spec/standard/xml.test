@@ -1362,34 +1362,30 @@ with xmlbinary hex select xmlserialize(content xmlelement(name "a", x'0110') as 
 '<a>0110</a>','<a>ARA=</a>'
 
 feature X141
-# by hand: 9075-14, 8.5; no SQL/XML
+# by hand: 9075-14, 8.5
 skipif postgresql
-xfail flatql
 query
 select xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) is valid document, xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="x"/>' preserve whitespace) is valid document, xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="x"/>' preserve whitespace) is not valid document
 ----
 TRUE,FALSE,TRUE
 
-# by hand: 9075-14, 8.5; no SQL/XML
+# by hand: 9075-14, 8.5
 skipif postgresql
-xfail flatql
 query
 select xmlparse(document '<a xmlns="http://no.schema"/>' preserve whitespace) is valid document, cast(null as xml) is valid document
 ----
 NULL,NULL
 
 feature X142
-# by hand: 9075-14, 8.5; no SQL/XML
+# by hand: 9075-14, 8.5
 skipif postgresql
-xfail flatql
 query
 select xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) is valid document according to xmlschema uri 'http://www.w3.org/2001/XMLSchema', xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="x"/>' preserve whitespace) is valid document according to xmlschema uri 'http://www.w3.org/2001/XMLSchema'
 ----
 TRUE,FALSE
 
-# by hand: 9075-14, 8.5; no SQL/XML
+# by hand: 9075-14, 8.5
 skipif postgresql
-xfail flatql
 query
 select cast(null as xml) is valid document according to xmlschema uri 'http://www.w3.org/2001/XMLSchema'
 ----
@@ -1402,18 +1398,36 @@ select xmlparse(document '<a/>' preserve whitespace) is valid document according
 ----
 
 feature X143
-# by hand: 9075-14, 8.5; no SQL/XML
+# by hand: 9075-14, 8.5
 skipif postgresql
-xfail flatql
 query
 select xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) is valid document according to xmlschema uri 'http://www.w3.org/2001/XMLSchema' element "schema", xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) is valid document according to xmlschema uri 'http://www.w3.org/2001/XMLSchema' element "element"
 ----
 TRUE,FALSE
 
-feature X145
-# by hand: 9075-14, 8.5; no SQL/XML
+feature X144
+# by hand: 9075-14, 8.5 (how a schema is registered is the implementation's: 4.2.6)
 skipif postgresql
-xfail flatql
+statement ok
+create xmlschema s location 'http://x.y/s.xsd' as '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a" type="xs:integer"/><xs:element name="b"/></xs:schema>'
+
+# by hand: 9075-14, 8.5
+skipif postgresql
+query
+select xmlparse(document '<a>1</a>' preserve whitespace) is valid document according to xmlschema no namespace location 'http://x.y/s.xsd', xmlparse(document '<a>x</a>' preserve whitespace) is valid document according to xmlschema no namespace location 'http://x.y/s.xsd'
+----
+TRUE,FALSE
+
+# by hand: 9075-14, 8.5
+skipif postgresql
+statement error
+select xmlparse(document '<a>1</a>' preserve whitespace) is valid document according to xmlschema no namespace location 'http://x.y/t.xsd'
+----
+42704
+
+feature X145
+# by hand: 9075-14, 8.5
+skipif postgresql
 query
 select case when xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) is valid document then 'yes' else 'no' end
 ----
@@ -1429,57 +1443,71 @@ skipif postgresql
 statement ok
 insert into t values (xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace)), (xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="x"/>' preserve whitespace)), (null)
 
-# by hand: 9075-14, 8.5; no SQL/XML
+# by hand: 9075-14, 8.5
 skipif postgresql
-xfail flatql
 query
 select count(*) from t where a is valid document according to xmlschema uri 'http://www.w3.org/2001/XMLSchema'
 ----
 1
 
 feature X151
-# by hand: 9075-14, 8.5; no SQL/XML
+# by hand: 9075-14, 8.5
 skipif postgresql
-xfail flatql
 query
 select xmlparse(content 'b' preserve whitespace) is valid document, xmlparse(content '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/><xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) is valid document, xmlparse(content '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) is valid document
 ----
 FALSE,FALSE,TRUE
 
 feature X152
-# by hand: 9075-14, 8.5; no SQL/XML
+# by hand: 9075-14, 8.5
 skipif postgresql
-xfail flatql
 query
 select xmlparse(content '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/><!-- c --><xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) is valid content, xmlparse(content 'b' preserve whitespace) is valid content, xmlparse(content '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/><xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="x"/>' preserve whitespace) is valid content
 ----
 TRUE,FALSE,FALSE
 
 feature X153
-# by hand: 9075-14, 8.5; no SQL/XML
+# by hand: 9075-14, 8.5
 skipif postgresql
-xfail flatql
 query
 select xmlquery('$x/*' passing by value xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) as "x" returning sequence empty on empty) is valid sequence
 ----
 TRUE
 
-# by hand: 9075-14, 8.5; no SQL/XML
+# by hand: 9075-14, 8.5
 skipif postgresql
-xfail flatql
 query
 select xmlquery('()' returning sequence by value empty on empty) is valid sequence, xmlquery('1' returning sequence by value empty on empty) is valid sequence
 ----
 TRUE,FALSE
 
 feature X155
-# by hand: 9075-14, 8.5; no SQL/XML
+# by hand: 9075-14, 8.5
 skipif postgresql
-xfail flatql
 query
 select xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) is valid document according to xmlschema uri 'http://www.w3.org/2001/XMLSchema' namespace 'http://www.w3.org/2001/XMLSchema', xmlparse(document '<a/>' preserve whitespace) is valid document according to xmlschema uri 'http://www.w3.org/2001/XMLSchema' namespace 'http://www.w3.org/2001/XMLSchema'
 ----
 TRUE,FALSE
+
+feature X157
+# by hand: 9075-14, 8.5 (how a schema is registered is the implementation's: 4.2.6)
+skipif postgresql
+statement ok
+create xmlschema s location 'http://x.y/s.xsd' as '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a" type="xs:integer"/><xs:element name="b"/></xs:schema>'
+
+# by hand: 9075-14, 8.5
+skipif postgresql
+query
+select xmlparse(document '<a>1</a>' preserve whitespace) is valid document according to xmlschema no namespace no namespace element "a", xmlparse(document '<b/>' preserve whitespace) is valid document according to xmlschema no namespace no namespace element "a", xmlparse(document '<a xmlns="http://x.y"/>' preserve whitespace) is valid document according to xmlschema no namespace no namespace element "a"
+----
+TRUE,FALSE,FALSE
+
+# by hand: 9075-14, 8.5
+skipif postgresql
+statement error
+select xmlparse(document '<a>1</a>' preserve whitespace) is valid document according to xmlschema no namespace no namespace element "c"
+----
+2201N
 
 feature X160
 # by hand: 9075-14, 20.14

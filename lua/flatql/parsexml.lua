@@ -762,14 +762,24 @@ function M.new(p)
 
   ---Whether IS is followed by a predicate of XML.
   function P.is_next()
+    if is_word("VALID") then
+      return is_word("DOCUMENT", 1) or is_word("CONTENT", 1) or is_word("SEQUENCE", 1)
+    end
     return (is_word("DOCUMENT") or is_word("CONTENT")) and not (is_op("(", 1) or is_op(".", 1))
   end
 
-  ---left IS [NOT] DOCUMENT | CONTENT, the cursor at the word.
+  ---left IS [NOT] DOCUMENT | CONTENT, or VALID {DOCUMENT | CONTENT | SEQUENCE} [ACCORDING ...],
+  ---the cursor at the word.
   function P.is(left, negated)
     local t = peek()
     advance(1)
     local what = t.value:lower()
+    if what == "valid" then
+      local o = { negated = negated or nil, what = peek().value:lower() }
+      advance(1)
+      o.according = according()
+      return node("is valid", { left }, "is_valid", o, t)
+    end
     return node("is " .. what, { left }, "is_" .. what, { negated = negated or nil }, t)
   end
 

@@ -739,6 +739,24 @@ M.xmlvalidate = {
   end,
 }
 
+-- x IS [NOT] VALID {DOCUMENT | CONTENT | SEQUENCE} [ACCORDING TO XMLSCHEMA ...] (8.5): unknown when
+-- no schema is found.
+M.is_valid = {
+  name = "is valid",
+  nargs = 1,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  plan = M.xmlvalidate.plan,
+  fn = function(ctx, x)
+    local yes = require("flatql.xmlvalid").is_valid(ctx.opts, xml(x, "IS VALID"))
+    if yes == nil then
+      return NULL
+    end
+    return yes ~= (ctx.opts.negated == true) and 1 or 0
+  end,
+}
+
 -- x IS [NOT] CONTENT (8.2)
 M.is_content = {
   name = "is content",
