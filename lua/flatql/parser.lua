@@ -178,6 +178,7 @@ local JSON_NAMES = {
   xmlquery = "xml",
   xmlserialize = "xml",
   xmltext = "xml",
+  xmlvalidate = "xml",
   cursor_to_xml = "xml",
   cursor_to_xmlschema = "xml",
   database_to_xml = "xml",
@@ -4944,6 +4945,7 @@ function M.parse(sql, file, dynamic)
           end,
           type_name = type_name,
           name = name,
+          qualified = qualified,
           subscript = subscript,
           arguments = function()
             return later_parsers("type").arguments()
@@ -6783,7 +6785,7 @@ function M.parse(sql, file, dynamic)
       elseif not temp and accept_word("COLLATION") then
         return parse_collation()
       elseif not temp and accept_word("XMLSCHEMA") then
-        return later_parsers("xml").create_schema(qualified)
+        return later_parsers("xml").create_schema()
       elseif not temp and accept_word("ASSERTION") then
         return parse_assertion("create")
       elseif temp then

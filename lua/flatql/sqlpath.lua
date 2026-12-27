@@ -248,6 +248,13 @@ function M.bind(session, s)
         toks[#toks + 1] = { node.ctok, require("flatql.catalog").quote_name(at) .. "." }
       end
     end
+    local according = session.path and node.std and (node.opts or {}).according
+    if according and own then
+      local at = require("flatql.xmlschema").bound(session, according, own)
+      if at then
+        toks[#toks + 1] = { according.tok, require("flatql.catalog").quote_name(at) .. "." }
+      end
+    end
     if node.kind == "call" and type(node.name) == "string" and not node.std then
       call(node, node.tok)
     end

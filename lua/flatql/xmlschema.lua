@@ -220,12 +220,34 @@ function M.create(session, s)
   return 0
 end
 
----What needs a schema (callers.drop's): the schemas that import it.
+---The database to write before a schema's name in the text of an object of the database own
+---(sqlpath.lua): nil when it is found from there.
+---@param session table
+---@param ref table
+---@param own string
+---@return string?
+function M.bound(session, ref, own)
+  local x = ref.name and not ref.schema and M.find(session, ref)
+  local mine = x and M.find(session, ref, own)
+  if x and not x.permanent and not (mine and M.same(mine, x)) then
+    return x.schema
+  end
+  return nil
+end
+
+-- What a node of an object's text names by ACCORDING TO XMLSCHEMA.
+local function named(session, node, home)
+  local a = node.kind == "call" and node.std and type(node.opts) == "table" and node.opts.according
+  return a and M.find(session, a, node.home or home) or nil
+end
+
+---What needs a schema (callers.drop's): the schemas that import it, and what validates by it; not
+---what names none (it takes the one there is).
 ---@param session table
 ---@param x table { d, sc, row }
 ---@return table[]
 function M.uses(session, x)
-  local out = {}
+  local out, seen, callers = {}, {}, require("flatql.callers")
   local S = M.components(x)
   for i, row in ipairs(x.d.catalog.rows.xmlschemas) do
     if row ~= x.row and row[1] == x.sc then
@@ -243,6 +265,17 @@ function M.uses(session, x)
       end
     end
   end
+  callers.each_object(session, { "xmlschema" }, function(o, tree)
+    local home, found = o.schema ~= "temp" and o.schema or nil, false
+    callers.each_node(tree, function(node)
+      local y = not found and named(session, node, home)
+      found = found or y and M.same(x, y) or false
+    end)
+    seen[o.row] = seen[o.row] or {} -- (a row may have two texts)
+    if found and not seen[o.row][o.label] then
+      seen[o.row][o.label], out[#out + 1] = true, o
+    end
+  end)
   return out
 end
 

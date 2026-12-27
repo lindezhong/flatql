@@ -402,6 +402,59 @@ function M.new(p)
     return node(fname, args, "xmlconcat", { sequence = returning() }, t)
   end
 
+  -- A schema's or an element's namespace: 'uri', "" for none by NO NAMESPACE; nil for neither.
+  -- word: what is before the URI.
+  local function namespace(word)
+    if (is_word("NO") or is_kw("NO")) and is_word("NAMESPACE", 1) then
+      advance(2)
+      return ""
+    elseif accept_word(word) then
+      return (text())
+    end
+    return nil
+  end
+
+  -- [ACCORDING TO XMLSCHEMA what [element clause]] (11.6), the cursor at XMLSCHEMA: { uri,
+  -- location? } or { schema?, name, tok }, with namespace? and element?.
+  local function schema_named()
+    expect_word("XMLSCHEMA")
+    local a = {}
+    if accept_word("ID") then
+      a.tok = peek()
+      a.schema, a.name = p.qualified()
+    else
+      a.uri = namespace("URI") or p.syntax()
+      a.location = accept_word("LOCATION") and text() or nil
+    end
+    a.namespace = namespace("NAMESPACE")
+    if accept_word("ELEMENT") then
+      a.element = p.name(true)
+    end
+    return a
+  end
+
+  local function according()
+    if not accept_word("ACCORDING") then
+      return nil
+    end
+    expect_kw("TO")
+    return schema_named()
+  end
+
+  -- XMLVALIDATE({DOCUMENT | CONTENT | SEQUENCE} x [ACCORDING ...]) (6.20)
+  function parse.xmlvalidate(fname, t)
+    local o = {}
+    for _, w in ipairs({ "DOCUMENT", "CONTENT", "SEQUENCE" }) do
+      o.what = o.what or accept_word(w) and w:lower() or nil
+    end
+    if not o.what then
+      p.syntax()
+    end
+    local x = xml_arg()
+    o.according = according()
+    return node(fname, { x }, "xmlvalidate", o, t)
+  end
+
   function parse.xmldocument(fname, t)
     local x = xml_arg()
     return node(fname, { x }, "xmldocument", { sequence = returning() }, t)
@@ -650,7 +703,7 @@ function M.new(p)
 
   ---CREATE XMLSCHEMA [IF NOT EXISTS] [db.]x [LOCATION 'uri'] AS 'text', after XMLSCHEMA: flatql's
   ---own, as the standard leaves to it how a schema is registered.
-  function P.create_schema(qualified)
+  function P.create_schema()
     local s = { kind = "create_xmlschema" }
     p.nonstd("CREATE XMLSCHEMA")
     if is_word("IF") then
@@ -659,7 +712,7 @@ function M.new(p)
       expect_kw("EXISTS")
       s.if_not_exists = true
     end
-    s.schema, s.name = qualified()
+    s.schema, s.name = p.qualified()
     if accept_word("LOCATION") then
       s.location = text_literal("a URI")
     end

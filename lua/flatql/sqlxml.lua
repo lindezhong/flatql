@@ -722,6 +722,23 @@ for name, d in pairs(require("flatql.xmltables").FUNCTIONS) do
   }
 end
 
+-- XMLVALIDATE({DOCUMENT | CONTENT | SEQUENCE} x [ACCORDING TO XMLSCHEMA ...]) (6.20). It reads the
+-- catalog: a statement is planned again after a change of it.
+M.xmlvalidate = {
+  name = "xmlvalidate",
+  nargs = 1,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  affinity = "xml",
+  plan = function(e, _, cx)
+    return require("flatql.xmlvalid").plan(cx.session, e.opts, e.home or cx.home)
+  end,
+  fn = function(ctx, x)
+    return require("flatql.xmlvalid").validate(ctx.opts, xml(x, "XMLVALIDATE"))
+  end,
+}
+
 -- x IS [NOT] CONTENT (8.2)
 M.is_content = {
   name = "is content",

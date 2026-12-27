@@ -1955,9 +1955,8 @@ select cast(xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSc
 ----
 
 feature X271
-# by hand: 9075-14, 6.20; no SQL/XML
+# by hand: 9075-14, 6.20
 skipif postgresql
-xfail flatql
 query
 select xmlvalidate(document xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace)) is document
 ----
@@ -1969,18 +1968,16 @@ statement error
 select xmlvalidate(document xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="x"/>' preserve whitespace))
 ----
 
-# by hand: 9075-14, 6.20; no SQL/XML
+# by hand: 9075-14, 6.20
 skipif postgresql
-xfail flatql
 query
 select xmlvalidate(document cast(null as xml)) is null
 ----
 TRUE
 
 feature X272
-# by hand: 9075-14, 6.20; no SQL/XML
+# by hand: 9075-14, 6.20
 skipif postgresql
-xfail flatql
 query
 select xmlvalidate(document xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) according to xmlschema uri 'http://www.w3.org/2001/XMLSchema') is document
 ----
@@ -1993,9 +1990,8 @@ select xmlvalidate(document xmlparse(document '<xs:schema xmlns:xs="http://www.w
 ----
 
 feature X273
-# by hand: 9075-14, 6.20; no SQL/XML
+# by hand: 9075-14, 6.20
 skipif postgresql
-xfail flatql
 query
 select xmlvalidate(document xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) according to xmlschema uri 'http://www.w3.org/2001/XMLSchema' element "schema") is document
 ----
@@ -2007,10 +2003,36 @@ statement error
 select xmlvalidate(document xmlparse(document '<xs:nope xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) according to xmlschema uri 'http://www.w3.org/2001/XMLSchema' element "schema")
 ----
 
-feature X281
-# by hand: 9075-14, 6.20; no SQL/XML
+feature X274
+# by hand: 9075-14, 6.20 (how a schema is registered is the implementation's: 4.2.6)
 skipif postgresql
-xfail flatql
+statement ok
+create xmlschema s location 'http://x.y/s.xsd' as '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a" type="xs:integer"/><xs:element name="b"/></xs:schema>'
+
+# by hand: 9075-14, 6.20
+skipif postgresql
+query
+select xmlvalidate(document xmlparse(document '<a>1</a>' preserve whitespace) according to xmlschema no namespace location 'http://x.y/s.xsd') is document
+----
+TRUE
+
+# by hand: 9075-14, 6.20
+skipif postgresql
+statement error
+select xmlvalidate(document xmlparse(document '<a>x</a>' preserve whitespace) according to xmlschema no namespace location 'http://x.y/s.xsd')
+----
+2201R
+
+# by hand: 9075-14, 6.20
+skipif postgresql
+statement error
+select xmlvalidate(document xmlparse(document '<a>1</a>' preserve whitespace) according to xmlschema no namespace location 'http://x.y/t.xsd')
+----
+42704
+
+feature X281
+# by hand: 9075-14, 6.20
+skipif postgresql
 query
 select xmlvalidate(document xmlparse(content '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) according to xmlschema uri 'http://www.w3.org/2001/XMLSchema') is document
 ----
@@ -2023,9 +2045,8 @@ select xmlvalidate(document xmlparse(content '<xs:schema xmlns:xs="http://www.w3
 ----
 
 feature X282
-# by hand: 9075-14, 6.20; no SQL/XML
+# by hand: 9075-14, 6.20
 skipif postgresql
-xfail flatql
 query
 select xmlvalidate(content xmlparse(content '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/><xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) according to xmlschema uri 'http://www.w3.org/2001/XMLSchema') is content
 ----
@@ -2038,9 +2059,8 @@ select xmlvalidate(content xmlparse(content 'b' preserve whitespace) according t
 ----
 
 feature X283
-# by hand: 9075-14, 6.20; no SQL/XML
+# by hand: 9075-14, 6.20
 skipif postgresql
-xfail flatql
 query
 select xmlexists('$x[self::*]' passing by value xmlvalidate(sequence xmlquery('$d/*' passing by value xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) as "d" returning sequence empty on empty) according to xmlschema uri 'http://www.w3.org/2001/XMLSchema') as "x")
 ----
@@ -2053,9 +2073,8 @@ select xmlvalidate(sequence xmlquery('1' returning sequence by value empty on em
 ----
 
 feature X284
-# by hand: 9075-14, 6.20; no SQL/XML
+# by hand: 9075-14, 6.20
 skipif postgresql
-xfail flatql
 query
 select xmlvalidate(document xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' preserve whitespace) according to xmlschema uri 'http://www.w3.org/2001/XMLSchema' namespace 'http://www.w3.org/2001/XMLSchema') is document
 ----
@@ -2066,6 +2085,40 @@ skipif postgresql
 statement error
 select xmlvalidate(document xmlparse(document '<a/>' preserve whitespace) according to xmlschema uri 'http://www.w3.org/2001/XMLSchema' namespace 'http://www.w3.org/2001/XMLSchema')
 ----
+
+feature X286
+# by hand: 9075-14, 6.20 (how a schema is registered is the implementation's: 4.2.6)
+skipif postgresql
+statement ok
+create xmlschema s location 'http://x.y/s.xsd' as '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a" type="xs:integer"/><xs:element name="b"/></xs:schema>'
+
+# by hand: 9075-14, 6.20
+skipif postgresql
+query
+select xmlvalidate(document xmlparse(document '<a>1</a>' preserve whitespace) according to xmlschema no namespace no namespace element "a") is document
+----
+TRUE
+
+# by hand: 9075-14, 6.20
+skipif postgresql
+statement error
+select xmlvalidate(document xmlparse(document '<b/>' preserve whitespace) according to xmlschema no namespace no namespace element "a")
+----
+2201P
+
+# by hand: 9075-14, 6.20
+skipif postgresql
+statement error
+select xmlvalidate(document xmlparse(document '<b/>' preserve whitespace) according to xmlschema no namespace no namespace element "c")
+----
+2201N
+
+# by hand: 9075-14, 6.20
+skipif postgresql
+statement error
+select xmlvalidate(document xmlparse(document '<a>1</a>' preserve whitespace) according to xmlschema uri 'http://www.w3.org/2001/XMLSchema' no namespace)
+----
+2201M
 
 feature X300
 query

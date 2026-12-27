@@ -1,0 +1,268 @@
+# XMLVALIDATE (9075-14 6.20), ACCORDING TO XMLSCHEMA (11.6), what depends on a schema by it.
+onlyif flatql
+statement ok
+CREATE XMLSCHEMA orders LOCATION 'http://x.y/orders.xsd' AS '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="http://x.y/o" xmlns="http://x.y/o" elementFormDefault="qualified"><xs:element name="order"><xs:complexType><xs:sequence><xs:element name="item" type="xs:token" maxOccurs="unbounded"/></xs:sequence><xs:attribute name="id" type="xs:positiveInteger" use="required"/><xs:attribute name="state" default="new"/></xs:complexType></xs:element><xs:element name="n" type="xs:int"/></xs:schema>'
+
+onlyif flatql
+statement ok
+CREATE XMLSCHEMA plain AS '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a" type="xs:int"/><xs:element name="b" type="xs:string"/></xs:schema>'
+
+onlyif flatql
+query
+SELECT XMLVALIDATE(DOCUMENT xml '<order xmlns="http://x.y/o" id="5" state="x"><item >a</item></order>' ACCORDING TO XMLSCHEMA ID orders)
+----
+<order xmlns="http://x.y/o" id="5" state="x"><item >a</item></order>
+
+onlyif flatql
+query
+SELECT XMLVALIDATE(DOCUMENT xml '<o:order xmlns:o="http://x.y/o" id=" 5 "><o:item>  a   b </o:item></o:order>' ACCORDING TO XMLSCHEMA ID orders)
+----
+<o:order xmlns:o="http://x.y/o" id="5" state="new"><o:item>a b</o:item></o:order>
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(DOCUMENT xml '<order xmlns="http://x.y/o" id="0"><item/></order>')
+----
+validation failure: attribute "id" of the element "order": "0" is no value of the type "positiveInteger"
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(DOCUMENT xml '<order xmlns="http://x.y/o" id="1"/>')
+----
+validation failure: element "order": its content ends before: item
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(DOCUMENT xml '<x xmlns="http://no"/>')
+----
+no XML schema found for the namespace "http://no"
+
+onlyif flatql
+query
+SELECT XMLVALIDATE(DOCUMENT xml '<a>5</a>'), XMLVALIDATE(DOCUMENT NULL), XMLVALIDATE(CONTENT xml '<a>5</a><!-- c --><b>x</b>')
+----
+<a>5</a>,NULL,<a>5</a><!-- c --><b>x</b>
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(DOCUMENT xml '<a>5</a><b/>')
+----
+invalid XML document: it is not one element, with only comments and processing instructions beside it
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(CONTENT xml '<a>5</a>t')
+----
+XQuery document node cannot be validated: it has a text beside its elements
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(CONTENT xml '<a>5</a><a>t</a>')
+----
+validation failure: element "a": "t" is no value of the type "int"
+
+onlyif flatql
+query
+SELECT XMLVALIDATE(DOCUMENT xml '<a>5</a>' ACCORDING TO XMLSCHEMA NO NAMESPACE)
+----
+<a>5</a>
+
+onlyif flatql
+query
+SELECT XMLVALIDATE(DOCUMENT xml '<a>5</a>' ACCORDING TO XMLSCHEMA NO NAMESPACE ELEMENT a)
+----
+<a>5</a>
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(DOCUMENT xml '<b>5</b>' ACCORDING TO XMLSCHEMA NO NAMESPACE ELEMENT a)
+----
+no XML element with the specified QName: it is "b"
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(DOCUMENT xml '<b>5</b>' ACCORDING TO XMLSCHEMA NO NAMESPACE ELEMENT zz)
+----
+global element not declared: "zz"
+
+onlyif flatql
+query
+SELECT XMLVALIDATE(DOCUMENT xml '<b>5</b>' ACCORDING TO XMLSCHEMA ID plain NO NAMESPACE ELEMENT b)
+----
+<b>5</b>
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(DOCUMENT xml '<b>5</b>' ACCORDING TO XMLSCHEMA ID orders NO NAMESPACE)
+----
+element namespace not declared: ""
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(DOCUMENT xml '<b>5</b>' ACCORDING TO XMLSCHEMA ID orders NAMESPACE 'http://x.y/o')
+----
+no XML element with the specified namespace: it is of ""
+
+onlyif flatql
+query
+SELECT XMLVALIDATE(DOCUMENT xml '<n xmlns="http://x.y/o">5</n>' ACCORDING TO XMLSCHEMA URI 'http://x.y/o' LOCATION 'http://x.y/orders.xsd' NAMESPACE 'http://x.y/o' ELEMENT n)
+----
+<n xmlns="http://x.y/o">5</n>
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(DOCUMENT xml '<n xmlns="http://x.y/o">5</n>' ACCORDING TO XMLSCHEMA URI 'http://x.y/o' LOCATION 'http://x.y/other.xsd')
+----
+no XML schema of the namespace "http://x.y/o" at "http://x.y/other.xsd" is registered
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(DOCUMENT xml '<a/>' ACCORDING TO XMLSCHEMA ID nope)
+----
+XML schema "nope" does not exist
+
+onlyif flatql
+query
+SELECT XMLSERIALIZE(XMLVALIDATE(SEQUENCE XMLQUERY('$d/r/*' PASSING BY VALUE xml '<r><a>5</a><b> x </b></r>' AS "d" RETURNING SEQUENCE EMPTY ON EMPTY)) AS TEXT)
+----
+'<a>5</a><b> x </b>'
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(SEQUENCE XMLQUERY('1' RETURNING SEQUENCE BY VALUE EMPTY ON EMPTY))
+----
+XQuery sequence cannot be validated: it has a value, a text or an attribute
+
+onlyif flatql
+query
+SELECT XMLVALIDATE(SEQUENCE XMLQUERY('()' RETURNING SEQUENCE BY VALUE EMPTY ON EMPTY)) IS NULL
+----
+0
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(DOCUMENT 5)
+----
+argument of XMLVALIDATE must be type xml, not type integer
+
+onlyif flatql
+statement error
+SELECT XMLVALIDATE(xml '<a/>')
+----
+near "xml": syntax error
+
+onlyif flatql
+statement ok
+CREATE TABLE t (id INTEGER, x XML, CHECK (id > 9 OR XMLVALIDATE(DOCUMENT x ACCORDING TO XMLSCHEMA ID plain) IS DOCUMENT))
+
+onlyif flatql
+statement ok
+INSERT INTO t VALUES (1, '<a>1</a>'), (10, '<z/>')
+
+onlyif flatql
+statement error
+INSERT INTO t VALUES (1, '<a>x</a>')
+----
+validation failure: element "a": "x" is no value of the type "int"
+
+onlyif flatql
+statement ok
+CREATE VIEW v AS SELECT XMLVALIDATE(DOCUMENT x ACCORDING TO XMLSCHEMA NO NAMESPACE) AS y FROM t
+
+onlyif flatql
+statement ok
+CREATE FUNCTION f (x XML) RETURNS XML RETURN XMLVALIDATE(DOCUMENT x ACCORDING TO XMLSCHEMA ID plain ELEMENT a)
+
+onlyif flatql
+statement ok
+CREATE FUNCTION g (x XML) RETURNS XML RETURN XMLVALIDATE(DOCUMENT x)
+
+onlyif flatql
+query
+SELECT f(xml '<a>7</a>'), g(xml '<b/>')
+----
+<a>7</a>,<b/>
+
+onlyif flatql
+statement error
+SELECT f(xml '<b/>')
+----
+no XML element with the specified QName: it is "b"
+
+onlyif flatql
+statement error
+SELECT count(y) FROM v
+----
+validation failure: element "z": it is not declared
+
+onlyif flatql
+statement error
+DROP XMLSCHEMA plain
+----
+cannot drop XML schema plain because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP XMLSCHEMA plain CASCADE
+
+onlyif flatql
+query
+SELECT name FROM flatql.tables
+----
+'t'
+
+onlyif flatql
+query
+SELECT name FROM flatql.routines
+----
+'g'
+
+onlyif flatql
+statement ok
+INSERT INTO t VALUES (1, '<a>x</a>')
+
+onlyif flatql
+query
+SELECT count(*) FROM flatql.xmlschemas
+----
+1
+
+onlyif flatql
+statement error
+SELECT g(xml '<b/>')
+----
+no XML schema found for the namespace ""
+
+onlyif flatql
+statement ok
+CREATE XMLSCHEMA plain AS '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a" type="xs:int"/><xs:element name="b" type="xs:string"/></xs:schema>'
+
+onlyif flatql
+statement ok
+CREATE SCHEMA k
+
+onlyif flatql
+statement ok
+SET PATH 'k, main'
+
+onlyif flatql
+statement ok
+CREATE VIEW k.w2 AS SELECT XMLVALIDATE(DOCUMENT xml '<a>5</a>' ACCORDING TO XMLSCHEMA ID plain) AS y
+
+onlyif flatql
+query
+SELECT y FROM k.w2
+----
+<a>5</a>
+
+onlyif flatql
+query
+SELECT view_definition FROM information_schema.views WHERE table_name = 'w2'
+----
+'SELECT XMLVALIDATE(DOCUMENT xml ''<a>5</a>'' ACCORDING TO XMLSCHEMA ID main.plain) AS y'
+
+onlyif flatql
+statement error
+DROP XMLSCHEMA main.plain
+----
+cannot drop XML schema plain because other objects depend on it

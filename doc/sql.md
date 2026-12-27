@@ -2493,6 +2493,43 @@ two statements are flatql's. PostgreSQL and SQLite have no such thing.
   is in it may depend on other schemas: it, or one below it, has a wildcard for any or other
   namespaces that is not `skip`, as each element of `xs:anyType` has.
 
+`XMLVALIDATE` (6.20) checks a value against one, and gives the value with what the schema adds:
+
+```sql
+CREATE XMLSCHEMA stock LOCATION 'http://x.y/stock.xsd' AS '
+  <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+    <xs:element name="item"><xs:complexType>
+      <xs:attribute name="n" type="xs:integer" use="required"/>
+      <xs:attribute name="unit" default="kg"/>
+    </xs:complexType></xs:element>
+  </xs:schema>';
+SELECT XMLVALIDATE(DOCUMENT XML '<item n=" 5 "/>' ACCORDING TO XMLSCHEMA ID stock);
+-- <item n="5" unit="kg"/>
+SELECT XMLVALIDATE(DOCUMENT XML '<item/>');
+-- validation failure: element "item": it has no attribute "n"
+```
+
+```
+XMLVALIDATE(DOCUMENT | CONTENT | SEQUENCE x [according])
+according: ACCORDING TO XMLSCHEMA {URI 'uri' | NO NAMESPACE} [LOCATION 'uri'] [element]
+         | ACCORDING TO XMLSCHEMA ID [db.]name [element]
+element:   [NAMESPACE 'uri' | NO NAMESPACE] [ELEMENT name]
+```
+
+- `DOCUMENT` wants one element, `CONTENT` any number of them, `SEQUENCE` a sequence of documents and
+  elements; comments and processing instructions may be beside them, a text may not (`2201K`,
+  `2201J`). `ID` and `IDREF` are looked at with `DOCUMENT` only.
+- Without `ACCORDING TO` each element is checked by the schema of its namespace, the first one
+  registered; without one it is an error (`2201L`). `URI` means a target namespace, `NO NAMESPACE` a
+  schema that has none. `NAMESPACE` and `ELEMENT` say what the element is to be: another is an
+  error (`2201Q`, `2201P`), and so is one the schema does not have (`2201M`, `2201N`).
+- `validation failure: ...` (`2201R`) says what is wrong. A valid value to which nothing is added is
+  the one given, its text as it was; else default attributes and texts are in it, and values have
+  their spaces as their types want. The types found are not kept: XQuery sees text.
+- A name is looked for in the current database and `temp`, in a view, a trigger, a routine or a
+  `CHECK` in its own, as other names; `information_schema` has the ones always there. `DROP
+  XMLSCHEMA` is refused while one of them names the schema, with `CASCADE` it drops it.
+
 ### Dates and times
 
 ```sql
