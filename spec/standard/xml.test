@@ -1482,26 +1482,23 @@ select xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
 TRUE,FALSE
 
 feature X160
-# by hand: 9075-14, 20.14; no SQL/XML
+# by hand: 9075-14, 20.14
 skipif postgresql
-xfail flatql
 query
 select count(*) > 0 from information_schema.xml_schemas where xml_schema_target_namespace = 'http://www.w3.org/2001/XMLSchema' and xml_schema_is_permanent = 'YES'
 ----
 TRUE
 
 feature X161
-# by hand: 9075-14, 20.12, 20.13; no SQL/XML
+# by hand: 9075-14, 20.12, 20.13
 skipif postgresql
-xfail flatql
 query
 select count(*) > 0 from information_schema.xml_schema_elements where xml_schema_namespace = 'http://www.w3.org/2001/XMLSchema' and xml_schema_element = 'schema'
 ----
 TRUE
 
-# by hand: 9075-14, 20.12, 20.13; no SQL/XML
+# by hand: 9075-14, 20.12, 20.13
 skipif postgresql
-xfail flatql
 query
 select count(*) > 0 from information_schema.xml_schema_namespaces where xml_schema_namespace = 'http://www.w3.org/2001/XMLSchema'
 ----

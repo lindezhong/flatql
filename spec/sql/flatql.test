@@ -280,6 +280,7 @@ SELECT name, type, ncol FROM flatql.table_list WHERE schema = 'flatql'
 'tables','table',13
 'types','table',14
 'user_mappings','table',3
+'xmlschemas','table',5
 
 onlyif flatql
 statement error

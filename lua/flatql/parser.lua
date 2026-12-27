@@ -119,6 +119,8 @@
 --   { kind = "create_collation", schema?, name, if_not_exists?, charset?, source ("c",
 --     "db.c"), pad? (PAD SPACE: true, NO PAD: false) }
 --   { kind = "drop_collation", if_exists, names ({ schema?, name }), cascade }
+--   { kind = "create_xmlschema", schema?, name, if_not_exists?, location?, text };
+--   { kind = "drop_xmlschema", as drop_collation }
 --   { kind = "create_assertion", schema?, name, expr, check (its text), deferred?,
 --     deferrable? }
 --   { kind = "drop_assertion", schema?, name, cascade }
@@ -5667,6 +5669,14 @@ function M.parse(sql, file, dynamic)
               syntax(list[n] or peek())
             end
             return word_at(n + 1) == "SCOPE" and dotted(n + 2) or n + 1
+          elseif first == "XML" and op_at(k + 1, "(") then -- XML(DOCUMENT(UNTYPED))
+            local after, from = i, i - #list + k + 1
+            i = from
+            later_parsers("xml").modifier()
+            expect_op(")")
+            local n = k + 2 + i - from
+            i = after
+            return n
           elseif CONSTRUCTORS[first] then
             unsupported(t, "the type " .. first)
           end
@@ -5733,8 +5743,10 @@ function M.parse(sql, file, dynamic)
               .. sql:sub(list[k + 2].stop + 1, list[#list].stop)
           end
           for j = k, #list do
-            if list[j].quoted and #list > k and list[j].type == "id" then
-              -- (an array of "a b", ROW(x "a b"): the name without its quotes, as a column's)
+            local xml = not list[j].quoted and list[j].value:upper() == "XML"
+            if (list[j].quoted or xml) and #list > k and list[j].type == "id" then
+              -- (an array of "a b", ROW(x "a b"): the name without its quotes, as a column's;
+              -- XML's modifiers)
               local after = i
               i = i - #list + k - 1
               text = type_name() or text
@@ -6770,6 +6782,8 @@ function M.parse(sql, file, dynamic)
         return later_parsers("type").create()
       elseif not temp and accept_word("COLLATION") then
         return parse_collation()
+      elseif not temp and accept_word("XMLSCHEMA") then
+        return later_parsers("xml").create_schema(qualified)
       elseif not temp and accept_word("ASSERTION") then
         return parse_assertion("create")
       elseif temp then
@@ -6923,6 +6937,12 @@ function M.parse(sql, file, dynamic)
         -- DROP COLLATION [IF EXISTS] [db.]c, ... [CASCADE | RESTRICT] (11.44)
         local s = parse_domain("drop")
         s.kind = "drop_collation"
+        return s
+      elseif accept_word("XMLSCHEMA") then
+        -- DROP XMLSCHEMA [IF EXISTS] [db.]x, ... [CASCADE | RESTRICT]: flatql's
+        nonstd("DROP XMLSCHEMA")
+        local s = parse_domain("drop")
+        s.kind = "drop_xmlschema"
         return s
       elseif accept_word("ASSERTION") then
         return parse_assertion("drop")
@@ -7578,6 +7598,7 @@ function M.parse(sql, file, dynamic)
             and ek ~= "create_routine"
             and ek ~= "create_type"
             and ek ~= "create_collation"
+            and ek ~= "create_xmlschema"
             and ek ~= "create_cast"
             and ek ~= "create_ordering"
             and ek ~= "create_transform"
@@ -7586,7 +7607,7 @@ function M.parse(sql, file, dynamic)
               u,
               "SYNTAX",
               "CREATE SCHEMA takes CREATE TABLE, VIEW, INDEX, SEQUENCE, TRIGGER, FUNCTION, "
-                .. "PROCEDURE, TYPE, COLLATION, CAST, ORDERING, TRANSFORM"
+                .. "PROCEDURE, TYPE, COLLATION, CAST, ORDERING, TRANSFORM, XMLSCHEMA"
             )
           end
           el.line, el.col = el.line or u.line, el.col or u.col
@@ -8716,6 +8737,7 @@ MED_DUMP.drop_domain = function(s)
 end
 MED_DUMP.drop_type = MED_DUMP.drop_domain
 MED_DUMP.drop_collation = MED_DUMP.drop_domain
+MED_DUMP.drop_xmlschema = MED_DUMP.drop_domain
 MED_DUMP.create_cast = function(s)
   local f = s.routine
   return ("(create-cast %s as %s with%s %s%s%s%s"):format(
@@ -8781,6 +8803,14 @@ end
 MED_DUMP.drop_cast = function(s)
   return med_head("drop-cast", s, "if_exists")
     .. (" %s as %s%s"):format(s.source, s.target, s.cascade and " cascade" or "")
+end
+MED_DUMP.create_xmlschema = function(s)
+  return med_head("create-xmlschema", s, "if_not_exists")
+    .. (" %s%s %q"):format(
+      q(s.schema, s.name),
+      s.location and (" location=%q"):format(s.location) or "",
+      s.text
+    )
 end
 MED_DUMP.create_collation = function(s)
   local pad = s.pad ~= nil and (s.pad and " pad-space" or " no-pad") or ""

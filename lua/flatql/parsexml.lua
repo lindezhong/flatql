@@ -639,6 +639,35 @@ function M.new(p)
     return args, s
   end
 
+  local function text_literal(what)
+    local t = peek()
+    if t.type ~= "string" then
+      p.fail_at(t, "SYNTAX", "expected %s, a character string literal", what)
+    end
+    advance(1)
+    return t.value
+  end
+
+  ---CREATE XMLSCHEMA [IF NOT EXISTS] [db.]x [LOCATION 'uri'] AS 'text', after XMLSCHEMA: flatql's
+  ---own, as the standard leaves to it how a schema is registered.
+  function P.create_schema(qualified)
+    local s = { kind = "create_xmlschema" }
+    p.nonstd("CREATE XMLSCHEMA")
+    if is_word("IF") then
+      advance(1)
+      expect_kw("NOT")
+      expect_kw("EXISTS")
+      s.if_not_exists = true
+    end
+    s.schema, s.name = qualified()
+    if accept_word("LOCATION") then
+      s.location = text_literal("a URI")
+    end
+    expect_kw("AS")
+    s.text = text_literal("a schema document")
+    return s
+  end
+
   -- table_to_xml(t, nulls, tableforest, targetns) and the others (xmltables.lua): PostgreSQL's
   -- functions for the mappings of clause 9.
   for name, d in pairs(require("flatql.xmltables").FUNCTIONS) do

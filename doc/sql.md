@@ -157,6 +157,9 @@ DROP TRANSFORM group | ALL FOR type [CASCADE | RESTRICT]
 CREATE COLLATION [IF NOT EXISTS] [db.]name [FOR charset] FROM collation [NO PAD | PAD SPACE]
 DROP COLLATION [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 
+CREATE XMLSCHEMA [IF NOT EXISTS] [db.]name [LOCATION 'uri'] AS 'schema document'
+DROP XMLSCHEMA [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
+
 CREATE ASSERTION [db.]name CHECK (condition) [deferral]
 DROP ASSERTION [db.]name [CASCADE | RESTRICT]
 
@@ -2448,6 +2451,47 @@ The standard has rules for this mapping and no syntax; the functions are Postgre
   one, have no mapping: they are left out, with the warning event `column cannot be mapped to XML`
   (`01010`). A table with no other column is left out of its schema, a schema with no table out of
   the catalog.
+
+#### XML schemas
+
+```sql
+CREATE XMLSCHEMA orders AS '
+  <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="http://x.y/orders">
+    <xs:element name="order">
+      <xs:complexType>
+        <xs:sequence><xs:element name="item" maxOccurs="unbounded"/></xs:sequence>
+        <xs:attribute name="id" type="xs:positiveInteger" use="required"/>
+      </xs:complexType>
+    </xs:element>
+  </xs:schema>';
+SELECT xml_schema_name, xml_schema_element FROM information_schema.xml_schema_elements
+WHERE xml_schema_target_namespace = 'http://x.y/orders';                       -- orders|order
+DROP XMLSCHEMA orders;
+```
+
+The standard has registered XML Schemas and leaves how one is registered to the implementation; the
+two statements are flatql's. PostgreSQL and SQLite have no such thing.
+
+- The document is checked against the [XML Schema](https://www.w3.org/TR/xmlschema-1/) of schemas
+  and by its rules: `invalid XML schema: ...` (`2200M`) says what is wrong. It is kept as written,
+  in [`flatql.xmlschemas`](metadata.md#stored-flatql); its name is an object's of its database, in a
+  transaction as any other, and may be an element of `CREATE SCHEMA`.
+- `LOCATION` is a URI it is known by, never read: neither a file nor the network is looked at.
+- `xs:import` and `xs:include` mean schemas registered before in the same database: an import the
+  first one of that namespace, an include the first one with that `LOCATION`. One that is not there
+  is an error for an include, and for an import once something of it is named. `DROP XMLSCHEMA` is
+  refused while another schema uses it (`2BP01`); `CASCADE` drops that too.
+- Always registered, in `information_schema`, are `xs` (`http://www.w3.org/2001/XMLSchema`, the
+  schema of schemas), `xsi` (`http://www.w3.org/2001/XMLSchema-instance`) and `sqlxml`
+  (`http://standards.iso.org/iso/9075/2003/sqlxml`).
+- Supported is XML Schema 1.0: elements, attributes, groups, simple types with all facets, complex
+  types with extension and restriction, substitution groups, wildcards, `xs:key`, `xs:keyref`,
+  `xs:unique`. `xs:redefine` is an error that says so; what 1.1 adds (`xs:assert`,
+  `xs:alternative`) is not known.
+- `INFORMATION_SCHEMA` has them in [`XML_SCHEMAS`](metadata.md#information_schema),
+  `XML_SCHEMA_NAMESPACES` and `XML_SCHEMA_ELEMENTS`. An element is not deterministic there when what
+  is in it may depend on other schemas: it, or one below it, has a wildcard for any or other
+  namespaces that is not `skip`, as each element of `xs:anyType` has.
 
 ### Dates and times
 

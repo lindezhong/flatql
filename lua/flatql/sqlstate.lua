@@ -152,6 +152,10 @@ local RULES = {
     { "^cannot alter type of a column used ", "0A000" },
     -- 24, 25, 34, 3B, 3D, 3F: cursors, transactions, databases, schemas.
     { "^cursor .- does not exist$", "34000" },
+    { "^invalid XML schema: ", "2200M" },
+    { "^no XML schema of the namespace ", "42704" },
+    { "^XML schema .- does not exist$", "42704" },
+    { "^XML schema .- already exists$", "42710" },
     { "^cursor .- already exists$", "42P03" },
     { "^cursor .- is not positioned on a row$", "24000" },
     { "^cursor .- is already open$", "24000" },

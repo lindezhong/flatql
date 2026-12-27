@@ -1,0 +1,273 @@
+# CREATE XMLSCHEMA, DROP XMLSCHEMA (flatql's), what INFORMATION_SCHEMA has of them (9075-14 20.12 to
+# 20.14) and of XML types (20.4 to 20.11).
+onlyif flatql
+statement ok
+CREATE XMLSCHEMA orders AS '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="http://x.y/o"><xs:element name="order" type="xs:string"/></xs:schema>'
+
+onlyif flatql
+statement error
+CREATE XMLSCHEMA orders AS '<a/>'
+----
+XML schema "orders" already exists
+
+onlyif flatql
+statement ok
+CREATE XMLSCHEMA IF NOT EXISTS Orders AS '<a/>'
+
+onlyif flatql
+statement error
+CREATE XMLSCHEMA bad AS '<a/>'
+----
+invalid XML schema: element "a": it is not declared
+
+onlyif flatql
+statement error
+CREATE XMLSCHEMA bad AS '<a'
+----
+invalid XML schema: invalid XML content: the tag of "a" is not closed at line 1
+
+onlyif flatql
+statement error
+CREATE XMLSCHEMA bad AS '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a" type="b"/></xs:schema>'
+----
+invalid XML schema: "b" is not declared
+
+onlyif flatql
+statement ok
+CREATE XMLSCHEMA bad AS '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:import namespace="http://no.where"/></xs:schema>'
+
+onlyif flatql
+statement error
+CREATE XMLSCHEMA bad AS 5
+----
+expected a schema document, a character string literal
+
+onlyif flatql
+statement ok
+CREATE XMLSCHEMA more LOCATION 'http://x.y/more.xsd' AS '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:o="http://x.y/o"><xs:import namespace="http://x.y/o"/><xs:element name="all"><xs:complexType><xs:sequence><xs:element ref="o:order"/><xs:any/></xs:sequence></xs:complexType></xs:element></xs:schema>'
+
+onlyif flatql
+query
+SELECT xml_schema_target_namespace, xml_schema_location, xml_schema_schema, xml_schema_name, xml_schema_is_deterministic, xml_schema_is_permanent FROM information_schema.xml_schemas ORDER BY 3, 4
+----
+'http://standards.iso.org/iso/9075/2003/sqlxml','','information_schema','sqlxml','YES','YES'
+'http://www.w3.org/2001/XMLSchema','','information_schema','xs','NO','YES'
+'http://www.w3.org/2001/XMLSchema-instance','','information_schema','xsi','YES','YES'
+'','','main','bad','YES','NO'
+'','http://x.y/more.xsd','main','more','NO','NO'
+'http://x.y/o','','main','orders','YES','NO'
+
+onlyif flatql
+query
+SELECT xml_schema_name, xml_schema_namespace, xml_schema_element, xml_schema_element_is_deterministic FROM information_schema.xml_schema_elements WHERE xml_schema_schema = 'main'
+----
+'orders','http://x.y/o','order','YES'
+'more','','all','NO'
+'more','http://x.y/o','order','YES'
+
+onlyif flatql
+query
+SELECT xml_schema_name, xml_schema_namespace, xml_schema_namespace_is_deterministic FROM information_schema.xml_schema_namespaces WHERE xml_schema_schema = 'main'
+----
+'orders','http://x.y/o','YES'
+'bad','','YES'
+'more','','NO'
+'more','http://x.y/o','YES'
+
+onlyif flatql
+query
+SELECT schema, name, namespace, location FROM flatql.xmlschemas
+----
+'main','orders','http://x.y/o',NULL
+'main','bad','',NULL
+'main','more','','http://x.y/more.xsd'
+
+onlyif flatql
+statement error
+DROP XMLSCHEMA orders
+----
+cannot drop XML schema orders because other objects depend on it
+
+onlyif flatql
+statement error
+DROP XMLSCHEMA orders RESTRICT
+----
+cannot drop XML schema orders because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP XMLSCHEMA orders, more CASCADE
+
+onlyif flatql
+query
+SELECT count(*) FROM flatql.xmlschemas
+----
+1
+
+onlyif flatql
+statement ok
+CREATE XMLSCHEMA base LOCATION 'base.xsd' AS '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:simpleType name="t"><xs:restriction base="xs:integer"/></xs:simpleType></xs:schema>'
+
+onlyif flatql
+statement ok
+CREATE XMLSCHEMA inc AS '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:include schemaLocation="base.xsd"/><xs:element name="a" type="t"/></xs:schema>'
+
+onlyif flatql
+statement error
+DROP XMLSCHEMA base
+----
+cannot drop XML schema base because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP XMLSCHEMA inc, base
+
+onlyif flatql
+statement error
+DROP XMLSCHEMA xs
+----
+cannot drop XML schema xs because it is always registered
+
+onlyif flatql
+statement error
+DROP XMLSCHEMA nope
+----
+XML schema "nope" does not exist
+
+onlyif flatql
+statement ok
+DROP XMLSCHEMA IF EXISTS nope
+
+onlyif flatql
+statement ok
+CREATE SCHEMA k CREATE XMLSCHEMA a AS '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>'
+
+onlyif flatql
+statement error
+DROP SCHEMA k
+----
+cannot drop schema k because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP SCHEMA k CASCADE
+
+onlyif flatql
+query
+SELECT count(*) FROM flatql.xmlschemas
+----
+1
+
+onlyif flatql
+statement ok
+BEGIN
+
+onlyif flatql
+statement ok
+CREATE XMLSCHEMA a AS '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>'
+
+onlyif flatql
+statement ok
+ROLLBACK
+
+onlyif flatql
+query
+SELECT count(*) FROM flatql.xmlschemas
+----
+1
+
+onlyif flatql
+statement ok
+create type ty as (x xml(document)) not final
+
+onlyif flatql
+statement ok
+create domain dx as xml(sequence)
+
+onlyif flatql
+statement ok
+create function f(a xml by ref, n integer, b xml(content(untyped))) returns xml by value return a
+
+onlyif flatql
+statement ok
+create table q (a xml(sequence), b xml(document(untyped)), c xml, d dx, e xml(document(any)) array, r row(x xml(content(any))), n integer)
+
+onlyif flatql
+query
+select column_name, xml_primary_modifier, xml_secondary_modifier, xml_schema_name from information_schema.columns where table_name = 'q'
+----
+'a','SEQUENCE',NULL,NULL
+'b','DOCUMENT','UNTYPED',NULL
+'c','CONTENT','ANY',NULL
+'d','SEQUENCE',NULL,NULL
+'e',NULL,NULL,NULL
+'r',NULL,NULL,NULL
+'n',NULL,NULL,NULL
+
+onlyif flatql
+query
+select parameter_name, xml_primary_modifier, xml_secondary_modifier, xml_passing_mechanism, xml_option from information_schema.parameters
+----
+'a','CONTENT','ANY','BY REF',NULL
+'n',NULL,NULL,NULL,NULL
+'b','CONTENT','UNTYPED',NULL,NULL
+
+onlyif flatql
+query
+select xml_primary_modifier, xml_secondary_modifier, xml_return_mechanism, result_cast_xml_primary_modifier from information_schema.routines
+----
+'CONTENT','ANY','BY VALUE',NULL
+
+onlyif flatql
+query
+select domain_name, xml_primary_modifier, xml_secondary_modifier from information_schema.domains
+----
+'dx','SEQUENCE',NULL
+
+onlyif flatql
+query
+select xml_primary_modifier, xml_secondary_modifier from information_schema.element_types
+----
+'DOCUMENT','ANY'
+
+onlyif flatql
+query
+select field_name, xml_primary_modifier, xml_secondary_modifier from information_schema.fields
+----
+'x','CONTENT','ANY'
+
+onlyif flatql
+query
+select attribute_name, xml_primary_modifier, xml_secondary_modifier from information_schema.attributes
+----
+'x','DOCUMENT','ANY'
+
+onlyif flatql
+statement ok
+create function f1(a xml(document)) returns integer return 1
+
+onlyif flatql
+statement ok
+create function f2(a xml(content(untyped))) returns integer return 1
+
+onlyif flatql
+statement ok
+create function f3(a integer) returns xml(document) return xmlparse(document '<a/>')
+
+onlyif flatql
+statement ok
+create function f4(a integer) returns xml(document(any)) return xmlparse(document '<a/>')
+
+onlyif flatql
+statement ok
+create function f5(a integer, b xml(sequence)) returns xml(sequence) return b
+
+onlyif flatql
+statement ok
+drop function f1(xml(document(untyped)))
+
+onlyif flatql
+statement error
+create function f6(a xml(document(bogus))) returns integer return 1
+----
+near "bogus": syntax error

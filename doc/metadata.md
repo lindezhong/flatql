@@ -48,6 +48,7 @@ the same commit as the data files.
 | `types` | PostgreSQL's `pg_type` | `schema`, `name`, `source` (the source type as written), `to_distinct` and `to_source` (the functions `CREATE TYPE` names; NULL: of the type's and the source type's names): [distinct types](sql.md#distinct-types). Of a [structured type](sql.md#structured-types) `source` is NULL, and it has `attributes` (a JSON array of `{ name, type, default, collate }`, the last two where there is one), `final`, `instantiable` and `supertype` (the type it is [under](sql.md#subtypes), whose attributes come before its own) and `methods` (the specifications of its [methods](sql.md#methods), a JSON array of `{ name, kind, params, returns, specific }`, `kind` `instance`, `static` or `constructor`, and `overriding`, `result` (`SELF AS RESULT`), `deterministic`, `null_call` and `data_access` where they are given), and `ordering` (`ORDER FULL BY MAP`, ...) and `ordering_routine`, the specific name of the function of its [ordering](sql.md#orderings), and `reference`, what [references](sql.md#references) to it are made of (`USING ...` or `FROM` and the attributes; NULL: system-generated), and `transforms` (its [transform groups](sql.md#transforms), of a distinct type too: a JSON array of `{ group, to_sql, from_sql }`, the specific names of the functions); these nine are not written while NULL |
 | `collations` | PostgreSQL's `pg_collation` | `schema`, `name`, `source` (the built-in collation or the extension's whose order it has), `pad` (true: `PAD SPACE`; false: `NO PAD`; NULL: as the source): [your own collations](functions.md#your-own-collations) |
 | `casts` | PostgreSQL's `pg_cast` | `schema`, `source` and `target` (the types as written, a distinct type by its name), `routine` (the [specific name](sql.md#overloading) of the function; NULL: of a distinct type's own cast), `assignment` (true: `AS ASSIGNMENT`; NULL, with a NULL `routine`: a distinct type's own cast that was dropped): [casts of your own](sql.md#casts-of-your-own) |
+| `xmlschemas` | flatql's | `schema`, `name`, `namespace` (the target namespace, `''` for none), `location` (`LOCATION`, NULL without one), `text` (the document, as written): registered [XML schemas](sql.md#xml-schemas), in the order they were made |
 | `comments` | PostgreSQL's `pg_description` | `schema`, `tbl_name`, `objtype` (`table`, `view`, `materialized view`, `foreign table`, `sequence`, `domain`, `column`, `index`, `trigger`, `server`, `foreign data wrapper`), `objname` (the column's, index's, trigger's, server's or wrapper's name; NULL for a table's, a sequence's or a domain's own, `tbl_name` its name), `description`: the comments of [`COMMENT ON`](sql.md#comment-on); a server's and a wrapper's have no `schema` or `tbl_name` |
 
 A sequence's value is not in `sequences`: it changes outside transactions, so it has a
@@ -121,12 +122,12 @@ without its functions and procedures, leaving the file as it is (a view calling 
 such function: f`). `assertions` came in 0.13.0 the same way: 0.12.0 does not check them. So
 did `types`: 0.12.0 takes a column of a distinct type, or of a structured one, for one of a type it
 does not know; and
-`casts`. So did `periods`, whose rows 0.12.0 does not check; but it refuses a database with a key
-`WITHOUT OVERLAPS` or a `PERIOD` foreign key (`indexes.period`, `constraints.period`). A
-column declared `TIMETZ` or `TIME WITH TIME ZONE` holds such values from 0.13.0 on, where 0.12.0
-gave it NUMERIC affinity, as the other date and time types before 0.12.0: neither reads a table
-in which the other wrote a value of its own (`column t: INTEGER value 5 does not fit its type
-timetz`).
+`casts` and `xmlschemas`. So did `periods`, whose rows 0.12.0 does not check; but it refuses a
+database with a key `WITHOUT OVERLAPS` or a `PERIOD` foreign key (`indexes.period`,
+`constraints.period`). A column declared `TIMETZ` or `TIME WITH TIME ZONE` holds such values from
+0.13.0 on, where 0.12.0 gave it NUMERIC affinity, as the other date and time types before 0.12.0:
+neither reads a table in which the other wrote a value of its own
+(`column t: INTEGER value 5 does not fit its type timetz`).
 
 ### `flatql.settings`
 
@@ -342,6 +343,7 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `periods`, `key_period_usage`, `constraint_period_usage` | the [periods](sql.md#periods) of tables, `SYSTEM_TIME` too, with their columns; those in keys and foreign keys, with the constraint's table; those constraints name, a foreign key's being its parent's. PostgreSQL has none of the views of periods |
 | `domains`, `domain_constraints`, `column_domain_usage` | [domains](sql.md#domains), their `NOT NULL` and `CHECK`s, the columns of them |
 | `collations`, `collation_character_set_applicability`, `character_sets` | the [collations](functions.md#collations), `pad_attribute` `NO PAD` or `PAD SPACE`: those of `CREATE COLLATION` in their database, the built-in and the extensions' in `flatql`; the one character set, `UTF8` |
+| `xml_schemas`, `xml_schema_namespaces`, `xml_schema_elements` | the registered [XML schemas](sql.md#xml-schemas) by target namespace, location and name, those always there in the schema `information_schema`; the namespaces and the global elements each has, imported ones too; `xml_schema_is_permanent`, and whether schema, namespace and element are deterministic. PostgreSQL has none of them |
 | `assertions` | [assertions](sql.md#assertions): `is_deferrable`, `initially_deferred`; their conditions are among `check_constraints` |
 | `routines`, `parameters` | [functions and procedures](sql.md#functions): `routine_definition` is the body, as written; `specific_name` is the `SPECIFIC` name, else the routine's, with a number when [another routine](sql.md#overloading) has it; `is_user_defined_cast` and `is_implicitly_invocable` (`AS ASSIGNMENT`) of the function of a [cast](sql.md#casts-of-your-own). A [method](sql.md#methods) that is made has the `routine_type` `INSTANCE METHOD`, `STATIC METHOD` or `CONSTRUCTOR METHOD`, its type in the `udt_` columns, and `SELF` as its first parameter, `is_result` with `SELF AS RESULT` |
 | `sequences` | [sequences](sql.md#sequences), an identity column's not among them |
@@ -364,6 +366,11 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `sql_parts` | the standard's parts: none is flatql's whole, so each is `NO` |
 | `sql_implementation_info` | what the standard asks of an implementation, in `integer_value` (its codes) or `character_value`: `DBMS NAME` and `DBMS VERSION`, `IDENTIFIER CASE` 4 (kept as written, compared without case), `NULL COLLATION` 1 (NULLs lowest), `DEFAULT TRANSACTION ISOLATION` 4 (`REPEATABLE READ`) |
 | `sql_sizing` | the standard's limits: `supported_value` 0 is no limit of flatql's own, NULL one that has no meaning here |
+
+What the views tell of a type of [XML](sql.md#xml) comes last: `xml_primary_modifier` (`DOCUMENT`,
+`CONTENT`, `SEQUENCE`) and `xml_secondary_modifier` (`ANY`, `UNTYPED`) in `columns`, `domains`,
+`attributes`, `fields`, `element_types`, `parameters` and `routines`, there with
+`xml_passing_mechanism` and `xml_return_mechanism` (`BY REF`, `BY VALUE`, as written).
 
 `created` and `last_altered` are when a routine was made, and when `CREATE OR REPLACE` or the
 renaming of a table or column in its text last changed it; `triggers`' `created` is when the

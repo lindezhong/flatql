@@ -5386,6 +5386,8 @@ local WRITES = {
   alter_type = true,
   drop_type = true,
   create_collation = true,
+  create_xmlschema = true,
+  drop_xmlschema = true,
   create_cast = true,
   drop_cast = true,
   create_ordering = true,
@@ -5718,6 +5720,12 @@ function dispatch(session, s, param, cache, autocommit)
     return result(collation.create(session, s))
   elseif k == "drop_collation" then
     return result(collation.drop(session, s, function(st)
+      dispatch(session, st, param, nil, autocommit)
+    end))
+  elseif k == "create_xmlschema" then
+    return result(require("flatql.xmlschema").create(session, s))
+  elseif k == "drop_xmlschema" then
+    return result(require("flatql.xmlschema").drop(session, s, function(st)
       dispatch(session, st, param, nil, autocommit)
     end))
   elseif k == "create_type" then

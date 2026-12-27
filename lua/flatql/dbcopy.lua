@@ -28,6 +28,7 @@ local OBJECTS = {
   types = 2,
   collations = 2,
   casts = false,
+  xmlschemas = 2,
 }
 
 -- The foreign tables of a database, whose rows are their servers', and the triggers on them.

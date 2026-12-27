@@ -495,7 +495,7 @@ function M.drop(session, first, run)
 end
 
 ---DROP DATABASE and DROP SCHEMA: what other databases' objects call of its routines, and name
----of its domains, distinct types and collations; a column of one of these is of none.
+---of its domains, distinct types, collations and XML schemas; a column of a collation is of none.
 ---Refused, or with cascade dropped.
 ---@param session table
 ---@param schema string
@@ -520,8 +520,8 @@ function M.drop_schema(session, schema, cascade, run)
       end
     end
     local of_kind = { domains = "flatql.domain", types = "flatql.distinct" }
-    of_kind.collations = "flatql.collation"
-    for _, t in ipairs({ "domains", "types", "collations" }) do
+    of_kind.collations, of_kind.xmlschemas = "flatql.collation", "flatql.xmlschema"
+    for _, t in ipairs({ "domains", "types", "collations", "xmlschemas" }) do
       local uses = require(of_kind[t]).uses
       for _, row in ipairs(d.catalog.rows[t]) do
         local of = { d = d, sc = sc, row = row }

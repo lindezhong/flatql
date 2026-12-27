@@ -708,8 +708,8 @@ X152	IS VALID predicate: with CONTENT option	no	no SQL/XML
 X153	IS VALID predicate: with SEQUENCE option	no	no SQL/XML
 X155	IS VALID predicate: NAMESPACE without ELEMENT clause	no	no SQL/XML
 X157	IS VALID predicate: NO NAMESPACE with ELEMENT clause	no	no SQL/XML; no records: no schema that is always registered has elements without a namespace
-X160	Basic Information Schema for registered XML schemas	no	no SQL/XML
-X161	Advanced Information Schema for registered XML schemas	no	no SQL/XML
+X160	Basic Information Schema for registered XML schemas	yes	
+X161	Advanced Information Schema for registered XML schemas	yes	
 X170	XML null handling options	yes	
 X171	NIL ON NO CONTENT option	yes	
 X181	XML(DOCUMENT(UNTYPED)) type	yes	

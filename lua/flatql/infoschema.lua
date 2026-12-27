@@ -71,6 +71,14 @@ local VIEWS = {
     character_repertoire form_of_use default_collate_catalog default_collate_schema
     default_collate_name]],
   collations = "collation_catalog collation_schema collation_name pad_attribute",
+  xml_schemas = [[xml_schema_target_namespace xml_schema_location xml_schema_catalog
+    xml_schema_schema xml_schema_name xml_schema_is_deterministic xml_schema_is_permanent]],
+  xml_schema_namespaces = [[xml_schema_target_namespace xml_schema_location xml_schema_catalog
+    xml_schema_schema xml_schema_name xml_schema_namespace
+    xml_schema_namespace_is_deterministic]],
+  xml_schema_elements = [[xml_schema_target_namespace xml_schema_location xml_schema_catalog
+    xml_schema_schema xml_schema_name xml_schema_namespace xml_schema_element
+    xml_schema_element_is_deterministic]],
   collation_character_set_applicability = [[collation_catalog collation_schema collation_name
     character_set_catalog character_set_schema character_set_name]],
   domains = [[domain_catalog domain_schema domain_name data_type #character_maximum_length
@@ -251,6 +259,37 @@ local VIEWS = {
   sql_sizing = "#sizing_id sizing_name #supported_value comments",
 }
 
+-- What SQL/XML adds to the views of types (9075-14 20.3 to 20.11): the type XML's modifiers, the
+-- schema and the element an XML type is of.
+local XML_COLUMNS = [[ xml_primary_modifier xml_secondary_modifier xml_schema_catalog
+  xml_schema_schema xml_schema_name xml_schema_namespace xml_schema_element]]
+-- Of a string type AS which an external routine passes XML, and of its CAST FROM: not here.
+local XML_STRINGS = [[ xml_char_type #xml_char_max_len #xml_char_oct_len xml_char_set_cat
+  xml_char_set_sch xml_char_set_name xml_char_coll_cat xml_char_coll_sch xml_char_coll_name
+  xml_char_dtd_id xml_option]]
+for _, name in ipairs({
+  "attributes",
+  "columns",
+  "domains",
+  "element_types",
+  "fields",
+  "method_specification_parameters",
+  "method_specifications",
+  "parameters",
+  "routines",
+}) do
+  local more = XML_COLUMNS
+  if name == "routines" or name == "method_specifications" then
+    more = more .. XML_COLUMNS:gsub("xml_", "result_cast_xml_")
+  end
+  if name == "parameters" then
+    more = more .. XML_STRINGS .. " xml_passing_mechanism"
+  elseif name == "routines" then
+    more = more .. XML_STRINGS .. " xml_return_mechanism"
+  end
+  VIEWS[name] = VIEWS[name] .. more
+end
+
 M.NAMES = {}
 local defs = {}
 for name, text in pairs(VIEWS) do
@@ -413,6 +452,13 @@ function M.put_type(r, declared)
     return
   end
   r.data_type = t[1]
+  if base == "XML" then
+    local modifier = u:gsub("%s", "")
+    r.xml_primary_modifier = modifier:match("^XML%((%a+)") or "CONTENT"
+    if r.xml_primary_modifier ~= "SEQUENCE" then
+      r.xml_secondary_modifier = modifier:match("^XML%(%a+%((%a+)") or "ANY"
+    end
+  end
   -- The type by the name it was declared with (T322), a number's precision and scale as said.
   r.declared_data_type = DECLARED[base] or t[1]
   if t.bits or t.decimal or t.digits then
@@ -1172,6 +1218,62 @@ function ROWS.collations(cx, emit)
   end)
 end
 
+-- fn(row's first five columns, what the schema has, whether it is permanent) (9075-14 20.12-20.14)
+local function each_xml_schema(cx, fn)
+  local registered = require("flatql.xmlschema")
+  local function tell(schema, name, x, location, is_permanent)
+    local S = registered.described(registered.components(x))
+    fn(function()
+      return {
+        xml_schema_target_namespace = S.target,
+        xml_schema_location = location,
+        xml_schema_catalog = OWNER,
+        xml_schema_schema = schema,
+        xml_schema_name = name,
+      }
+    end, S, is_permanent)
+  end
+  for _, p in ipairs(registered.PERMANENT) do
+    tell(registered.HOME, p.name, { permanent = p }, "", true)
+  end
+  each_row(cx, "xmlschemas", function(schema, row, s)
+    local x = { d = s.unit, sc = s.inner, row = row }
+    tell(schema, row[2], x, row[4] ~= NULL and row[4] or "", false)
+  end)
+end
+
+function ROWS.xml_schemas(cx, emit)
+  each_xml_schema(cx, function(new, S, is_permanent)
+    local r = new()
+    r.xml_schema_is_deterministic, r.xml_schema_is_permanent = yes(not S.open), yes(is_permanent)
+    emit(r)
+  end)
+end
+
+function ROWS.xml_schema_namespaces(cx, emit)
+  each_xml_schema(cx, function(new, S)
+    for _, ns in ipairs(S.namespaces) do
+      local r = new()
+      r.xml_schema_namespace = ns.uri
+      r.xml_schema_namespace_is_deterministic = yes(not ns.open)
+      emit(r)
+    end
+  end)
+end
+
+function ROWS.xml_schema_elements(cx, emit)
+  each_xml_schema(cx, function(new, S)
+    for _, ns in ipairs(S.namespaces) do
+      for _, el in ipairs(ns.elements) do
+        local r = new()
+        r.xml_schema_namespace, r.xml_schema_element = ns.uri, el.name
+        r.xml_schema_element_is_deterministic = yes(not el.open)
+        emit(r)
+      end
+    end
+  end)
+end
+
 function ROWS.collation_character_set_applicability(cx, emit)
   each_collation(cx, function(schema, name)
     emit({
@@ -1289,6 +1391,7 @@ function ROWS.routines(cx, emit)
       put_routine_type(cx, r, s, schema, row[5], "type_")
       r.dtd_identifier = "0"
     end
+    r.xml_return_mechanism = ast.returns_by and "BY " .. ast.returns_by:upper() or nil
     r.routine_body, r.routine_definition = "SQL", ast.body_sql
     r.is_deterministic = yes(row[6] == true)
     r.sql_data_access = tostring(row[8]):gsub(" SQL.*$", "")
@@ -1318,6 +1421,7 @@ function ROWS.parameters(cx, emit)
       r.parameter_name, r.parameter_default = p.name, p.default_sql
       r.dtd_identifier = ("%d"):format(i)
       put_routine_type(cx, r, s, schema, p.type)
+      r.xml_passing_mechanism = p.by and "BY " .. p.by:upper() or nil
       emit(r)
     end
   end)

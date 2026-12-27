@@ -832,6 +832,20 @@ function M.validate(self, sql)
     end
     casts[key] = true
   end
+  -- XML schemas: a name of their database's no other has, a namespace, a text.
+  local xmlschemas = {}
+  for _, row in ipairs(r.xmlschemas) do
+    for k = 1, 5 do
+      if type(row[k]) ~= "string" and (k ~= 4 or row[k] ~= nil and row[k] ~= NULL) then
+        fail("xmlschemas", row, "an XML schema needs its schema, name, namespace and text")
+      end
+    end
+    local key = row[1] .. "\0" .. catalog.lower(row[2])
+    if xmlschemas[key] then
+      fail("xmlschemas", row, "XML schema %s is there twice", row[2])
+    end
+    xmlschemas[key] = true
+  end
   -- Assertions: a name of their database's no other has, a condition's text.
   local assertions = {}
   for _, row in ipairs(r.assertions) do
@@ -2076,7 +2090,8 @@ end
 M.strangers = strangers
 
 ---What a database holds, as PostgreSQL names it ("table t", "view v", ...): its tables
----(declared or files), views, materialized views, sequences, domains, collations and assertions.
+---(declared or files), views, materialized views, sequences, domains, collations, XML schemas
+---and assertions.
 ---DROP SCHEMA's dependents.
 ---@param name string
 ---@return string[]
@@ -2121,6 +2136,11 @@ function Dbs:database_objects(name)
   for _, row in ipairs(self.catalog.rows.collations) do
     if row[1] == key then
       out[#out + 1] = ("collation %s.%s"):format(key, tostring(row[2]))
+    end
+  end
+  for _, row in ipairs(self.catalog.rows.xmlschemas) do
+    if row[1] == key then
+      out[#out + 1] = ("XML schema %s.%s"):format(key, tostring(row[2]))
     end
   end
   for _, row in ipairs(self.catalog.rows.assertions) do

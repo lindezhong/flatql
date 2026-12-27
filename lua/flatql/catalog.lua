@@ -252,6 +252,15 @@ M.SYSTEM = {
     { "routine", "TEXT" },
     { "assignment", "BOOLEAN" },
   },
+  -- Registered XML schemas (CREATE XMLSCHEMA; xmlschema.lua): the target namespace ("" for none),
+  -- the location given, the document.
+  xmlschemas = {
+    { "schema", "TEXT" },
+    { "name", "TEXT" },
+    { "namespace", "TEXT" },
+    { "location", "TEXT" },
+    { "text", "TEXT" },
+  },
   -- Assertions (the standard's F521; assertion.lua): a condition of the whole database, its
   -- text. deferred: NULL NOT DEFERRABLE, false DEFERRABLE, true INITIALLY DEFERRED.
   assertions = {
@@ -333,6 +342,7 @@ M.SYSTEM_NAMES = {
   "types",
   "collations",
   "casts",
+  "xmlschemas",
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
@@ -1738,7 +1748,7 @@ function Catalog:remove_database(name)
   local undo = self:snapshot()
   local lname = lower(name)
   local names = { "domains", "domain_constraints", "routines", "assertions", "types" }
-  names[6], names[7] = "collations", "casts"
+  names[6], names[7], names[8] = "collations", "casts", "xmlschemas"
   for _, t in ipairs(TABLE_ROWS) do
     names[#names + 1] = t
   end
