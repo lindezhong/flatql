@@ -728,6 +728,15 @@ function M.of_cast(session, typename, home)
         return xmlschema.find(session, clause, home)
       end)
   end
+  local usercharset = require("flatql.usercharset")
+  if usercharset.in_type(typename) then
+    local made = u and u.d.catalog and u.d.catalog:domain(u.sc, typename)
+    return made
+      or usercharset.domain(typename, home or session.dbs.current, function(written)
+        local x = usercharset.find(session, written, home)
+        return x and x.row, x and x.d.catalog
+      end)
+  end
   if u and u.d.catalog then
     local dom = u.d.catalog:domain(u.sc, typename)
     if dom then
@@ -761,10 +770,12 @@ end
 ---@param session table
 ---@param typename string?
 ---@param schema string? the database of the column declared with it: only its unit's
-function M.known(session, typename, schema)
+---@param home string? the database of the routine declared with it
+function M.known(session, typename, schema, home)
   if xmlschema.in_type(typename) then
     xmlschema.known(session, typename, schema)
   end
+  require("flatql.usercharset").known(session, typename, schema, home)
   if type(typename) == "string" and T.ref_type(typename) then
     return require("flatql.reference").check(session, typename, schema)
   elseif type(typename) ~= "string" or T.row_type(typename) or not catalog.type_parts(typename) then
@@ -930,6 +941,7 @@ function M.create(session, s)
   if T.row_type(s.type) then
     E.raise("ERROR", '"%s" is not a valid base type for a domain', s.type) -- 9075-2 11.34
   end
+  s.type = require("flatql.usercharset").declared(session, s.type, schema)
   M.declared(session, s.type, schema)
   if require("flatql.sequence").SERIALS[lower(s.type)] then
     E.raise("ERROR", 'type "%s" does not exist', s.type) -- PostgreSQL's serial is no type

@@ -846,6 +846,22 @@ function M.validate(self, sql)
     end
     xmlschemas[key] = true
   end
+  -- Character sets: a name of their database's no other has, that of a built-in one.
+  local sets = {}
+  for _, row in ipairs(r.character_sets) do
+    if type(row[1]) ~= "string" or type(row[2]) ~= "string" or type(row[3]) ~= "string" then
+      fail("character_sets", row, "a character set needs its schema, name and source")
+    end
+    local key = row[1] .. "\0" .. catalog.lower(row[2])
+    if sets[key] then
+      fail("character_sets", row, "character set %s is there twice", row[2])
+    elseif not require("flatql.charset").known(row[3]) then
+      fail("character_sets", row, "the source of %s is a built-in character set", row[2])
+    elseif row[4] ~= nil and row[4] ~= NULL and type(row[4]) ~= "string" then
+      fail("character_sets", row, "the collation of %s is NULL or a name", row[2])
+    end
+    sets[key] = true
+  end
   -- Assertions: a name of their database's no other has, a condition's text.
   local assertions = {}
   for _, row in ipairs(r.assertions) do
@@ -2007,8 +2023,10 @@ end
 ---recorded. Returns the undo, or nil when if_not_exists found it.
 ---@param name string
 ---@param if_not_exists boolean?
+---@param sql_path any?
+---@param set string? its default character set
 ---@return fun()?
-function Dbs:create_database(name, if_not_exists, sql_path)
+function Dbs:create_database(name, if_not_exists, sql_path, set)
   single_file(self, "CREATE DATABASE")
   local key = lower(name)
   if name:sub(1, 1) == "." then
@@ -2025,7 +2043,7 @@ function Dbs:create_database(name, if_not_exists, sql_path)
     end
     E.raise("ERROR", "database %s already exists", name)
   end
-  local undo_catalog = self.catalog:add_database(name, sql_path)
+  local undo_catalog = self.catalog:add_database(name, sql_path, set)
   if self.unit.kind == "memory" then
     self.names[#self.names + 1] = key
     return function()
@@ -2141,6 +2159,11 @@ function Dbs:database_objects(name)
   for _, row in ipairs(self.catalog.rows.xmlschemas) do
     if row[1] == key then
       out[#out + 1] = ("XML schema %s.%s"):format(key, tostring(row[2]))
+    end
+  end
+  for _, row in ipairs(self.catalog.rows.character_sets) do
+    if row[1] == key then
+      out[#out + 1] = ("character set %s.%s"):format(key, tostring(row[2]))
     end
   end
   for _, row in ipairs(self.catalog.rows.assertions) do

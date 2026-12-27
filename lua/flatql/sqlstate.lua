@@ -233,6 +233,7 @@ local RULES = {
     { "^schema .- does not exist$", "3F000" },
     { "^schema .- already exists$", "42P06" },
     -- 2B: what depends on an object.
+    { "^cannot drop character set .- it is the session's default$", "2C001" },
     { " depends? on it", "2BP01" },
     { " because other objects depend on ", "2BP01" },
     { "^cannot drop type .* has values of it$", "2BP01" },

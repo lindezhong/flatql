@@ -129,6 +129,7 @@ M.SYSTEM = {
     { "name", "TEXT" },
     { "origin", "TEXT" }, -- create
     { "path", "TEXT", omit = true }, -- CREATE SCHEMA ... PATH (sqlpath.lua; NULL: none)
+    { "character_set", "TEXT", omit = true }, -- DEFAULT CHARACTER SET, as written
   },
   -- PostgreSQL's pg_extension: the extensions CREATE EXTENSION declared (design 16.4),
   -- enabled whenever the unit is opened.
@@ -209,12 +210,22 @@ M.SYSTEM = {
   },
   -- Collations made by CREATE COLLATION (collation.lua): source the built-in one or the
   -- extension's whose order they have (of a collation made from another, that one's), pad
-  -- whether spaces at the end make no difference; NULL: as the source has it.
+  -- whether spaces at the end make no difference; NULL: as the source has it; the character set
+  -- it is FOR, as written, NULL for Unicode's.
   collations = {
     { "schema", "TEXT" },
     { "name", "TEXT" },
     { "source", "TEXT" },
     { "pad", "BOOLEAN" },
+    { "character_set", "TEXT", omit = true },
+  },
+  -- Character sets made by CREATE CHARACTER SET (usercharset.lua): source the built-in one whose
+  -- characters they have, the collation of their texts or NULL.
+  character_sets = {
+    { "schema", "TEXT" },
+    { "name", "TEXT" },
+    { "source", "TEXT" },
+    { "collation", "TEXT" },
   },
   -- Distinct types (the standard's S011, CREATE TYPE; distinct.lua): the type whose values
   -- they have, as written; the names of the functions that convert to and from it, NULL when
@@ -343,6 +354,7 @@ M.SYSTEM_NAMES = {
   "collations",
   "casts",
   "xmlschemas",
+  "character_sets",
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
@@ -704,7 +716,19 @@ function Catalog:domain(schema, typename)
       self.defs[at] = dom
       return dom
     end
-    local any = xml or type(typename) == "string" and (self.rows.types[1] or self.rows.domains[1])
+    local usercharset = type(typename) == "string" and require("flatql.usercharset")
+    if usercharset and usercharset.in_type(typename) then
+      local at = schema .. "\4" .. typename
+      local dom = self.defs[at]
+        or usercharset.domain(typename, schema, function(written)
+          return usercharset.within(self, schema, written), self
+        end)
+      self.defs[at] = dom
+      return dom
+    end
+    local any = xml
+      or type(typename) == "string"
+        and (self.rows.types[1] or self.rows.domains[1] or self.rows.character_sets[1])
     local ref = any and T.ref_type(typename)
     if ref then
       local at = schema .. "\2" .. typename
@@ -742,9 +766,11 @@ function Catalog:domain(schema, typename)
       info.to_distinct = lower(tostring(row[4] ~= NULL and row[4] or row[2]))
       info.to_source =
         lower(row[5] ~= NULL and tostring(row[5]) or require("flatql.distinct").source_name(row[3]))
-      if info.base:find("(XMLSCHEMA ", 1, true) then
+      if
+        info.base:find("(XMLSCHEMA ", 1, true) or require("flatql.usercharset").in_type(info.base)
+      then
         info.source = self:domain(row[1], info.base)
-        info.base = info.source.base
+        info.base = info.source and info.source.base or info.base
       end
     end
     self.defs[key] = info
@@ -771,7 +797,11 @@ function Catalog:domain(schema, typename)
   local inner = self:domain(chain[#chain][1], info.base)
   if inner and not inner.key then -- over arrays of a domain
     info.base, info.element, info.checked = inner.base, inner.element, inner.checked
-    info.xmlschema = inner.xmlschema
+    info.xmlschema, info.charset = inner.xmlschema, inner.charset
+    if inner.collation and not info.collation then
+      info.collation, info.coll_row, info.coll_name =
+        inner.collation, inner.coll_row, inner.coll_name
+    end
   end
   for i = #chain, 1, -1 do
     local lv, list = chain[i], {}
@@ -1751,11 +1781,12 @@ end
 ---Record a database CREATE DATABASE made; returns the undo.
 ---@param name string
 ---@param path any its SQL path (sqlpath.kept)
+---@param set string? its default character set as written
 ---@return fun() undo
-function Catalog:add_database(name, path)
+function Catalog:add_database(name, path, set)
   local undo = self:snapshot()
   local r = self.rows.databases
-  r[#r + 1] = { name, "create", path or NULL }
+  r[#r + 1] = { name, "create", path or NULL, set or NULL }
   return undo
 end
 
@@ -1767,6 +1798,7 @@ function Catalog:remove_database(name)
   local lname = lower(name)
   local names = { "domains", "domain_constraints", "routines", "assertions", "types" }
   names[6], names[7], names[8] = "collations", "casts", "xmlschemas"
+  names[9] = "character_sets"
   for _, t in ipairs(TABLE_ROWS) do
     names[#names + 1] = t
   end

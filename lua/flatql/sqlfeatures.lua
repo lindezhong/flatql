@@ -454,7 +454,7 @@ local M = {
   { "F438", "Scrollable cursors", "yes" },
   { "F441", "Extended set function support", "yes" },
   { "F442", "Mixed column references in set functions", "yes" },
-  { "F451", "Character set definition", "no", "no character set definition" },
+  { "F451", "Character set definition", "yes" },
   { "F461", "Named character sets", "yes" },
   { "F471", "Scalar subquery values", "yes" },
   { "F481", "Expanded NULL predicate", "yes" },

@@ -316,14 +316,8 @@ function M.pads(row)
   return order == "rtrim" or order:find("^pad:") ~= nil
 end
 
----The one character set there is, Unicode's, has two names.
----@param name string
-function M.charset(name)
-  local n = name:upper()
-  if n ~= "UTF8" and n ~= "SQL_TEXT" then
-    E.raise("ERROR", 'invalid character set name: "%s"', name)
-  end
-end
+-- The character sets a collation is for that says none: Unicode's.
+local UNICODE = { UTF8 = true, SQL_TEXT = true }
 
 -- CREATE COLLATION and DROP COLLATION (F690; 9075-2 11.43, 11.44) ---------------------------
 
@@ -346,8 +340,14 @@ function M.create(session, s)
     E.raise("ERROR", "cannot create a collation in database %s", schema)
   end
   writable(session, schema)
+  local set = NULL ---@type any
   if s.charset then
-    M.charset(s.charset)
+    set = select(2, require("flatql.charset").valid(session, s.charset))
+    set = (set or UNICODE[require("flatql.charset").named(s.charset).name] == nil) and s.charset
+      or NULL
+    if set ~= NULL then
+      require("flatql.usercharset").known(session, "text CHARACTER SET " .. set, schema)
+    end
   end
   local had = s.name:find("^pad:") or pcall(session.realm.collation, session.realm, s.name)
   for _, row in ipairs(d.catalog.rows.collations) do
@@ -372,7 +372,9 @@ function M.create(session, s)
   if pad == nil then
     pad = NULL
   end
-  session.journal:push(d.catalog:insert_rows({ { "collations", { sc, s.name, source, pad } } }))
+  session.journal:push(
+    d.catalog:insert_rows({ { "collations", { sc, s.name, source, pad, set } } })
+  )
   declare.collation_created(session, d, sc, lower(source), s.name)
   return 0
 end
@@ -519,10 +521,7 @@ function M.set(session, text, sets)
   local charset = require("flatql.charset")
   local names = {} -- (strings without a character set are of UTF8 and SQL_TEXT, one here)
   for i, name in ipairs(sets or {}) do
-    local ok, x = pcall(charset.named, name)
-    if not ok then
-      E.raise("ERROR", 'invalid character set name: "%s"', name)
-    end
+    local x = charset.valid(session, name)
     names[i] = x.name == "SQL_TEXT" and "UTF8" or x.name
   end
   local set

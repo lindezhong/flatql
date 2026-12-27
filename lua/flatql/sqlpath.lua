@@ -234,11 +234,16 @@ function M.bind(session, s)
       end
     end
   end
-  -- The registered XML schemas its types name.
-  local registered = require("flatql.xmlschema")
+  -- The registered XML schemas and the character sets its types name, and its strings.
+  local registered, usercharset = require("flatql.xmlschema"), require("flatql.usercharset")
   local function xml_types(node)
     for at, field in pairs(domain.NAMES) do
-      local whole = own and node[at] and registered.bound_type(session, node[field], own)
+      local whole = own
+        and node[at]
+        and (
+          registered.bound_type(session, node[field], own)
+          or usercharset.bound_type(session, node[field], own)
+        )
       if whole then
         toks[#toks + 1] = { node[at], whole, true }
       end
@@ -251,6 +256,11 @@ function M.bind(session, s)
     seen[node] = true
     if session.path then
       xml_types(node)
+      local at = own and node.introduced and usercharset.bound(session, node.introduced, own)
+      if at then
+        local db = require("flatql.catalog").quote_name(at)
+        toks[#toks + 1] = { node.itok, "_" .. db .. "." .. node.introduced, true }
+      end
     end
     if typed then
       types(node)

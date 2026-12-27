@@ -1450,6 +1450,8 @@ local function add_column(session, s)
   if session.flagging and def.sysperiod and def.sysperiod.mark then -- 11.10 SR 3
     require("flatql.flagging").warn(session, "ADD COLUMN of a system-versioned table")
   end
+  local ty = require("flatql.usercharset").declared(session, c.type, schema)
+  c = ty == c.type and c or setmetatable({ type = ty }, { __index = c })
   require("flatql.domain").declared(session, c.type, schema)
   -- A SERIAL or identity column: its sequence, made with it; the rows there take its
   -- values (PostgreSQL's ATExecAddColumn fills them from it).
@@ -2469,6 +2471,8 @@ local function set_type(session, s)
   local schema, def, st, d, sc = target(session, s)
   local cid, col = column_of(def, s)
   not_of_period(def, cid, "alter the type of")
+  local kept = require("flatql.usercharset").declared(session, s.type, schema)
+  s = kept == s.type and s or setmetatable({ type = kept }, { __index = s })
   require("flatql.domain").declared(session, s.type, schema)
   if s.using and col.generated then
     E.raise("ERROR", "cannot specify USING when altering type of generated column")

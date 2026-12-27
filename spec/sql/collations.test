@@ -42,9 +42,9 @@ no such collation sequence: nope
 
 onlyif flatql
 statement error
-create collation x for latin1 from nocase
+create collation x for latin from nocase
 ----
-invalid character set name: "latin1"
+invalid character set name: "latin"
 
 onlyif flatql
 statement error
@@ -68,10 +68,10 @@ onlyif flatql
 query
 select * from flatql.collations
 ----
-'main','ci','nocase',NULL
-'main','cip','nocase',true
-'main','raw','rtrim',false
-'main','padded','ucs_basic',true
+'main','ci','nocase',NULL,NULL
+'main','cip','nocase',true,NULL
+'main','raw','rtrim',false,NULL
+'main','padded','ucs_basic',true,NULL
 
 onlyif flatql
 statement ok
@@ -184,6 +184,7 @@ select collation_schema, collation_name, pad_attribute from information_schema.c
 onlyif flatql
 query
 select character_set_name, character_repertoire, default_collate_name from information_schema.character_sets
+where character_set_name = 'UTF8'
 ----
 'UTF8','UCS','binary'
 
@@ -191,7 +192,7 @@ onlyif flatql
 query
 select count(*) from information_schema.collation_character_set_applicability
 ----
-9
+49
 
 onlyif flatql
 statement ok

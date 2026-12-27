@@ -449,15 +449,11 @@ local function names(session, node, home, x)
   return false
 end
 
--- What is declared with a type of the schema x: columns, domains and types, by add.
-local function declared_with(x, add)
-  local cat = x.d.catalog
-  local function is(sc, typename)
-    return each_ref(typename, function(ref)
-      local y = M.within(cat, sc, ref)
-      return y ~= nil and M.same(x, y)
-    end)
-  end
+---What a catalog has declared with a type: columns, domains and types, by add.
+---@param cat table
+---@param is fun(sc: string, typename: string): boolean? whether a type is it or has it in it
+---@param add fun(row: table, label: string, drop: table)
+function M.declared_with(cat, is, add)
   for _, c in ipairs(cat.rows.columns) do
     if is(c[1], c[5]) and not (cat:def(c[1], c[2]) or {}).of_type then
       local drop = { kind = "alter_table", action = "drop_column", table = c[2], column = c[4] }
@@ -508,7 +504,13 @@ function M.uses(session, x)
       end
     end
   end
-  declared_with(x, function(row, label, drop)
+  local cat = x.d.catalog
+  M.declared_with(cat, function(sc, typename)
+    return each_ref(typename, function(ref)
+      local y = M.within(cat, sc, ref)
+      return y ~= nil and M.same(x, y)
+    end)
+  end, function(row, label, drop)
     local schema = session.dbs:name_of(x.d, row[1])
     drop.schema = drop.kind == "alter_table" and schema or nil
     out[#out + 1] = { unit = x.d, row = row, schema = schema, label = label, drop = drop }

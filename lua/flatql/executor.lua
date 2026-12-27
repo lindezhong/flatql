@@ -3083,6 +3083,7 @@ local function like_columns(session, s)
         notnull = c.notnull == true,
         autoincrement = false,
         unique = false,
+        liked = true,
       }
       if
         c.collation
@@ -3303,6 +3304,14 @@ local function run_create_table(session, s, param)
     if d.fs.exists(path) and d.pending.removes[path] == nil then
       E.raise("ERROR", "the file %s already exists", path)
     end
+  end
+  if not s.as_select and require("flatql.usercharset").default(d.catalog, sc) then
+    local cols = {}
+    for i, c in ipairs(s.columns) do
+      local ty = not c.liked and require("flatql.usercharset").declared(session, c.type, schema)
+      cols[i] = ty and ty ~= c.type and setmetatable({ type = ty }, { __index = c }) or c
+    end
+    s = setmetatable({ columns = cols }, { __index = s })
   end
   -- Collations exist, DEFAULTs are constant.
   for _, c in ipairs(s.columns) do
@@ -4162,7 +4171,7 @@ end
 
 local function run_create_database(session, s)
   writable_unit(session)
-  local undo = session.dbs:create_database(s.name, s.if_not_exists, s.path)
+  local undo = session.dbs:create_database(s.name, s.if_not_exists, s.path, s.charset)
   if undo then
     session.journal:push(undo)
   end
@@ -4204,7 +4213,18 @@ local function run_create_schema(session, s, param, autocommit)
     end
     E.raise("ERROR", 'schema "%s" already exists', s.name)
   end
-  run_create_database(session, { name = s.name, path = require("flatql.sqlpath").kept(s.path) })
+  -- (DEFAULT CHARACTER SET names one there is, or one of the schema's own elements)
+  local own = false
+  for _, el in ipairs(s.charset and s.elements or {}) do
+    local _, name = require("flatql.charset").parts(s.charset)
+    own = own or el.kind == "create_charset" and el.name:lower() == name:lower()
+  end
+  if s.charset and not own then
+    require("flatql.usercharset").resolve(session, s.charset)
+  end
+  local made = { name = s.name, charset = s.charset }
+  made.path = require("flatql.sqlpath").kept(s.path)
+  run_create_database(session, made)
   for _, el in ipairs(s.elements) do
     if el.schema and el.schema:lower() ~= s.name:lower() then
       E.raise(
@@ -5385,6 +5405,8 @@ local WRITES = {
   alter_type = true,
   drop_type = true,
   create_collation = true,
+  create_charset = true,
+  drop_charset = true,
   create_xmlschema = true,
   drop_xmlschema = true,
   create_cast = true,
@@ -5723,6 +5745,10 @@ function dispatch(session, s, param, cache, autocommit)
     return result(collation.drop(session, s, function(st)
       dispatch(session, st, param, nil, autocommit)
     end))
+  elseif k == "create_charset" then
+    return result(require("flatql.usercharset").create(session, s))
+  elseif k == "drop_charset" then
+    return result(require("flatql.usercharset").drop(session, s))
   elseif k == "create_xmlschema" then
     return result(require("flatql.xmlschema").create(session, s))
   elseif k == "drop_xmlschema" then

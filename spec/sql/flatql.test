@@ -256,12 +256,13 @@ SELECT name, type, ncol FROM flatql.table_list WHERE schema = 'flatql'
 'available_extensions','virtual',7
 'backups','table',7
 'casts','table',5
-'collations','table',4
+'character_sets','table',4
+'collations','table',5
 'columns','table',16
 'comments','table',5
 'constraints','table',16
 'database_list','virtual',7
-'databases','table',3
+'databases','table',4
 'domain_constraints','table',6
 'domains','table',5
 'extension_status','virtual',6

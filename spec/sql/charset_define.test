@@ -1,0 +1,637 @@
+# CREATE CHARACTER SET and DROP CHARACTER SET (the standard's F451; 9075-2 11.41, 11.42): a name for
+# a built-in one, with a collation of its texts; DEFAULT CHARACTER SET of a schema (11.1).
+onlyif flatql
+statement ok
+CREATE SCHEMA app
+
+onlyif flatql
+statement ok
+CREATE CHARACTER SET app.label AS GET latin1 COLLATE nocase
+
+onlyif flatql
+statement ok
+CREATE CHARACTER SET mine GET app.label
+
+onlyif flatql
+statement error
+CREATE CHARACTER SET mine AS GET utf8
+----
+character set "mine" already exists
+
+onlyif flatql
+statement error
+CREATE CHARACTER SET latin1 AS GET utf8
+----
+character set "latin1" already exists
+
+onlyif flatql
+statement error
+CREATE CHARACTER SET x AS GET nope
+----
+character set "nope" does not exist
+
+onlyif flatql
+query
+SELECT * FROM flatql.character_sets
+----
+'app','label','LATIN1','nocase'
+'main','mine','LATIN1','nocase'
+
+onlyif flatql
+statement ok
+CREATE TABLE t (a varchar(5) CHARACTER SET app.label, b text CHARACTER SET mine, c char(3) CHARACTER SET mine ARRAY, d ROW(x text CHARACTER SET app.label))
+
+onlyif flatql
+statement ok
+INSERT INTO t VALUES ('é', 'B', ARRAY['é'], ROW('q'))
+
+onlyif flatql
+statement error
+INSERT INTO t (a) VALUES ('中')
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+INSERT INTO t (c) VALUES (ARRAY['中'])
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+INSERT INTO t (d) VALUES (ROW('中'))
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+INSERT INTO t (a) VALUES ('abcdef')
+----
+value too long for type character varying(5)
+
+onlyif flatql
+query
+SELECT a, b = 'b', a = _latin1'É', octet_length(a), octet_length(c[1]), c, d FROM t
+----
+'é',1,0,1,3,["é  "],{"x":"q"}
+
+onlyif flatql
+query
+SELECT _app.label'é', _mine'é' = 'É', _mine'A' = 'a', octet_length(_mine'é'), CAST('é' AS text CHARACTER SET mine) = 'É'
+----
+'é',0,1,1,0
+
+onlyif flatql
+statement error
+SELECT _mine'中'
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+SELECT _app.nope'x'
+----
+character set "app.nope" does not exist
+
+onlyif flatql
+statement ok
+SET NAMES 'mine'
+
+onlyif flatql
+query
+SELECT octet_length('é')
+----
+1
+
+onlyif flatql
+statement error
+DROP CHARACTER SET mine
+----
+cannot drop character set mine: it is the session's default
+
+onlyif flatql
+statement ok
+SET NAMES 'utf8'
+
+onlyif flatql
+statement error
+DROP CHARACTER SET mine
+----
+cannot drop character set mine because other objects depend on it
+
+onlyif flatql
+statement error
+DROP CHARACTER SET app.label
+----
+cannot drop character set label because other objects depend on it
+
+onlyif flatql
+statement ok
+CREATE VIEW v AS SELECT _app.label'x' AS q, CAST('a' AS text CHARACTER SET app.label) AS r
+
+onlyif flatql
+statement ok
+DROP TABLE t
+
+onlyif flatql
+statement ok
+DROP CHARACTER SET mine
+
+onlyif flatql
+statement error
+DROP CHARACTER SET app.label
+----
+cannot drop character set label because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP VIEW v
+
+onlyif flatql
+statement ok
+DROP CHARACTER SET app.label
+
+onlyif flatql
+statement error
+DROP CHARACTER SET app.label
+----
+character set "label" does not exist
+
+onlyif flatql
+statement ok
+DROP CHARACTER SET IF EXISTS app.label
+
+onlyif flatql
+statement error
+DROP CHARACTER SET latin1
+----
+cannot drop character set latin1 because it is built in
+
+onlyif flatql
+statement ok
+CREATE SCHEMA s2 DEFAULT CHARACTER SET own PATH s2, main CREATE CHARACTER SET own AS GET latin1 CREATE TABLE t (a varchar(3), b nchar(3), c int, d varchar(3) CHARACTER SET utf8, e text ARRAY)
+
+onlyif flatql
+query
+SELECT name, type FROM flatql.columns
+----
+'a','varchar(3) CHARACTER SET own'
+'b','nchar(3)'
+'c','int'
+'d','varchar(3) CHARACTER SET utf8'
+'e','text CHARACTER SET own ARRAY'
+
+onlyif flatql
+statement error
+INSERT INTO s2.t (a) VALUES ('中')
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement ok
+INSERT INTO s2.t (b) VALUES ('中')
+
+onlyif flatql
+statement error
+INSERT INTO s2.t (e) VALUES (ARRAY['中'])
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement ok
+CREATE DOMAIN s2.dd AS varchar(3)
+
+onlyif flatql
+statement ok
+ALTER TABLE s2.t ADD COLUMN z text
+
+onlyif flatql
+statement ok
+ALTER TABLE s2.t ALTER COLUMN z TYPE clob
+
+onlyif flatql
+statement ok
+CREATE TYPE s2.ty AS varchar(4) FINAL
+
+onlyif flatql
+statement ok
+CREATE TYPE s2.st AS (a varchar(4), b int) NOT FINAL
+
+onlyif flatql
+query
+SELECT name, type FROM flatql.columns WHERE name = 'z'
+----
+'z','clob CHARACTER SET own'
+
+onlyif flatql
+query
+SELECT name, type FROM flatql.domains
+----
+'dd','varchar(3) CHARACTER SET own'
+
+onlyif flatql
+query
+SELECT name, source, attributes FROM flatql.types
+----
+'ty','varchar(4) CHARACTER SET own',NULL
+'st',NULL,'[{"name": "a", "type": "varchar(4) CHARACTER SET own"}, {"name": "b", "type": "int"}]'
+
+onlyif flatql
+statement error
+CREATE SCHEMA s3 DEFAULT CHARACTER SET nope
+----
+character set "nope" does not exist
+
+onlyif flatql
+statement ok
+CREATE SCHEMA s3 DEFAULT CHARACTER SET s2.own
+
+onlyif flatql
+statement ok
+CREATE COLLATION s2.cd FOR s2.own FROM nocase
+
+onlyif flatql
+statement error
+CREATE COLLATION c2 FOR nope FROM nocase
+----
+invalid character set name: "nope"
+
+onlyif flatql
+statement error
+DROP CHARACTER SET s2.own
+----
+cannot drop character set own because other objects depend on it
+
+onlyif flatql
+statement error
+DROP SCHEMA s2
+----
+cannot drop schema s2 because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP SCHEMA s3
+
+onlyif flatql
+statement ok
+DROP SCHEMA s2 CASCADE
+
+onlyif flatql
+query
+SELECT * FROM flatql.character_sets
+----
+
+onlyif flatql
+query
+SELECT name, path, character_set FROM flatql.databases
+----
+'app',NULL,NULL
+
+# where the information schema says it, a type of a type, a schema's default from another
+onlyif flatql
+statement ok
+CREATE SCHEMA s2 DEFAULT CHARACTER SET own PATH s2, main CREATE CHARACTER SET own AS GET latin1 COLLATE nocase CREATE TABLE t (a varchar(3), b nchar(3), c int, d varchar(3) CHARACTER SET utf8, e text ARRAY)
+
+onlyif flatql
+statement ok
+CREATE TYPE s2.st AS (a varchar(4), b int) NOT FINAL
+
+onlyif flatql
+statement ok
+ALTER TYPE s2.st ADD ATTRIBUTE c text
+
+onlyif flatql
+query
+SELECT name, source, attributes FROM flatql.types
+----
+'st',NULL,'[{"name": "a", "type": "varchar(4) CHARACTER SET own"}, {"name": "b", "type": "int"}, {"name": "c", "type": "text CHARACTER SET own"}]'
+
+onlyif flatql
+statement ok
+CREATE DOMAIN s2.dd AS varchar(3) CHARACTER SET own
+
+onlyif flatql
+statement ok
+CREATE DOMAIN s2.de AS s2.dd
+
+onlyif flatql
+statement ok
+CREATE TABLE s2.u (x s2.de, y s2.st)
+
+onlyif flatql
+statement ok
+INSERT INTO s2.u (x) VALUES ('B')
+
+onlyif flatql
+query
+SELECT x = 'b' FROM s2.u
+----
+1
+
+onlyif flatql
+statement ok
+CREATE COLLATION s2.cc FOR s2.own FROM nocase
+
+onlyif flatql
+statement ok
+CREATE FUNCTION s2.f (p text CHARACTER SET own) RETURNS text CHARACTER SET own RETURN p || _own'x'
+
+onlyif flatql
+query
+SELECT s2.f('é'), octet_length(s2.f('é'))
+----
+'éx',2
+
+onlyif flatql
+statement ok
+CREATE SCHEMA s3 DEFAULT CHARACTER SET s2.own CREATE TABLE q (a text, k int)
+
+onlyif flatql
+query
+SELECT table_schema, table_name, column_name, character_maximum_length, character_octet_length, character_set_schema, character_set_name, collation_name FROM information_schema.columns WHERE table_schema IN ('s2', 's3')
+----
+'s2','t','a',3,3,'s2','own','nocase'
+'s2','t','b',3,12,NULL,NULL,NULL
+'s2','t','c',NULL,NULL,NULL,NULL,NULL
+'s2','t','d',3,12,'flatql','UTF8',NULL
+'s2','t','e',NULL,NULL,NULL,NULL,NULL
+'s2','u','x',3,3,'s2','own','nocase'
+'s2','u','y',NULL,NULL,NULL,NULL,NULL
+'s3','q','a',NULL,NULL,'s2','own','nocase'
+'s3','q','k',NULL,NULL,NULL,NULL,NULL
+
+onlyif flatql
+query
+SELECT schema_name, default_character_set_schema, default_character_set_name FROM information_schema.schemata
+----
+'main','flatql','UTF8'
+'temp','flatql','UTF8'
+'flatql','flatql','UTF8'
+'app','flatql','UTF8'
+'s2','s2','own'
+'s3','s2','own'
+'information_schema','flatql','UTF8'
+
+onlyif flatql
+query
+SELECT * FROM information_schema.character_sets
+----
+'flatql','flatql','GRAPHIC_IRV','GRAPHIC_IRV','GRAPHIC_IRV','flatql','flatql','binary'
+'flatql','flatql','ISO8BIT','ISO8BIT','ISO8BIT','flatql','flatql','binary'
+'flatql','flatql','LATIN1','LATIN1','LATIN1','flatql','flatql','binary'
+'flatql','flatql','SQL_CHARACTER','SQL_CHARACTER','SQL_CHARACTER','flatql','flatql','binary'
+'flatql','flatql','SQL_IDENTIFIER','SQL_IDENTIFIER','SQL_IDENTIFIER','flatql','flatql','binary'
+'flatql','flatql','SQL_TEXT','SQL_TEXT','SQL_TEXT','flatql','flatql','binary'
+'flatql','flatql','UTF16','UCS','UTF16','flatql','flatql','binary'
+'flatql','flatql','UTF32','UCS','UTF32','flatql','flatql','binary'
+'flatql','flatql','UTF8','UCS','UTF8','flatql','flatql','binary'
+'flatql','s2','own','LATIN1','LATIN1','flatql','flatql','nocase'
+
+onlyif flatql
+query
+SELECT collation_name, character_set_schema, character_set_name FROM information_schema.collation_character_set_applicability WHERE collation_name = 'cc' OR character_set_name = 'own'
+----
+'binary','s2','own'
+'C','s2','own'
+'nocase','s2','own'
+'rtrim','s2','own'
+'ucs_basic','s2','own'
+'cc','s2','own'
+
+onlyif flatql
+query
+SELECT domain_name, character_set_name FROM information_schema.domains
+----
+'dd','own'
+'de','own'
+
+onlyif flatql
+query
+SELECT parameter_name, character_set_schema, character_set_name FROM information_schema.parameters
+----
+'p','s2','own'
+
+onlyif flatql
+query
+SELECT attribute_name, character_set_name FROM information_schema.attributes
+----
+'a','own'
+'b',NULL
+'c','own'
+
+onlyif flatql
+query
+SELECT object_name, character_set_name FROM information_schema.element_types
+----
+'t','own'
+
+onlyif flatql
+statement error
+DROP CHARACTER SET s2.own
+----
+cannot drop character set own because other objects depend on it
+
+onlyif flatql
+statement error
+DROP SCHEMA s2
+----
+cannot drop schema s2 because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP SCHEMA s2 CASCADE
+
+onlyif flatql
+query
+SELECT * FROM flatql.character_sets
+----
+
+onlyif flatql
+query
+SELECT name, path, character_set FROM flatql.databases
+----
+'app',NULL,NULL
+'s3',NULL,NULL
+
+onlyif flatql
+query
+SELECT tbl_name, name, type FROM flatql.columns
+----
+'q','k','int'
+
+onlyif flatql
+statement error
+DROP SCHEMA s3
+----
+cannot drop schema s3 because other objects depend on it
+
+# names in quotes, main's from TEMP
+onlyif flatql
+statement ok
+CREATE CHARACTER SET "my set" AS GET utf16
+
+onlyif flatql
+statement ok
+CREATE TABLE t (a text CHARACTER SET "my set", b text CHARACTER SET main."my set")
+
+onlyif flatql
+query
+SELECT octet_length(a), octet_length(_"my set"'é'), octet_length(_main."my set"U&'\00e9') FROM (SELECT CAST('é' AS text CHARACTER SET "my set") AS a) AS q
+----
+2,2,2
+
+onlyif flatql
+statement ok
+CREATE TEMP TABLE tt (a text CHARACTER SET "my set")
+
+onlyif flatql
+statement ok
+INSERT INTO tt VALUES ('é')
+
+onlyif flatql
+query
+SELECT octet_length(a) FROM tt
+----
+2
+
+onlyif flatql
+statement error
+DROP CHARACTER SET "my set"
+----
+cannot drop character set my set because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP TABLE tt
+
+onlyif flatql
+statement ok
+DROP TABLE t
+
+onlyif flatql
+statement ok
+DROP CHARACTER SET main."my set"
+
+# a routine's and a view's are looked for in their database
+onlyif flatql
+statement ok
+CREATE SCHEMA s2 CREATE CHARACTER SET own AS GET latin1
+
+onlyif flatql
+statement ok
+CREATE FUNCTION s2.a (p text CHARACTER SET own) RETURNS text RETURN p
+
+onlyif flatql
+statement ok
+CREATE FUNCTION s2.b (p text) RETURNS text CHARACTER SET own RETURN p
+
+onlyif flatql
+statement ok
+CREATE FUNCTION s2.c (p text) RETURNS text RETURN p || _own'x'
+
+onlyif flatql
+statement ok
+CREATE FUNCTION s2.d (p text) RETURNS text RETURN p || CAST('x' AS text CHARACTER SET own)
+
+onlyif flatql
+query
+SELECT s2.a('a'), s2.b('a'), s2.c('a'), s2.d('é')
+----
+'a','a','ax','éx'
+
+onlyif flatql
+query
+SELECT octet_length(s2.b('é'))
+----
+1
+
+onlyif flatql
+statement ok
+CREATE VIEW s2.v AS SELECT _own'x' AS q
+
+onlyif flatql
+query
+SELECT * FROM s2.v
+----
+'x'
+
+onlyif flatql
+statement error
+DROP CHARACTER SET s2.own
+----
+cannot drop character set own because other objects depend on it
+
+# with a SQL path: what is found along it is written with its database
+onlyif flatql
+statement ok
+CREATE CHARACTER SET s2.wide AS GET utf16
+
+onlyif flatql
+statement ok
+SET PATH 's2, main'
+
+onlyif flatql
+statement ok
+CREATE TABLE main.p (a text CHARACTER SET s2.wide)
+
+onlyif flatql
+statement ok
+CREATE VIEW main.pv AS SELECT octet_length(_wide'é') AS a, octet_length(CAST('é' AS text CHARACTER SET wide)) AS b
+
+onlyif flatql
+query
+SELECT sql FROM flatql.tables WHERE name = 'pv'
+----
+'CREATE VIEW pv AS SELECT octet_length(_s2.wide''é'') AS a, octet_length(CAST(''é'' AS text CHARACTER SET s2.wide)) AS b'
+
+onlyif flatql
+statement ok
+SET PATH 'main'
+
+onlyif flatql
+query
+SELECT * FROM pv
+----
+2,2
+
+onlyif flatql
+statement error
+SELECT _wide'x'
+----
+character set "wide" does not exist
+
+# undone with its transaction
+onlyif flatql
+statement ok
+BEGIN
+
+onlyif flatql
+statement ok
+CREATE CHARACTER SET back AS GET latin1
+
+onlyif flatql
+query
+SELECT octet_length(_back'é')
+----
+1
+
+onlyif flatql
+statement ok
+ROLLBACK
+
+onlyif flatql
+statement error
+SELECT _back'é'
+----
+character set "back" does not exist
+
+# in a schema a set may be made and be its default; one with elements only of its own
+onlyif flatql
+statement error
+CREATE SCHEMA s5 CREATE CHARACTER SET s2.other AS GET latin1
+----
+CREATE specifies a schema (s2) different from the one being created (s5)
+
+onlyif flatql
+statement ok
+EXPLAIN QUERY PLAN SELECT * FROM p WHERE a = _s2.wide'x'

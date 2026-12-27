@@ -29,6 +29,7 @@ local OBJECTS = {
   collations = 2,
   casts = false,
   xmlschemas = 2,
+  character_sets = 2,
 }
 
 -- The foreign tables of a database, whose rows are their servers', and the triggers on them.
@@ -107,11 +108,11 @@ function M.database(db, target, name, note)
       r[4] = (unit.kind == "file" and target.dbs.dirs.main.single.ext or target.dbs.format):lower()
     end
   end
-  -- Its search path (CREATE SCHEMA ... PATH).
+  -- Its search path and default character set (CREATE SCHEMA ... PATH, DEFAULT CHARACTER SET).
   for _, r in ipairs(rows.databases) do
-    if lower(r[1]) == sc and r[3] ~= NULL then
+    if lower(r[1]) == sc and (r[3] ~= NULL or r[4] ~= nil and r[4] ~= NULL) then
       target.journal:push(dst:edit({ "databases" }, function(_, x)
-        return lower(x[1]) == sc and { x[1], x[2], r[3] } or nil
+        return lower(x[1]) == sc and { x[1], x[2], r[3], r[4] or NULL } or nil
       end))
     end
   end

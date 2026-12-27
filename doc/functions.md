@@ -723,9 +723,9 @@ a view, and a `CAST`, have their column's. Another expression (`a || 'x'`) has n
 
 `CREATE COLLATION` makes one of a database, from another: its order, with the spaces at the end
 ignored (`PAD SPACE`), or not (`NO PAD`); without either, as the other has it. It is the
-standard's: `FOR utf8` or `FOR sql_text` names the character set, of which there is one, and may
-be left out, as in PostgreSQL. An order of another kind comes from an
-[extension](extensions.md#collations).
+standard's: `FOR utf8` names the [character set](sql.md#character-sets) it is for, and may be left
+out, as in PostgreSQL. It is recorded, not enforced: any text can be compared with it. An order of
+another kind comes from an [extension](extensions.md#collations).
 
 ```sql
 CREATE COLLATION label FROM nocase PAD SPACE;

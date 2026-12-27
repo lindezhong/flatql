@@ -246,6 +246,7 @@ local ACTIONS = {}
 -- ADD ATTRIBUTE a type [DEFAULT x] [COLLATE c] (11.54).
 function ACTIONS.add_attribute(session, x, s)
   local a = s.attribute
+  a = structured.kept_attribute(session, a, x.schema)
   structured.check_attribute(session, a, x.d, x.sc, x.schema)
   refuse_name(session, x, a)
   local under = {}
@@ -296,6 +297,7 @@ function ACTIONS.alter_attribute(session, x, s)
   local i, list = need(x, s.attribute.name, "alter")
   local a = { name = list[i].name, type = s.attribute.type, collate = s.attribute.collate }
   a.default_sql = list[i].default
+  a = structured.kept_attribute(session, a, x.schema)
   structured.check_attribute(session, a, x.d, x.sc, x.schema)
   if reaches(x.d.catalog, x.sc, a.type, { [x.row] = true }, false, {}) then
     E.raise("ERROR", "type %s cannot be made an attribute of itself", x.dom.name)

@@ -82,13 +82,21 @@ end
 -- The schemas the built-in ones are in: flatql, as the built-in collations, and the standard's.
 local HOMES = { flatql = true, information_schema = true }
 
----The built-in character set of a name as written, or an error.
+---The built-in character set of a name as written; nil for another (usercharset.lua).
+---@param written string
+---@return table?
+function M.known(written)
+  local schema, name = M.parts(written)
+  return (not schema or HOMES[lower(schema)]) and M.builtin(name) or nil
+end
+
+---The same, or an error.
 ---@param written string
 ---@return table
 function M.named(written)
-  local schema, name = M.parts(written)
-  local x = (not schema or HOMES[lower(schema)]) and M.builtin(name)
+  local x = M.known(written)
   if not x then
+    local schema, name = M.parts(written)
     name = schema and schema .. "." .. name or name
     E.raise("ERROR", 'character set "%s" does not exist', name)
   end
@@ -97,6 +105,22 @@ function M.named(written)
 end
 
 local parts = {} -- a type's name -> { without its character set, that } or false
+
+-- Whether a text is a name, [db.]c, each part quoted or not, and nothing else.
+local function named(s)
+  local i = 1
+  repeat
+    local _, to = find(s, '^"[^"]+"', i)
+    if not to then
+      _, to = find(s, '^[^%s%(%)%[%]",.]+', i)
+    end
+    if not to then
+      return false
+    end
+    i = to + 2
+  until s:sub(to + 1, to + 1) ~= "."
+  return find(s, "^%s*$", i - 1) ~= nil
+end
 
 ---A type's name without its CHARACTER SET, and the character set's as written; the name alone
 ---without one.
@@ -110,9 +134,7 @@ function M.split(name)
     local from, to = find(name, "%s+[cC][hH][aA][rR][aA][cC][tT][eE][rR]%s+[sS][eE][tT]%s+")
     -- (the last of the name: ROW(a varchar CHARACTER SET c) and an array of such have none)
     local after = from and name:sub(to + 1):gsub("%s*%.%s*", ".")
-    if
-      after and (after:match('^[^%s%(%)%[%]",]+%s*$') or after:match('^[^%s"]*"[^"]*"[^%s"]*%s*$'))
-    then
+    if after and named(after) then
       x = { name:sub(1, from - 1), (after:gsub("%s+$", "")) }
       require("flatql.types").charsets = true
       local u = x[1]:upper()
@@ -128,12 +150,12 @@ function M.split(name)
   return name, nil
 end
 
----A type's character set, when its name has one.
+---A type's character set, when its name has a built-in one.
 ---@param name string?
 ---@return table?
 function M.of_type(name)
   local _, written = M.split(name or "")
-  return written and M.named(written) or nil
+  return written and M.known(written) or nil
 end
 
 ---An error when a text has a character that a character set has not (22021).
@@ -370,16 +392,30 @@ function M.of_call(e, cx)
   return M.units(of(e.args[at], cx))
 end
 
+---The character set a name given as a value means: 2C000 without one.
+---@param session table
+---@param text string
+---@return table
+---@return table? own usercharset.find's
+function M.valid(session, text)
+  local ok, x, own = pcall(require("flatql.usercharset").resolve, session, text)
+  if not ok then
+    E.raise("ERROR", 'invalid character set name: "%s"', text)
+  end
+  return x, own
+end
+
 ---SET NAMES text (19.7): the character set of the strings written in the statements given
 ---directly, without one of their own.
 ---@param session table
 ---@param text string
 function M.set(session, text)
-  local ok, x = pcall(M.named, text)
-  if not ok then
-    E.raise("ERROR", 'invalid character set name: "%s"', text)
+  local x, own = M.valid(session, text)
+  if own then
+    -- (its row: it is not dropped then)
+    x = setmetatable({ row = own.row }, { __index = x })
   end
-  session.charset = x.name ~= "UTF8" and x or nil
+  session.charset = (own or x.name ~= "UTF8") and x or nil
   if session.charset then
     require("flatql.types").charsets = true
   end

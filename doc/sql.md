@@ -156,6 +156,8 @@ DROP TRANSFORM group | ALL FOR type [CASCADE | RESTRICT]
 
 CREATE COLLATION [IF NOT EXISTS] [db.]name [FOR charset] FROM collation [NO PAD | PAD SPACE]
 DROP COLLATION [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
+CREATE CHARACTER SET [db.]name [AS] GET charset [COLLATE collation]
+DROP CHARACTER SET [IF EXISTS] [db.]name
 
 CREATE XMLSCHEMA [IF NOT EXISTS] [db.]name [LOCATION 'uri'] AS 'schema document'
 DROP XMLSCHEMA [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
@@ -216,7 +218,8 @@ SET COLLATION 'name' [FOR charset, ...] | SET NO COLLATION [FOR charset, ...]
 SET DEFAULT TRANSFORM GROUP 'group' | SET TRANSFORM GROUP FOR TYPE type 'group'
 CREATE DATABASE [IF NOT EXISTS] name
 DROP DATABASE [IF EXISTS] name
-CREATE SCHEMA [IF NOT EXISTS] name [AUTHORIZATION user] [PATH name, ...]
+CREATE SCHEMA [IF NOT EXISTS] name [AUTHORIZATION user]
+  [DEFAULT CHARACTER SET charset] [PATH name, ...]
   [CREATE TABLE | VIEW | FUNCTION | PROCEDURE | INDEX
   | SEQUENCE | TRIGGER ...]...
 DROP SCHEMA [IF EXISTS] name, ... [RESTRICT | CASCADE]
@@ -1931,6 +1934,37 @@ SELECT OCTET_LENGTH(code), OCTET_LENGTH(note) FROM labels;   -- 2, 3
 
 PostgreSQL has one encoding for a database, and SQLite `PRAGMA encoding`; neither has the clause,
 nor strings with a character set.
+
+### Character sets of your own
+
+`CREATE CHARACTER SET` (the standard's F451) gives one there is another name, and may give its texts
+a [collation](functions.md#collations):
+
+```sql
+CREATE CHARACTER SET label AS GET latin1 COLLATE nocase;
+CREATE TABLE parts (code VARCHAR(5) CHARACTER SET label, note TEXT CHARACTER SET label ARRAY);
+INSERT INTO parts VALUES ('Bolt', ARRAY['né']);
+SELECT code = 'bolt', _label'A' = 'a', OCTET_LENGTH(code) FROM parts;   -- 1, 1, 4
+DROP CHARACTER SET label;
+-- error: cannot drop character set label because other objects depend on it
+```
+
+- It has the characters and the octets of the one it is made from, which may be one of your own too.
+  A `COLLATE` where a column is declared, or in an expression, goes before its collation.
+- It stands wherever a built-in one does: in types, before strings, in `SET NAMES`, `SET COLLATION
+  ... FOR` and `CREATE COLLATION ... FOR`. Its name is looked for as a [collation's
+  is](functions.md#your-own-collations), `db.name` says which; a built-in name cannot be taken.
+- `CREATE SCHEMA app DEFAULT CHARACTER SET label` makes it that of the character types which the
+  columns, domains, distinct types and attributes made in the database are declared with, when they
+  name none: it is written into their types. `NCHAR` is Unicode's still, and so are the parameters
+  and variables of routines, and the columns of `CREATE TABLE ... AS` and `LIKE` stay what they are.
+- `DROP CHARACTER SET` has no `CASCADE`, as in the standard: a column, a domain, a type, a
+  collation, a schema's default, a view, a condition, a trigger or a routine that names it keeps it
+  (`2BP01`), and so does the session's `SET NAMES` (`2C001`). `IF EXISTS` is flatql's.
+- They are kept in [`flatql.character_sets`](metadata.md#stored-flatql).
+
+PostgreSQL's `CREATE CONVERSION` is another thing, a function between two encodings; SQLite has
+nothing like it.
 
 ### Exact decimals
 

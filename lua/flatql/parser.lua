@@ -1289,7 +1289,8 @@ function M.parse(sql, file, dynamic)
         kind = "cast",
         expr = { kind = "literal", value = peek(-1).value },
         type = "text CHARACTER SET " .. t.value,
-        introduced = true,
+        introduced = t.value,
+        itok = t,
         line = t.line,
         col = t.col,
       }
@@ -4954,6 +4955,24 @@ function M.parse(sql, file, dynamic)
         })
       return built.pattern
     end
+    if kind == "charset" then
+      built.charset = built.charset
+        or require("flatql.parsecharset").new({
+          peek = peek,
+          is_kw = is_kw,
+          is_word = is_word,
+          accept_kw = accept_kw,
+          accept_word = accept_word,
+          expect_kw = expect_kw,
+          syntax = syntax,
+          nonstd = nonstd,
+          qualified = qualified,
+          text = function(from)
+            return sql:sub(from, toks[i - 1].stop)
+          end,
+        })
+      return built.charset
+    end
     if kind == "ptf" then
       built.ptf = built.ptf
         or require("flatql.parseptf").new({
@@ -6922,7 +6941,7 @@ function M.parse(sql, file, dynamic)
       end
       s.schema, s.name = qualified()
       if accept_kw("FOR") then
-        s.charset = (name(true))
+        s.charset = later_parsers("charset").written()
       elseif is_op("(") then
         unsupported(peek(), "CREATE COLLATION with options")
       else
@@ -6953,6 +6972,9 @@ function M.parse(sql, file, dynamic)
         return later_parsers("type").create()
       elseif not temp and accept_word("COLLATION") then
         return parse_collation()
+      elseif not temp and is_word("CHARACTER") and is_kw("SET", 1) then
+        i = i + 2
+        return later_parsers("charset").create()
       elseif not temp and accept_word("XMLSCHEMA") then
         return later_parsers("xml").create_schema()
       elseif not temp and accept_word("ASSERTION") then
@@ -7109,6 +7131,9 @@ function M.parse(sql, file, dynamic)
         local s = parse_domain("drop")
         s.kind = "drop_collation"
         return s
+      elseif is_word("CHARACTER") and is_kw("SET", 1) then
+        i = i + 2
+        return later_parsers("charset").drop()
       elseif accept_word("XMLSCHEMA") then
         -- DROP XMLSCHEMA [IF EXISTS] [db.]x, ... [CASCADE | RESTRICT]: flatql's
         nonstd("DROP XMLSCHEMA")
@@ -7572,9 +7597,7 @@ function M.parse(sql, file, dynamic)
         if accept_kw("FOR") then
           s.charsets = {}
           repeat
-            local from = peek().pos
-            qualified()
-            s.charsets[#s.charsets + 1] = sql:sub(from, toks[i - 1].stop)
+            s.charsets[#s.charsets + 1] = later_parsers("charset").written()
           until not accept_op(",")
         end
         return s
@@ -7742,6 +7765,13 @@ function M.parse(sql, file, dynamic)
             s.authorization = (name(true))
           end
         end
+        local function default_set() -- DEFAULT CHARACTER SET c, before or after PATH (11.1)
+          if is_kw("DEFAULT") and is_word("CHARACTER", 1) and is_kw("SET", 2) then
+            i = i + 3
+            s.charset = later_parsers("charset").written()
+          end
+        end
+        default_set()
         if accept_word("PATH") then
           -- PATH db, ... (the standard's <schema path specification>, S071)
           s.path = {}
@@ -7754,6 +7784,9 @@ function M.parse(sql, file, dynamic)
             end
             s.path[#s.path + 1], seen[n] = n, true
           until not accept_op(",")
+          if not s.charset then
+            default_set()
+          end
         end
         while is_kw("CREATE") or is_word("GRANT") do
           local u = peek()
@@ -7772,6 +7805,7 @@ function M.parse(sql, file, dynamic)
             and ek ~= "create_type"
             and ek ~= "create_collation"
             and ek ~= "create_xmlschema"
+            and ek ~= "create_charset"
             and ek ~= "create_cast"
             and ek ~= "create_ordering"
             and ek ~= "create_transform"
@@ -9017,6 +9051,13 @@ MED_DUMP.create_xmlschema = function(s)
       s.location and (" location=%q"):format(s.location) or "",
       s.text
     )
+end
+MED_DUMP.create_charset = function(s)
+  local coll = s.collate and " collate=" .. s.collate or ""
+  return ("(create-charset %s from=%s%s"):format(q(s.schema, s.name), s.source, coll)
+end
+MED_DUMP.drop_charset = function(s)
+  return med_head("drop-charset", s, "if_exists") .. " " .. q(s.schema, s.name)
 end
 MED_DUMP.create_collation = function(s)
   local pad = s.pad ~= nil and (s.pad and " pad-space" or " no-pad") or ""

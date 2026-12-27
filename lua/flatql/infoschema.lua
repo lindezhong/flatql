@@ -413,7 +413,8 @@ local DECLARED = { DECIMAL = "decimal", DEC = "decimal", FLOAT = "float" }
 -- (or ANY: any value) is NULL.
 ---@param r table
 ---@param declared any
----@param find (fun(ref: table): string?, table?)? the database and the schema of an XML type
+---@param find (fun(ref: table): string?, table?)? the database and the schema of an XML type,
+---those of a character set ({ charset = its name as written })
 function M.put_type(r, declared, find)
   if type(declared) ~= "string" or declared == "" then
     return
@@ -423,6 +424,17 @@ function M.put_type(r, declared, find)
     declared = require("flatql.charset").split(declared)
     r.character_set_catalog, r.character_set_schema = OWNER, "flatql"
     r.character_set_name = set.name
+  else
+    local plain, written = require("flatql.usercharset").in_type(declared)
+    local schema, x ---@type string?, table?
+    if find and written then
+      schema, x = find({ charset = written })
+    end
+    if plain and x then
+      declared, set = plain, require("flatql.charset").named(x.row[3])
+      r.character_set_catalog, r.character_set_schema = OWNER, schema
+      r.character_set_name = x.row[2]
+    end
   end
   local u = declared:upper():gsub("%s+", " ")
   local a, b = u:match("%(%s*(%d+)%s*,?%s*(%d*)%s*%)")
@@ -759,6 +771,12 @@ end
 -- put_type's find for what is declared in the database sc of a unit, or named in a statement.
 local function schema_in(cx, unit, sc)
   return function(ref)
+    if ref.charset then
+      local own = require("flatql.usercharset")
+      local row = unit and own.within(unit.catalog, sc, ref.charset)
+      local x = row and { row = row } or not unit and own.find(cx.session, ref.charset)
+      return x and (row and cx.dbs:name_of(unit, row[1]) or x.schema), x or nil
+    end
     local registered = require("flatql.xmlschema")
     local x = unit and registered.within(unit.catalog, sc, ref)
       or not unit and registered.find(cx.session, ref)
@@ -772,7 +790,8 @@ end
 -- A domain's or a distinct type's type as it is declared.
 local function base_of(dom)
   local of = dom.source or dom
-  return of.xmlschema and of.xmlschema.name or dom.base
+  local typed = of.xmlschema or of.charset
+  return typed and typed.name or dom.base
 end
 
 -- of: { coll_name (as written), coll_row (a user's own) }, a column or a domain (catalog.lua).
@@ -837,10 +856,17 @@ end
 
 function ROWS.schemata(cx, emit)
   for _, s in ipairs(schemas(cx)) do
+    local own = require("flatql.usercharset")
+    local set = s.unit and own.default(s.unit.catalog, s.inner)
+    local row = set and own.within(s.unit.catalog, s.inner, set)
+    local builtin = set and require("flatql.charset").known(set)
     emit({
       catalog_name = OWNER,
       schema_name = s.schema,
       schema_owner = OWNER,
+      default_character_set_catalog = OWNER,
+      default_character_set_schema = row and cx.dbs:name_of(s.unit, row[1]) or "flatql",
+      default_character_set_name = row and row[2] or builtin and builtin.name or "UTF8",
       sql_path = sqlpath.format(sqlpath.of(cx.dbs, s.schema)),
     })
   end
@@ -1225,19 +1251,37 @@ function ROWS.constraint_period_usage(cx, emit)
   end)
 end
 
--- One character set, Unicode's (SET NAMES); the built-in collations and the extensions' are in
--- the schema flatql, as the columns of them say.
-function ROWS.character_sets(_, emit)
-  emit({
-    character_set_catalog = OWNER,
-    character_set_schema = "flatql",
-    character_set_name = "UTF8",
-    character_repertoire = "UCS",
-    form_of_use = "UTF8",
-    default_collate_catalog = OWNER,
-    default_collate_schema = "flatql",
-    default_collate_name = "binary",
-  })
+-- fn(schema, name, the built-in character set it is or has the characters of, row): the built-in
+-- ones, in the schema flatql as the columns of them say, and those of CREATE CHARACTER SET.
+local function each_charset(cx, fn)
+  local charset = require("flatql.charset")
+  for _, name in ipairs(charset.NAMES) do
+    fn("flatql", name, charset.named(name))
+  end
+  each_row(cx, "character_sets", function(schema, row, s)
+    fn(schema, row[2], charset.named(row[3]), row, s)
+  end)
+end
+
+function ROWS.character_sets(cx, emit)
+  each_charset(cx, function(schema, name, set, row, s)
+    local coll_schema, coll = "flatql", "binary"
+    if row and type(row[4]) == "string" then
+      local own = s.unit.catalog:collation_row(s.inner, row[4])
+      coll = own and own[2] or row[4]
+      coll_schema = own and collations.home(cx.session, own) or coll_schema
+    end
+    emit({
+      character_set_catalog = OWNER,
+      character_set_schema = schema,
+      character_set_name = name,
+      character_repertoire = set.repertoire,
+      form_of_use = set.name,
+      default_collate_catalog = OWNER,
+      default_collate_schema = coll_schema,
+      default_collate_name = coll,
+    })
+  end)
 end
 
 -- fn(schema, name, whether of PAD SPACE)
@@ -1246,8 +1290,8 @@ local function each_collation(cx, fn)
   for _, name in ipairs(realm:names("collations")) do
     fn("flatql", realm:collation(name).name, name == "rtrim")
   end
-  each_row(cx, "collations", function(schema, row)
-    fn(schema, row[2], collations.pads(row))
+  each_row(cx, "collations", function(schema, row, s)
+    fn(schema, row[2], collations.pads(row), row, s)
   end)
 end
 
@@ -1318,16 +1362,25 @@ function ROWS.xml_schema_elements(cx, emit)
   end)
 end
 
+-- A built-in collation orders the texts of every character set; one of CREATE COLLATION is FOR one,
+-- UTF8 when it does not say another.
 function ROWS.collation_character_set_applicability(cx, emit)
-  each_collation(cx, function(schema, name)
-    emit({
-      collation_catalog = OWNER,
-      collation_schema = schema,
-      collation_name = name,
-      character_set_catalog = OWNER,
-      character_set_schema = "flatql",
-      character_set_name = "UTF8",
-    })
+  each_collation(cx, function(schema, name, _, row, s)
+    local only = row and (type(row[5]) == "string" and row[5] or "UTF8")
+    local own = only and require("flatql.usercharset").within(s.unit.catalog, s.inner, only)
+    local builtin = only and not own and require("flatql.charset").known(only)
+    each_charset(cx, function(set_schema, set_name, set, set_row)
+      if not only or own and own == set_row or builtin and not set_row and set == builtin then
+        emit({
+          collation_catalog = OWNER,
+          collation_schema = schema,
+          collation_name = name,
+          character_set_catalog = OWNER,
+          character_set_schema = set_schema,
+          character_set_name = set_name,
+        })
+      end
+    end)
   end)
 end
 
@@ -2278,7 +2331,9 @@ function ROWS.usage_privileges(cx, emit)
   each_collation(cx, function(schema, name)
     usage(schema, name, "COLLATION")
   end)
-  usage("flatql", "UTF8", "CHARACTER SET")
+  each_charset(cx, function(schema, name)
+    usage(schema, name, "CHARACTER SET")
+  end)
 end
 
 function ROWS.routine_privileges(cx, emit)

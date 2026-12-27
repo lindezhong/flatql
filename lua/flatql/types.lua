@@ -2203,6 +2203,16 @@ local VARYING = {
   ["CLOB"] = true,
   ["NCLOB"] = true,
 }
+---Whether a type is a character type, of no character set said: not NCHAR and the like, which are
+---Unicode's.
+---@param name string
+---@return boolean
+function M.is_character(name)
+  local plain, set = charset().split(name)
+  local u = plain:upper():gsub("%s*%b()%s*$", ""):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+  return not set and not find(u, "^N") and (u == "TEXT" or (FIXED[u] or VARYING[u]) == true)
+end
+
 -- The letters after a large object's length: K is 1024, each next one 1024 times more.
 local MULTIPLIERS = { K = 1, M = 2, G = 3, T = 4, P = 5 }
 local SMALL = { SMALLINT = true, INT2 = true }
@@ -2448,8 +2458,7 @@ function M.check_parameters(name)
     return
   end
   local plain, set = charset().split(name)
-  if set then
-    charset().named(set)
+  if set then -- (what it names: usercharset.known)
     return M.check_parameters(plain)
   end
   local base, args = name:upper():match("^%s*([^%(]-)%s*%((.*)%)%s*$")

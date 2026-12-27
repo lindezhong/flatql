@@ -2523,35 +2523,30 @@ skipif postgresql
 statement ok
 create schema c
 
-# by hand: 9075-2, 11.41, 11.42; no character set definition
+# by hand: 9075-2, 11.41, 11.42
 skipif postgresql
-xfail flatql
 statement ok
 create character set c.u as get sql_text
 
-# by hand: 9075-2, 11.41, 11.42; no character set definition
+# by hand: 9075-2, 11.41, 11.42
 skipif postgresql
-xfail flatql
 statement ok
 create table t (a varchar(5) character set c.u)
 
-# by hand: 9075-2, 11.41, 11.42; no character set definition
+# by hand: 9075-2, 11.41, 11.42
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values ('abc')
 
-# by hand: 9075-2, 11.41, 11.42; no character set definition
+# by hand: 9075-2, 11.41, 11.42
 skipif postgresql
-xfail flatql
 query
 select a from t
 ----
 'abc'
 
-# by hand: 9075-2, 11.41, 11.42; no character set definition
+# by hand: 9075-2, 11.41, 11.42
 skipif postgresql
-xfail flatql
 query
 select upper(character_set_name) from information_schema.character_sets where upper(character_set_schema) = 'C'
 ----
@@ -2563,15 +2558,13 @@ statement error
 drop character set c.u
 ----
 
-# by hand: 9075-2, 11.41, 11.42; no character set definition
+# by hand: 9075-2, 11.41, 11.42
 skipif postgresql
-xfail flatql
 statement ok
 drop table t
 
-# by hand: 9075-2, 11.41, 11.42; no character set definition
+# by hand: 9075-2, 11.41, 11.42
 skipif postgresql
-xfail flatql
 statement ok
 drop character set c.u
 

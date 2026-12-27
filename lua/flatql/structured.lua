@@ -624,6 +624,7 @@ function M.check_attribute(session, a, d, sc, schema)
   elseif not dom and require("flatql.xtype").resolve(session.realm, a.type) then
     E.raise("UNSUPPORTED", "an attribute of the type %s is not supported", a.type)
   end
+  require("flatql.usercharset").known(session, a.type, schema)
   T.check_parameters(dom and dom.base or a.type)
   require("flatql.reference").check(session, a.type, schema)
   if a.collate then
@@ -632,6 +633,16 @@ function M.check_attribute(session, a, d, sc, schema)
     end
     require("flatql.collation").check(session, a.collate, schema)
   end
+end
+
+---An attribute as it is kept: of the schema's default character set (usercharset.lua).
+---@param session table
+---@param a table
+---@param schema string
+---@return table
+function M.kept_attribute(session, a, schema)
+  local ty = require("flatql.usercharset").declared(session, a.type, schema)
+  return ty == a.type and a or setmetatable({ type = ty }, { __index = a })
 end
 
 ---The defaults of a type's attributes are values of their types.
@@ -658,6 +669,11 @@ end
 ---@param sc string
 function M.create(session, s, schema, d, sc)
   local domain = require("flatql.domain")
+  local attributes = {}
+  for i, a in ipairs(s.attributes) do
+    attributes[i] = M.kept_attribute(session, a, schema)
+  end
+  s = setmetatable({ attributes = attributes }, { __index = s })
   local super = s.under and (s.under.schema and s.under.schema .. "." or "") .. s.under.name
   if super then
     local of = domain.of_cast(session, super, schema) or domain.of_cast(session, super)

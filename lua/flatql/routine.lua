@@ -368,6 +368,8 @@ local SCHEMA_STATEMENTS = {
   alter_type = true,
   drop_type = true,
   create_collation = true,
+  create_charset = true,
+  drop_charset = true,
   create_cast = true,
   drop_cast = true,
   create_ordering = true,
@@ -596,7 +598,7 @@ function M.create(session, s, schema)
       E.raise("ERROR", 'parameter "%s" cannot be of a row type', p.name or "")
     end
     if not p.table and not p.descriptor then
-      known(session, p.type)
+      known(session, p.type, nil, schema)
     end
   end
   require("flatql.sqlptf").check(session, s, schema)
@@ -605,10 +607,10 @@ function M.create(session, s, schema)
     if T.row_type(v.type) then
       E.raise("UNSUPPORTED", 'variable "%s" of a row type is not supported', v.name)
     end
-    known(session, v.type)
+    known(session, v.type, nil, schema)
   end
   if not s.ptf then
-    known(session, s.returns)
+    known(session, s.returns, nil, schema)
   end
   local row = {
     sc,

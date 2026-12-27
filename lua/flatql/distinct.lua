@@ -838,10 +838,13 @@ function M.create(session, s)
     return 0
   end
   local routine, xml = require("flatql.routine"), require("flatql.xmlschema")
+  local usercharset = require("flatql.usercharset")
+  s = setmetatable({ type = usercharset.declared(session, s.type, schema) }, { __index = s })
   if T.row_type(s.type) then
     E.raise("ERROR", "the source type of a distinct type is no row type (%s)", s.type)
   elseif
     not xml.type_of(s.type)
+    and not usercharset.in_type(s.type)
     and (domain.of_cast(session, s.type, schema) or s.type:find(".", 1, true))
   then
     E.raise("ERROR", "the source type of a distinct type is a built-in one, not %s", s.type)
