@@ -672,6 +672,17 @@ local function of_binary(e, cx)
   return nil
 end
 
+-- The predicates that are calls with std (parser.lua, parsejson.lua, parsexml.lua).
+local PREDICATES = {
+  json_exists = true,
+  ["is json"] = true,
+  is_normalized = true,
+  overlaps = true,
+  ["is document"] = true,
+  ["is content"] = true,
+  ["is valid"] = true,
+}
+
 local function of_call(e, cx)
   local r = CHOSEN[e]
   local t = cx.match and require("flatql.rowpattern").type_of(e, cx)
@@ -693,9 +704,7 @@ local function of_call(e, cx)
   if e.opts and e.opts.returning then
     local to = e.opts.returning
     return designator(cx.session, type(to) == "table" and to.type or to)
-  elseif name == "json_exists" then
-    return "BOOLEAN" -- (a predicate)
-  elseif name == "is document" or name == "is content" or name == "is valid" then
+  elseif e.std and PREDICATES[name] then
     return "BOOLEAN"
   elseif name == "json_serialize" then
     return "TEXT" -- (no RETURNING)

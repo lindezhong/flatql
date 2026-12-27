@@ -722,3 +722,24 @@ query
 select jt(json_exists('{"a":1}', '$.a')), jt(json_serialize('{"a":1}')), jt(json_serialize('{"a":1}' returning blob)), jt(json_value('{"a":1}', '$.a')), jt(json_query('{"a":1}', '$.a')), jt(json_object('a': 1))
 ----
 'boolean','text','blob','text','json','json'
+
+# IS JSON, IS NORMALIZED and OVERLAPS are predicates, BOOLEAN as the others (9075-2 6.39)
+onlyif flatql
+statement ok
+CREATE FUNCTION pr(x BOOLEAN) RETURNS TEXT RETURN 'boolean'
+
+onlyif flatql
+statement ok
+CREATE FUNCTION pr(x TEXT) RETURNS TEXT RETURN 'text'
+
+onlyif flatql
+query
+SELECT pr('1' IS JSON), pr('1' IS NOT JSON OBJECT), pr(NOT '1' IS JSON), pr(CASE WHEN 1 = 1 THEN '1' IS JSON END)
+----
+'boolean','boolean','boolean','boolean'
+
+onlyif flatql
+query
+SELECT pr('a' IS NORMALIZED), pr('a' IS NOT NFD NORMALIZED), pr((DATE '2020-01-01', DATE '2020-01-02') OVERLAPS (DATE '2020-01-01', DATE '2020-01-03'))
+----
+'boolean','boolean','boolean'
