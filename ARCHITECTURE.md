@@ -204,6 +204,7 @@ unless the [Status](#status) table says so.
 | `JSON_TABLE` (T821, T824, T827, T838): parsejson.lua reads it in FROM into the item's `args` (the document, `PASSING`'s values, the `DEFAULT`s) and `json_table` (columns, the plan as scans in scans and joins of them); planner.lua `json_table_def` makes its columns, `table_functions` compiles its arguments over the tables before it, as a table-valued function's; sqljson.lua `json_table` makes its rows, a column's value when a row has it | 0.13.0 | done |
 | Datetime templates, `CAST(x AS type FORMAT '...')` (T839), and a path's date and time methods (T867, T873-T878): template.lua reads and writes by a template (cached by its text), after PostgreSQL's formatting.c in its standard mode; planner.lua `cast_format`, not constant when the template takes the current date | 0.13.0 | done |
 | SQL/JSON's query functions (T803, T823, T825, T826, T828, T829, T851) and path language (T831-T836, T840, T865, T866, T868-T872): jsonpath.lua parses a path (cached by its text) and runs it over jsonvalue.lua's trees, after PostgreSQL's jsonpath_exec.c; its numbers are decimal.lua's. The functions' descriptors have `build(fs, opts, conv)` in place of `x`: they get the compiled arguments, so a `DEFAULT` is computed when needed, and `RETURNING`'s conversion (planner.lua `returning`) | 0.13.0 | done |
+| make slt: 5,934,883 pass, 0 fail, 4,988 skipped, 8 tainted; 0.13.0 tagged | 0.13.0 | done |
 
 ## Overview
 
@@ -1562,7 +1563,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   and four changes of a view; the two), 4 tainted; with
   lengths checked, two more skipped (a text too long for its VARCHAR(16)) and two more
   tainted; with exact decimals the same: 5,934,886 passed, 0 failed, 4,987 skipped, 6
-  tainted.
+  tainted; at 0.13.0 (an `UPDATE` that sets a column twice is an error): 5,934,883 passed,
+  0 failed, 4,988 skipped, 8 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

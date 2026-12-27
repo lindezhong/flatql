@@ -185,7 +185,7 @@ shows its `-0.0` as `0.0`; only `atan2` and division tell them apart).
 | `changes()` | the rows the last `INSERT`, `UPDATE`, `DELETE` or `MERGE` that ended changed: not those its triggers, its foreign keys' actions or `REPLACE`'s deletes changed; 0 after one that failed |
 | `total_changes()` | the rows every `INSERT`, `UPDATE`, `DELETE` and `MERGE` changed since the handle opened, triggers' statements and foreign keys' actions included |
 | `last_insert_rowid()` | the `INTEGER PRIMARY KEY` of the last row an `INSERT` added (0 before any) |
-| `sqlite_version()` | flatql's version (`flatql._VERSION`, such as `'0.12.0'`), not SQLite's |
+| `sqlite_version()` | flatql's version (`flatql._VERSION`, such as `'0.13.0'`), not SQLite's |
 | `sqlite_source_id()` | `'flatql '` and its version, where SQLite gives its check-in |
 | `sqlite_compileoption_used(X)` | 1 when X (with or without `SQLITE_`, case ignored) names an option of SQLite's build that flatql behaves as, else 0 |
 | `sqlite_compileoption_get(N)` | the Nth such option, from 0; NULL past the last |
