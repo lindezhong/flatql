@@ -1241,7 +1241,9 @@ end
 -- values), NEW and OLD rows of the view's query (trigger.c, insert.c / update.c /
 -- delete.c with a view). Without one that fires: "cannot modify v because it is a view".
 -- Its changes are 0, as SQLite's; RETURNING gives NEW (OLD for DELETE).
-function instead_of(session, s, param, schema, vdef)
+-- fires: these triggers, known already, of a part of a view's write (stage): the rows are picked,
+-- and the function given fires them.
+function instead_of(session, s, param, schema, vdef, fires)
   if s.portion then
     E.raise("ERROR", "no such period: %s", s.portion.name) -- a view has none
   end
@@ -1256,7 +1258,8 @@ function instead_of(session, s, param, schema, vdef)
   for _, a in ipairs(k == "update" and s.set or {}) do
     cids[#cids + 1] = cdef.by_name[a.column:lower()]
   end
-  local list = select(3, trigger.select(session, trigs, k, cdef, k == "update" and cids or nil))
+  local list = fires
+    or select(3, trigger.select(session, trigs, k, cdef, k == "update" and cids or nil))
   if not list then
     -- No INSTEAD OF trigger for it: the view's table written, when the view is
     -- automatically updatable (viewwrite.lua; PostgreSQL's rewriteHandler.c).
@@ -1359,25 +1362,29 @@ function instead_of(session, s, param, schema, vdef)
     local t = overload.of_column(session, plan.last[n + i])
     convs[n + i] = distinct.assign(session, distinct.column(session, cdef.columns[cid]), t)
   end
-  for _, r in ipairs(converted(plan.run(), convs)) do
-    local old = {}
-    for i = 1, n do
-      old[i] = r[i]
-    end
-    if k == "update" then
-      local new = {}
+  local rows = converted(plan.run(), convs)
+  local function go()
+    for _, r in ipairs(rows) do
+      local old = {}
       for i = 1, n do
-        new[i] = old[i]
+        old[i] = r[i]
       end
-      for i, cid in ipairs(cids) do
-        new[cid] = r[n + i]
+      if k == "update" then
+        local new = {}
+        for i = 1, n do
+          new[i] = old[i]
+        end
+        for i, cid in ipairs(cids) do
+          new[cid] = r[n + i]
+        end
+        fired(new, old)
+      else
+        fired(nil, old)
       end
-      fired(new, old)
-    else
-      fired(nil, old)
     end
+    return result(0, ret, out)
   end
-  return result(0, ret, out)
+  return fires and go or go()
 end
 
 -- The UPDATE triggers of an upsert's DO UPDATE (upsert.c: it is an UPDATE of the row).
@@ -5527,10 +5534,18 @@ local PARTS = {
 local function stage(session, s, param)
   local schema, def = session.dbs:find(s.schema, s.table)
   if def.view then
+    local cdef, cids = planner.view_def(session, schema, def), {}
+    for _, a in ipairs(s.kind == "update" and s.set or {}) do
+      cids[#cids + 1] = cdef.by_name[a.column:lower()]
+    end
     local trigs = trigger.of(session, schema, def)
+    local of = s.kind == "update" and cids or nil
+    local fires = select(3, trigger.select(session, trigs, s.kind, cdef, of))
+    if fires and s.kind ~= "insert" then
+      return instead_of(session, s, param, schema, def, fires)
+    end
     local viewwrite = require("flatql.viewwrite")
-    local info = not trigger.select(session, trigs, s.kind, def)
-      and viewwrite.analyze(session, schema, def)
+    local info = not fires and viewwrite.analyze(session, schema, def)
     if info and info.item then
       return stage(session, viewwrite.rewrite(session, s, param, schema, def, info), param)
     elseif info then

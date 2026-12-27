@@ -591,7 +591,7 @@ The standard's T111 (9075-2 7.12, 7.13); PostgreSQL and SQLite need `INSTEAD OF`
   (`its query is a UNION ALL`), and `LIMIT` with the write not supported.
 - The rows and the new values are found before anything is written: a subquery of the statement
   sees every table as it was. Triggers on the tables fire; an `INSTEAD OF` trigger of the view
-  goes first.
+  goes first, and one of a view that a `UNION ALL` reads writes in the place of its table.
 - **WITH CHECK OPTION**: a row written must still be one of the view's: its `WHERE` true, and
   joined as before.
 - `changes()` counts the view's rows. `FULL JOIN`, `PARTITION BY`, and joins of a subquery or a

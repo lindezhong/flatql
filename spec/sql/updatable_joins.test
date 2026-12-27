@@ -824,3 +824,75 @@ onlyif flatql
 query
 select * from s2
 ----
+
+# INSTEAD OF triggers of a view that a UNION ALL reads: they write, not its table (9075-2 15.9 GR 3
+# a, 15.15). PostgreSQL's UNION ALL views are not updatable
+statement ok
+create table io1 (a integer primary key, v text)
+
+statement ok
+create table io2 (a integer primary key, v text)
+
+statement ok
+create table iolog (x text)
+
+statement ok
+insert into io1 values (1, 'x'), (2, 'y')
+
+statement ok
+insert into io2 values (3, 'z')
+
+statement ok
+create view iov as select a, v from io1
+
+statement ok
+create view iou as select a, v from iov union all select a, v from io2
+
+onlyif flatql
+statement ok
+create trigger iot1 instead of update of v on iov begin insert into iolog values (old.v || ' to ' || new.v); end
+
+onlyif flatql
+statement ok
+create trigger iot2 instead of delete on iov begin insert into iolog values ('no ' || old.v); end
+
+onlyif flatql
+statement ok
+update iou set v = v || '!' where a > 1
+
+onlyif flatql
+query
+select * from iou order by a
+----
+1,'x'
+2,'y'
+3,'z!'
+
+# not of the column a: the table is written
+onlyif flatql
+statement ok
+update iou set a = a + 10 where v = 'x'
+
+# the rows are found before any is written
+onlyif flatql
+query rowsort
+delete from iou where (select count(*) from iolog) = 1 returning a, v
+----
+11,'x'
+2,'y'
+3,'z!'
+
+onlyif flatql
+query rowsort
+select x from iolog
+----
+'no x'
+'no y'
+'y to y!'
+
+onlyif flatql
+query
+select * from iou order by a
+----
+2,'y'
+11,'x'
