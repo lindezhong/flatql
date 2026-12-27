@@ -368,7 +368,8 @@ return {
   | `semantics` | of a table: `"set"` (the default), its partitions one by one; `"row"`, the rows one by one: no `PARTITION BY` or `ORDER BY`. One table at most |
   | `pass_through = true` | of a table: all its columns are in the result, below |
   | `empty` | of a table: `"keep"` (the default), the function runs for an empty one too; `"prune"`, it does not. A call may say otherwise (`PRUNE \| KEEP WHEN EMPTY`). With row semantics it is always `"prune"` |
-  | `default` | of a value: what it is when left out. Without one it must be given |
+  | `descriptor = true` | the argument is a list of columns |
+  | `default` | of a value or a descriptor: what it is when left out. Without one it must be given |
 
 - **`columns`**: names, or `{ name =, type = }`, whose values are converted to the type. As a
   function, `columns(ctx, args)` gives that list when a query is planned. There `args[i]` is a
@@ -377,6 +378,8 @@ return {
 - **A table argument** is `{ columns = { { name, type } }, partition = { names }, order = { { name,
   desc, nulls_first } }, rows = { { values } } }`: the values of a row in the order of `columns`, an
   SQL NULL as `ctx.types.NULL`. A column of a query may have no `type`. The rows are copies.
+- **A descriptor argument** is a list of `{ name, type }`, the `type` only if one was written, or
+  `ctx.types.NULL`. `columns` may give it back as the function's own columns.
 - **`rows(ctx, args)`** gives the function's own columns, as a list or an iterator. The columns of
   `PARTITION BY` are added to each row.
 - **Passing rows through**: a row has, under the parameter's name, one of the rows of `rows` it

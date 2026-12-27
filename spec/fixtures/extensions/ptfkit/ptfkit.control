@@ -2,4 +2,4 @@
 comment = 'polymorphic table functions for the specs'
 version = '1.0'
 flatql_api = 1
-provides = 'table_functions/top_n, table_functions/numbered, table_functions/shape, table_functions/firsts, table_functions/unpivot, table_functions/misnamed, table_functions/top_rows, table_functions/padded, table_functions/stray'
+provides = 'table_functions/top_n, table_functions/numbered, table_functions/shape, table_functions/firsts, table_functions/unpivot, table_functions/misnamed, table_functions/top_rows, table_functions/padded, table_functions/stray, table_functions/split'

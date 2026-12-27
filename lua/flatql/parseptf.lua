@@ -8,7 +8,12 @@
 --       columns }?, empty = "prune" | "keep"?, order = { ORDER BY terms }?, tok }
 --
 -- f(args) alone is one too when such a clause follows it; TABLE (query) alone is the multiset it
--- also is, with that node as its table_arg. ptf.lua plans them.
+-- also is, with that node as its table_arg.
+--
+--   DESCRIPTOR (column [type], ...)
+--     { kind = "descriptor", columns = { { name, type?, tytok? } } }
+--
+-- (CAST (NULL AS DESCRIPTOR) is read as any CAST.) ptf.lua plans them.
 local M = {}
 
 function M.new(p)
@@ -94,6 +99,27 @@ function M.new(p)
     }
   end
 
+  local function ends_type()
+    return is_op(",") or is_op(")")
+  end
+
+  local function descriptor()
+    local t = peek()
+    p.advance(2)
+    local node = { kind = "descriptor", columns = {}, line = t.line, col = t.col }
+    repeat
+      local c = { name = p.name(true) }
+      if not ends_type() then
+        local first = peek()
+        c.type = p.type_name(ends_type) or p.fail_at(first, "SYNTAX", "a type is expected")
+        c.tytok = { pos = first.pos, stop = peek(-1).stop, quoted = first.quoted }
+      end
+      node.columns[#node.columns + 1] = c
+    until not p.accept_op(",")
+    p.expect_op(")")
+    return node
+  end
+
   -- Whether TABLE (query) at the cursor is an operand of an expression, a multiset.
   local function value_goes_on()
     local k, depth = 2, 1
@@ -110,10 +136,12 @@ function M.new(p)
     return peek(k).type == "op" and not is_op(",", k) and not is_op(")", k)
   end
 
-  ---A table argument that starts with TABLE (, or nil.
+  ---An argument that starts with TABLE ( or DESCRIPTOR (, or nil.
   ---@return table?
   function P.argument()
-    if not (is_kw("TABLE") and is_op("(", 1)) then
+    if is_word("DESCRIPTOR") and is_op("(", 1) and p.is_name(2) then
+      return descriptor()
+    elseif not (is_kw("TABLE") and is_op("(", 1)) then
       return nil
     elseif p.query_start(2) and value_goes_on() then
       return nil

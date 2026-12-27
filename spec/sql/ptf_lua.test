@@ -681,3 +681,152 @@ query
 SELECT person FROM best WHERE dept = 2
 ----
 'c'
+
+# descriptors (B206)
+onlyif flatql
+statement ok
+CREATE TABLE lines (line text)
+
+onlyif flatql
+statement ok
+INSERT INTO lines VALUES ('1,nut,2.50'), ('2,bolt'), ('3,,')
+
+onlyif flatql
+query
+SELECT * FROM TABLE (split(TABLE (lines), DESCRIPTOR (id, name text, price numeric(5, 2)))) AS s LIMIT 2
+----
+'1','nut',2.50
+'2','bolt',NULL
+
+onlyif flatql
+query
+SELECT id, typeof(id), typeof(price) FROM TABLE (split(t => TABLE (lines), fields => DESCRIPTOR (id integer, name text, price real))) AS s LIMIT 2
+----
+1,'integer','real'
+2,'integer','null'
+
+onlyif flatql
+query
+SELECT * FROM TABLE (split(t => TABLE (lines), sep => 'u'))
+----
+'1,n'
+'2,bolt'
+'3,,'
+
+onlyif flatql
+query
+SELECT * FROM TABLE (split(TABLE (lines), DESCRIPTOR ("a b" text, c text), 'u')) AS s (x) WHERE x LIKE '1%'
+----
+'1,n','t,2.50'
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (split(TABLE (lines), CAST (NULL AS DESCRIPTOR)))
+----
+split: fields is needed
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (split(TABLE (lines), NULL))
+----
+split(): the argument for fields is a descriptor: DESCRIPTOR (columns) or CAST (NULL AS DESCRIPTOR)
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (split(TABLE (lines), 'id'))
+----
+split(): the argument for fields is a descriptor: DESCRIPTOR (columns) or CAST (NULL AS DESCRIPTOR)
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (split(TABLE (lines), DESCRIPTOR ()))
+----
+split(): the argument for fields is a descriptor: DESCRIPTOR (columns) or CAST (NULL AS DESCRIPTOR)
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (split(TABLE (lines), DESCRIPTOR (a, a)))
+----
+split() gives two columns named a
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (split(DESCRIPTOR (a), DESCRIPTOR (a)))
+----
+split(): the argument for t is a table: TABLE (name or query)
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (split(TABLE (lines), TABLE (lines)))
+----
+split(): the argument for fields is a descriptor: DESCRIPTOR (columns) or CAST (NULL AS DESCRIPTOR)
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (split(TABLE (lines), DESCRIPTOR (a), DESCRIPTOR (a)))
+----
+split(): the parameter sep takes no descriptor
+
+onlyif flatql
+statement error
+SELECT * FROM generate_series(DESCRIPTOR (a), 3)
+----
+generate_series() takes no descriptor for an argument
+
+onlyif flatql
+statement ok
+CREATE DOMAIN small AS integer CHECK (VALUE < 2)
+
+onlyif flatql
+query
+SELECT * FROM TABLE (split(TABLE (SELECT '1'), DESCRIPTOR (n small)))
+----
+1
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (split(TABLE (SELECT '5'), DESCRIPTOR (n small)))
+----
+value for domain small violates check constraint "small_check"
+
+onlyif flatql
+statement ok
+CREATE VIEW cut AS SELECT * FROM TABLE (split(TABLE (SELECT '1'), DESCRIPTOR (n small)))
+
+onlyif flatql
+statement error
+DROP DOMAIN small
+----
+cannot drop type small because other objects depend on it
+
+onlyif flatql
+statement ok
+ALTER DOMAIN small RENAME TO tiny
+
+onlyif flatql
+query
+SELECT view_definition FROM information_schema.views WHERE table_name = 'cut'
+----
+'SELECT * FROM TABLE (split(TABLE (SELECT ''1''), DESCRIPTOR (n tiny)))'
+
+onlyif flatql
+query
+SELECT * FROM cut
+----
+1
+
+onlyif flatql
+statement ok
+CREATE TABLE descriptor (a integer)
+
+onlyif flatql
+query
+SELECT count(*) FROM descriptor
+----
+0
+
+onlyif flatql
+query
+SELECT value FROM generate_series(1, 2) AS descriptor WHERE descriptor.value = 2
+----
+2

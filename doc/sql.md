@@ -270,13 +270,14 @@ parts:   PARTITION BY (columns)    -- beside an outer join
 table:   [db.]name [[AS] alias] | [LATERAL] (SELECT ...) [[AS] alias]
          | [LATERAL] (VALUES ...) [[AS] alias] | (tables) [[AS] alias]
          | [LATERAL] f(args) [WITH ORDINALITY] [[AS] alias]
-         | [TABLE (] f([name =>] targ | expr, ...) [)] [[AS] alias]
+         | [TABLE (] f([name =>] targ | desc | expr, ...) [)] [[AS] alias]
          | [LATERAL] JSON_TABLE(...) [[AS] alias] | [LATERAL] XMLTABLE(...) [[AS] alias]
          | FINAL | NEW | OLD TABLE (INSERT | UPDATE | DELETE | MERGE ...) [[AS] alias]
          -- each alias may name the columns too: [AS] alias (columns)
 targ:    TABLE (table | SELECT ... | f(args)) [[AS] alias [(columns)]]    -- a whole table
          [PARTITION BY column | (columns)] [PRUNE | KEEP WHEN EMPTY]
          [ORDER BY tkey | (tkey, ...)]
+desc:    DESCRIPTOR (column [type], ...) | CAST (NULL AS DESCRIPTOR)    -- a list of columns
 tkey:    column [ASC|DESC] [NULLS FIRST|LAST]
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
 group:   expr | () | ROLLUP (unit, ...) | CUBE (unit, ...) | GROUPING SETS (group | unit, ...)
@@ -509,6 +510,9 @@ WHERE u.field <> 'id';
   semantics always). `PRUNE WHEN EMPTY` and `KEEP WHEN EMPTY` (B204) say it for one call, but not
   of row semantics.
 - A function with no columns of its own, only those passed through, takes no alias.
+- `DESCRIPTOR (a, b integer)` gives a function a list of columns, with types or without (B206),
+  such as those it shall make: `split(TABLE (lines), DESCRIPTOR (id integer, item text))`. `CAST
+  (NULL AS DESCRIPTOR)` is none. The names are no columns of a table: `ALTER TABLE` leaves them.
 - Arguments are given all by place or all by name, `f(t => TABLE (orders), n => 2)`; those with a
   default may be left out. One that is a value may read the FROM terms before the function.
 - `WITH ORDINALITY`, `TABLESAMPLE` and `MATCH_RECOGNIZE` do not go with such a function. The

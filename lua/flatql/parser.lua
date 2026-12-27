@@ -746,7 +746,10 @@ function M.parse(sql, file, dynamic)
       elseif names then
         fail_at(t, "ERROR", "positional argument cannot follow named argument")
       end
-      local x = tables and is_kw("TABLE") and later_parsers("ptf").argument() or parse_expr()
+      local x = tables
+          and (is_kw("TABLE") or is_word("DESCRIPTOR"))
+          and later_parsers("ptf").argument()
+        or parse_expr()
       if tables and x.kind == "call" and not is_op(",") and not is_op(")") then
         x = later_parsers("ptf").after(x, t)
       end
@@ -4946,6 +4949,7 @@ function M.parse(sql, file, dynamic)
           query_start = query_start,
           parse_expr = parse_expr,
           parse_select = parse_select,
+          type_name = type_name,
           from_arguments = function()
             return arguments(true)
           end,
@@ -8303,6 +8307,12 @@ function dump_expr(e)
     return ("(param %s %d)"):format(e.name, e.index)
   elseif k == "routine_param" then
     return ("$%d"):format(e.n)
+  elseif k == "descriptor" then
+    local out = {}
+    for n, c in ipairs(e.columns) do
+      out[n] = "(" .. c.name .. (c.type and " " .. c.type or "") .. ")"
+    end
+    return "(descriptor " .. table.concat(out, " ") .. ")"
   elseif k == "table_arg" then
     local out = { "(table-argument " .. M.dump_inline(e.select) }
     out[2] = e.partition and "(partition " .. dump_list(e.partition) .. ")"

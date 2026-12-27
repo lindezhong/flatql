@@ -3788,8 +3788,9 @@ local function compile_node(e, cx)
   elseif k == "call" then
     return call(e, cx)
   end
-  if k == "table_arg" then
-    E.raise("ERROR", "a table is an argument of a table function in FROM only")
+  if k == "table_arg" or k == "descriptor" then
+    local what = k == "table_arg" and "table" or k
+    E.raise("ERROR", "a %s is an argument of a table function in FROM only", what)
   end
   error("unknown expression " .. tostring(k))
 end
@@ -3825,8 +3826,9 @@ M.compile = compile
 -- The arguments of a table function that is not polymorphic (ptf.lua).
 function M.no_tables(f)
   for _, a in ipairs(f.args or {}) do
-    if a.kind == "table_arg" then
-      E.raise("ERROR", "%s() takes no table for an argument", f.name)
+    if a.kind == "table_arg" or a.kind == "descriptor" then
+      local what = a.kind == "table_arg" and "table" or a.kind
+      E.raise("ERROR", "%s() takes no %s for an argument", f.name, what)
     end
   end
 end

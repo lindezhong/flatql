@@ -24,9 +24,18 @@ local NULL = T.NULL
 local lower = string.lower
 local M = {}
 
+-- A descriptor (B206), a list of columns, as the function gets it: { name, type? }..., its own.
+local function columns_of(list)
+  local out = {}
+  for i, c in ipairs(list) do
+    out[i] = { name = c.name, type = c.type }
+  end
+  return out
+end
+
 ---Check a module of table_functions as a polymorphic one, into d.parameters: { name, table?,
----semantics?, empty?, pass_through?, default? }...; false when it is none: its columns and its
----params are names.
+---semantics?, empty?, pass_through?, descriptor?, default? }...; false when it is none: its
+---columns and its params are names.
 ---@param d table
 ---@param ext string the extension's name
 ---@param name string
@@ -51,8 +60,14 @@ function M.declared(d, ext, name)
       bad("a parameter has a name")
     elseif seen[lower(p.name)] then
       bad("two parameters are named %s", p.name)
-    elseif p.table and p.default ~= nil then
-      bad("%s: a table has no default", p.name)
+    elseif p.table and (p.default ~= nil or p.descriptor) then
+      bad("%s: a table has no default and is no descriptor", p.name)
+    elseif p.descriptor and p.default ~= nil and p.default ~= NULL then
+      for _, c in ipairs(type(p.default) == "table" and p.default or { {} }) do
+        if type(c) ~= "table" or type(c.name) ~= "string" then
+          bad("%s: a descriptor's default is a list of { name =, type = }", p.name)
+        end
+      end
     end
     seen[lower(p.name)] = true
     local semantics = p.semantics or "set"
@@ -72,6 +87,7 @@ function M.declared(d, ext, name)
       semantics = semantics,
       empty = empty,
       pass_through = p.table and p.pass_through or nil,
+      descriptor = p.descriptor or nil,
       default = p.default,
     }
     if params[i].pass_through then
@@ -126,6 +142,23 @@ local function table_node(f, p, a)
     }
   end
   E.raise("ERROR", "%s(): the argument for %s is a table: TABLE (name or query)", f.name, p.name)
+end
+
+-- A descriptor argument: its columns, or NULL of CAST (NULL AS DESCRIPTOR).
+local function descriptor(f, p, a)
+  if a.kind == "descriptor" then
+    return a.columns
+  elseif a.kind == "cast" and a.type:upper() == "DESCRIPTOR" then
+    if a.expr.kind == "literal" and a.expr.value == NULL then
+      return NULL
+    end
+  end
+  E.raise(
+    "ERROR",
+    "%s(): the argument for %s is a descriptor: DESCRIPTOR (columns) or CAST (NULL AS DESCRIPTOR)",
+    f.name,
+    p.name
+  )
 end
 
 -- A column's type by its name, or nil.
@@ -275,6 +308,7 @@ function M.def(cx, f, d, outer, planner)
   local params = d.parameters
   local given = matched(f, params)
   local ctx = { types = T, name = d.name, _session = session }
+  local descriptors = {}
   local told, inputs, args = {}, {}, {} -- args: the values, but tables' and what is not constant
   for k in ipairs(params) do
     told[k] = given[k] ~= nil
@@ -288,8 +322,13 @@ function M.def(cx, f, d, outer, planner)
       end
       inputs[k] = table_input(cx, f, p, table_node(f, p, a), outer, planner)
       args[k] = described(inputs[k])
-    elseif a and a.kind == "table_arg" then
-      E.raise("ERROR", "%s(): the parameter %s takes no table", f.name, p.name)
+    elseif p.descriptor and (a or p.default ~= nil) then
+      local list = a and descriptor(f, p, a) or p.default
+      descriptors[k] = list
+      args[k] = list == NULL and NULL or columns_of(list)
+    elseif a and (a.kind == "table_arg" or a.kind == "descriptor") then
+      local what = a.kind == "table_arg" and "table" or a.kind
+      E.raise("ERROR", "%s(): the parameter %s takes no %s", f.name, p.name, what)
     elseif a and planner.is_constant(a) then
       args[k] = planner.compile(a, planner.context(session, nil, cx.param)).f(nil)
     elseif not a and p.default ~= nil then
@@ -346,7 +385,7 @@ function M.def(cx, f, d, outer, planner)
     local fs = {}
     for k, p in ipairs(params) do
       local a = given[k]
-      if a and not p.table then
+      if a and not p.table and not p.descriptor then
         fs[k] = compile(a, at).f
       end
     end
@@ -380,6 +419,8 @@ function M.def(cx, f, d, outer, planner)
                 rows[c] = { x, r }
               end
             end
+          elseif descriptors[k] and descriptors[k] ~= NULL then
+            now[k] = columns_of(descriptors[k])
           else
             now[k] = values[k]
           end
