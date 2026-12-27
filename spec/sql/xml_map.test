@@ -1,4 +1,4 @@
-# Tables as XML and XML Schema (9075-14 9.9 to 9.11). PostgreSQL's records: spec/standard/xml.test.
+# Tables as XML and XML Schema (9075-14 9.9 to 9.17). PostgreSQL's records: spec/standard/xml.test.
 onlyif flatql
 statement ok
 CREATE TABLE t (id INTEGER PRIMARY KEY, "a b" VARCHAR(10), n NUMERIC(5,2) NOT NULL, d DATE)
@@ -283,3 +283,130 @@ query
 SELECT g(table_to_xml('t', FALSE, FALSE, ''))
 ----
 'xml'
+
+reset
+
+# schemas and the catalog (9.12 to 9.17)
+onlyif flatql
+statement ok
+create table t (id integer primary key, n varchar(5))
+
+onlyif flatql
+statement ok
+insert into t values (1, 'a'), (2, null)
+
+onlyif flatql
+statement ok
+create schema "s 2"
+
+onlyif flatql
+statement ok
+create table "s 2".b (x blob not null)
+
+onlyif flatql
+statement ok
+insert into "s 2".b values (x'01')
+
+onlyif flatql
+statement ok
+create type st as (a integer)
+
+onlyif flatql
+statement ok
+create table "s 2".hidden (a st)
+
+onlyif flatql
+statement ok
+create schema empty
+
+onlyif flatql
+statement ok
+create materialized view mv as select 1 as one
+
+onlyif flatql
+statement ok
+create view v as select id from t
+
+onlyif flatql
+query
+select cast(schema_to_xml('main', false, false, '') as text)
+----
+unistr('<main xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\u000a\u000a<mv>\u000a\u000a<row>\u000a  <one>1</one>\u000a</row>\u000a\u000a</mv>\u000a\u000a<t>\u000a\u000a<row>\u000a  <id>1</id>\u000a  <n>a</n>\u000a</row>\u000a\u000a<row>\u000a  <id>2</id>\u000a</row>\u000a\u000a</t>\u000a\u000a<v>\u000a\u000a<row>\u000a  <id>1</id>\u000a</row>\u000a\u000a<row>\u000a  <id>2</id>\u000a</row>\u000a\u000a</v>\u000a\u000a</main>\u000a')
+
+onlyif flatql
+query
+select cast(schema_to_xml('S 2', true, true, 'u') as text)
+----
+unistr('<s_x0020_2 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="u">\u000a\u000a<b>\u000a  <x>AQ==</x>\u000a</b>\u000a\u000a\u000a</s_x0020_2>\u000a')
+
+onlyif flatql
+query
+select cast(schema_to_xmlschema('main', false, true, 'u') as text)
+----
+unistr('<xsd:schema\u000a    xmlns:xsd="http://www.w3.org/2001/XMLSchema"\u000a    targetNamespace="u"\u000a    xmlns="u"\u000a    elementFormDefault="qualified">\u000a\u000a<xsd:simpleType name="ANY">\u000a  <xsd:restriction base="xsd:string">\u000a  </xsd:restriction>\u000a</xsd:simpleType>\u000a\u000a<xsd:simpleType name="INTEGER">\u000a  <xsd:restriction base="xsd:long">\u000a    <xsd:maxInclusive value="9007199254740991"/>\u000a    <xsd:minInclusive value="-9007199254740991"/>\u000a  </xsd:restriction>\u000a</xsd:simpleType>\u000a\u000a<xsd:simpleType name="VARCHAR_5">\u000a  <xsd:restriction base="xsd:string">\u000a    <xsd:maxLength value="5"/>\u000a  </xsd:restriction>\u000a</xsd:simpleType>\u000a\u000a<xsd:complexType name="RowType.flatql.main.mv">\u000a  <xsd:sequence>\u000a    <xsd:element name="one" type="ANY" minOccurs="0"></xsd:element>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="RowType.flatql.main.t">\u000a  <xsd:sequence>\u000a    <xsd:element name="id" type="INTEGER"></xsd:element>\u000a    <xsd:element name="n" type="VARCHAR_5" minOccurs="0"></xsd:element>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="RowType.flatql.main.v">\u000a  <xsd:sequence>\u000a    <xsd:element name="id" type="INTEGER"></xsd:element>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="SchemaType.flatql.main">\u000a  <xsd:sequence>\u000a    <xsd:element name="mv" type="RowType.flatql.main.mv" minOccurs="0" maxOccurs="unbounded"/>\u000a    <xsd:element name="t" type="RowType.flatql.main.t" minOccurs="0" maxOccurs="unbounded"/>\u000a    <xsd:element name="v" type="RowType.flatql.main.v" minOccurs="0" maxOccurs="unbounded"/>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:element name="main" type="SchemaType.flatql.main"/>\u000a\u000a</xsd:schema>')
+
+onlyif flatql
+query
+select cast(schema_to_xmlschema('main', false, false, '') as text)
+----
+unistr('<xsd:schema\u000a    xmlns:xsd="http://www.w3.org/2001/XMLSchema">\u000a\u000a<xsd:simpleType name="ANY">\u000a  <xsd:restriction base="xsd:string">\u000a  </xsd:restriction>\u000a</xsd:simpleType>\u000a\u000a<xsd:simpleType name="INTEGER">\u000a  <xsd:restriction base="xsd:long">\u000a    <xsd:maxInclusive value="9007199254740991"/>\u000a    <xsd:minInclusive value="-9007199254740991"/>\u000a  </xsd:restriction>\u000a</xsd:simpleType>\u000a\u000a<xsd:simpleType name="VARCHAR_5">\u000a  <xsd:restriction base="xsd:string">\u000a    <xsd:maxLength value="5"/>\u000a  </xsd:restriction>\u000a</xsd:simpleType>\u000a\u000a<xsd:complexType name="RowType.flatql.main.mv">\u000a  <xsd:sequence>\u000a    <xsd:element name="one" type="ANY" minOccurs="0"></xsd:element>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="TableType.flatql.main.mv">\u000a  <xsd:sequence>\u000a    <xsd:element name="row" type="RowType.flatql.main.mv" minOccurs="0" maxOccurs="unbounded"/>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="RowType.flatql.main.t">\u000a  <xsd:sequence>\u000a    <xsd:element name="id" type="INTEGER"></xsd:element>\u000a    <xsd:element name="n" type="VARCHAR_5" minOccurs="0"></xsd:element>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="TableType.flatql.main.t">\u000a  <xsd:sequence>\u000a    <xsd:element name="row" type="RowType.flatql.main.t" minOccurs="0" maxOccurs="unbounded"/>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="RowType.flatql.main.v">\u000a  <xsd:sequence>\u000a    <xsd:element name="id" type="INTEGER"></xsd:element>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="TableType.flatql.main.v">\u000a  <xsd:sequence>\u000a    <xsd:element name="row" type="RowType.flatql.main.v" minOccurs="0" maxOccurs="unbounded"/>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="SchemaType.flatql.main">\u000a  <xsd:all>\u000a    <xsd:element name="mv" type="TableType.flatql.main.mv"/>\u000a    <xsd:element name="t" type="TableType.flatql.main.t"/>\u000a    <xsd:element name="v" type="TableType.flatql.main.v"/>\u000a  </xsd:all>\u000a</xsd:complexType>\u000a\u000a<xsd:element name="main" type="SchemaType.flatql.main"/>\u000a\u000a</xsd:schema>')
+
+onlyif flatql
+query
+select cast(schema_to_xml_and_xmlschema('s 2', true, false, '') as text)
+----
+unistr('<s_x0020_2 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="#">\u000a\u000a<xsd:schema\u000a    xmlns:xsd="http://www.w3.org/2001/XMLSchema">\u000a\u000a<xsd:simpleType name="BLOB">\u000a  <xsd:restriction base="xsd:base64Binary">\u000a  </xsd:restriction>\u000a</xsd:simpleType>\u000a\u000a<xsd:complexType name="RowType.flatql.s_x0020_2.b">\u000a  <xsd:sequence>\u000a    <xsd:element name="x" type="BLOB"></xsd:element>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="TableType.flatql.s_x0020_2.b">\u000a  <xsd:sequence>\u000a    <xsd:element name="row" type="RowType.flatql.s_x0020_2.b" minOccurs="0" maxOccurs="unbounded"/>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="SchemaType.flatql.s_x0020_2">\u000a  <xsd:all>\u000a    <xsd:element name="b" type="TableType.flatql.s_x0020_2.b"/>\u000a  </xsd:all>\u000a</xsd:complexType>\u000a\u000a<xsd:element name="s_x0020_2" type="SchemaType.flatql.s_x0020_2"/>\u000a\u000a</xsd:schema>\u000a\u000a<b>\u000a\u000a<row>\u000a  <x>AQ==</x>\u000a</row>\u000a\u000a</b>\u000a\u000a</s_x0020_2>\u000a')
+
+onlyif flatql
+query
+select cast(schema_to_xml('empty', true, false, '') as text)
+----
+unistr('<empty xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\u000a\u000a</empty>\u000a')
+
+onlyif flatql
+query
+select cast(database_to_xml(true, false, '') as text)
+----
+unistr('<flatql xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\u000a\u000a<main>\u000a\u000a<mv>\u000a\u000a<row>\u000a  <one>1</one>\u000a</row>\u000a\u000a</mv>\u000a\u000a<t>\u000a\u000a<row>\u000a  <id>1</id>\u000a  <n>a</n>\u000a</row>\u000a\u000a<row>\u000a  <id>2</id>\u000a  <n xsi:nil="true"/>\u000a</row>\u000a\u000a</t>\u000a\u000a<v>\u000a\u000a<row>\u000a  <id>1</id>\u000a</row>\u000a\u000a<row>\u000a  <id>2</id>\u000a</row>\u000a\u000a</v>\u000a\u000a</main>\u000a\u000a<s_x0020_2>\u000a\u000a<b>\u000a\u000a<row>\u000a  <x>AQ==</x>\u000a</row>\u000a\u000a</b>\u000a\u000a</s_x0020_2>\u000a\u000a</flatql>\u000a')
+
+onlyif flatql
+query
+select cast(database_to_xmlschema(true, true, 'u') as text)
+----
+unistr('<xsd:schema\u000a    xmlns:xsd="http://www.w3.org/2001/XMLSchema"\u000a    targetNamespace="u"\u000a    xmlns="u"\u000a    elementFormDefault="qualified">\u000a\u000a<xsd:simpleType name="ANY">\u000a  <xsd:restriction base="xsd:string">\u000a  </xsd:restriction>\u000a</xsd:simpleType>\u000a\u000a<xsd:simpleType name="INTEGER">\u000a  <xsd:restriction base="xsd:long">\u000a    <xsd:maxInclusive value="9007199254740991"/>\u000a    <xsd:minInclusive value="-9007199254740991"/>\u000a  </xsd:restriction>\u000a</xsd:simpleType>\u000a\u000a<xsd:simpleType name="VARCHAR_5">\u000a  <xsd:restriction base="xsd:string">\u000a    <xsd:maxLength value="5"/>\u000a  </xsd:restriction>\u000a</xsd:simpleType>\u000a\u000a<xsd:simpleType name="BLOB">\u000a  <xsd:restriction base="xsd:base64Binary">\u000a  </xsd:restriction>\u000a</xsd:simpleType>\u000a\u000a<xsd:complexType name="RowType.flatql.main.mv">\u000a  <xsd:sequence>\u000a    <xsd:element name="one" type="ANY" nillable="true"></xsd:element>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="RowType.flatql.main.t">\u000a  <xsd:sequence>\u000a    <xsd:element name="id" type="INTEGER"></xsd:element>\u000a    <xsd:element name="n" type="VARCHAR_5" nillable="true"></xsd:element>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="RowType.flatql.main.v">\u000a  <xsd:sequence>\u000a    <xsd:element name="id" type="INTEGER"></xsd:element>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="SchemaType.flatql.main">\u000a  <xsd:sequence>\u000a    <xsd:element name="mv" type="RowType.flatql.main.mv" minOccurs="0" maxOccurs="unbounded"/>\u000a    <xsd:element name="t" type="RowType.flatql.main.t" minOccurs="0" maxOccurs="unbounded"/>\u000a    <xsd:element name="v" type="RowType.flatql.main.v" minOccurs="0" maxOccurs="unbounded"/>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="RowType.flatql.s_x0020_2.b">\u000a  <xsd:sequence>\u000a    <xsd:element name="x" type="BLOB"></xsd:element>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="SchemaType.flatql.s_x0020_2">\u000a  <xsd:sequence>\u000a    <xsd:element name="b" type="RowType.flatql.s_x0020_2.b" minOccurs="0" maxOccurs="unbounded"/>\u000a  </xsd:sequence>\u000a</xsd:complexType>\u000a\u000a<xsd:complexType name="CatalogType.flatql">\u000a  <xsd:all>\u000a    <xsd:element name="main" type="SchemaType.flatql.main"/>\u000a    <xsd:element name="s_x0020_2" type="SchemaType.flatql.s_x0020_2"/>\u000a  </xsd:all>\u000a</xsd:complexType>\u000a\u000a<xsd:element name="flatql" type="CatalogType.flatql"/>\u000a\u000a</xsd:schema>')
+
+onlyif flatql
+query
+select database_to_xml_and_xmlschema(true, true, '') is document
+----
+1
+
+onlyif flatql
+statement error
+select cast(schema_to_xml('nope', true, false, '') as text)
+----
+schema "nope" does not exist
+
+onlyif flatql
+query
+select schema_to_xml('information_schema', true, false, '') is document
+----
+1
+
+onlyif flatql
+query
+select cast(schema_to_xml('temp', true, false, '') as text)
+----
+unistr('<temp xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\u000a\u000a</temp>\u000a')
+
+onlyif flatql
+statement error
+select cast(database_to_xml(true, false) as text)
+----
+wrong number of arguments to function database_to_xml()
+
+onlyif flatql
+query
+select cast(database_to_xml(null, false, '') as text)
+----
+NULL

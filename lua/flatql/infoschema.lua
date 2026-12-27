@@ -470,7 +470,8 @@ local function schemas(cx)
 end
 
 -- The tables and views, by database and name: { schema, def, st, unit, inner, kind }.
--- Materialized views are not the standard's and not among them, as in PostgreSQL.
+-- Materialized views are not the standard's and not among them, as in PostgreSQL, but when
+-- cx.matviews asks for them.
 local function relations(cx)
   if cx.rels then
     return cx.rels
@@ -517,7 +518,7 @@ local function relations(cx)
         def = meta.def(n) or catalog.system_def(n)
       end
       ---@cast def -nil
-      if not def.matview then
+      if cx.matviews or not def.matview then
         out[#out + 1] = {
           schema = s.schema,
           def = def,
@@ -531,6 +532,32 @@ local function relations(cx)
     end
   end
   cx.rels = out
+  return out
+end
+
+---The tables, views and materialized views of a database, or of all but the built-in ones and
+---temp, by database and name: a list of { schema, tables = definitions }.
+---@param dbs table
+---@param only string? the database, as Dbs:database has its name
+---@return { schema: string, tables: table[] }[]
+function M.contents(dbs, only)
+  local cx = context(dbs)
+  cx.matviews = true
+  local out, by, wanted = {}, {}, {}
+  for _, s in ipairs(schemas(cx)) do
+    if s.schema == only or not only and not s.system and s.schema ~= "temp" then
+      wanted[#wanted + 1] = s
+      out[#out + 1] = { schema = s.schema, tables = {} }
+      by[s.schema] = out[#out].tables
+    end
+  end
+  cx.schemas = wanted
+  for _, rel in ipairs(relations(cx)) do
+    table.insert(by[rel.schema], rel.def)
+  end
+  table.sort(out, function(a, b)
+    return a.schema < b.schema
+  end)
   return out
 end
 

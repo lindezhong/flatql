@@ -1,9 +1,11 @@
--- Tables as XML and as XML Schema (9075-14 4.10.8 to 4.10.11, 9.2, 9.4 to 9.17), by the functions
--- PostgreSQL has for it (xml.c): the standard has rules and no syntax. The texts are laid out as
--- PostgreSQL's; the types are the standard's, with their lengths, where PostgreSQL's have none.
+-- Tables, schemas and the catalog as XML and as XML Schema (9075-14 4.10.8 to 4.10.11, 9.2, 9.4 to
+-- 9.17), by the functions PostgreSQL has for it (xml.c): the standard has rules and no syntax. The
+-- texts are laid out as PostgreSQL's; the types are the standard's, with their lengths, where
+-- PostgreSQL's have none.
 --
--- What is mapped is { name (nil: a query's or a cursor's), schema, columns = { { name, type,
--- notnull } }, rows }, a column's type being what kind() gives, nil for one that has no mapping.
+-- A table to map is { name (nil: a query's or a cursor's), schema, columns, rows, visible }: the
+-- columns with their declared types, and those that have a mapping, whose types are what kind()
+-- gives. A schema is { name, tables }, the catalog a list of schemas.
 local E = require("flatql.error")
 local T = require("flatql.types")
 local map = require("flatql.xmlmap")
@@ -381,7 +383,7 @@ local function root(tag, o, schema)
 end
 
 -- A table's elements, into out. inner: they are in the one of a schema.
-local function data(out, x, columns, o, schema, inner)
+local function data(out, x, o, schema, inner)
   local function start(tag)
     return inner and "<" .. tag .. ">\n" or root(tag, o, schema)
   end
@@ -395,7 +397,7 @@ local function data(out, x, columns, o, schema, inner)
   schema = nil
   for _, row in ipairs(x.rows) do
     out[#out + 1] = o.forest and start(tag) or "<row>\n"
-    for _, c in ipairs(columns) do
+    for _, c in ipairs(x.visible) do
       local v = row[c.at]
       if v ~= NULL then
         out[#out + 1] = ("  <%s>%s</%s>\n"):format(c.name, content(v, o), c.name)
@@ -408,6 +410,28 @@ local function data(out, x, columns, o, schema, inner)
   if not o.forest then
     out[#out + 1] = "</" .. tag .. ">\n"
   end
+end
+
+-- The element of a schema (9.13) or, with each of its schemas inside, of the catalog (9.16).
+local function outer_data(out, title, inside, one, o, schema, inner)
+  local tag = name(title)
+  out[#out + 1] = (inner and "<" .. tag .. ">\n" or root(tag, o, schema)) .. "\n"
+  if schema then
+    out[#out + 1] = schema .. "\n\n"
+  end
+  for _, x in ipairs(inside) do
+    one(out, x, o, nil, true)
+    out[#out + 1] = "\n"
+  end
+  out[#out + 1] = "</" .. tag .. ">\n"
+end
+
+local function schema_data(out, unit, o, schema, inner)
+  outer_data(out, unit.name, unit.tables, data, o, schema, inner)
+end
+
+local function catalog_data(out, units, o, schema)
+  outer_data(out, CATALOG, units, schema_data, o, schema)
 end
 
 -- The schema (9.9, 9.11) -----------------------------------------------------------------------
@@ -427,13 +451,13 @@ end
 
 -- The types of a table's rows, and of the table when it is one element (9.9); the name of the type
 -- its element has.
-local function table_types(out, x, columns, o)
+local function table_types(out, x, o)
   local function own(word)
     return x.name and names(word, CATALOG, x.schema, x.name) or word
   end
   local row, whole = own("RowType"), own("TableType")
   out[#out + 1] = ('<xsd:complexType name="%s">\n  <xsd:sequence>\n'):format(row)
-  for _, c in ipairs(columns) do
+  for _, c in ipairs(x.visible) do
     local nulls = c.notnull and "" or o.nulls and ' nillable="true"' or ' minOccurs="0"'
     out[#out + 1] = ('    <xsd:element name="%s" type="%s"%s></xsd:element>\n'):format(
       c.name,
@@ -452,13 +476,38 @@ local function table_types(out, x, columns, o)
   return whole
 end
 
-local function table_schema(x, columns, list, o)
+-- The types of a schema and of what it has (9.12), or of the catalog (9.15): one is that of a
+-- thing inside, repeated how often an element of one is there.
+local function outer_types(out, whole, inside, one, o, model, repeated)
+  local elements = {}
+  for i, x in ipairs(inside) do
+    local of = one(out, x, o)
+    elements[i] = ('    <xsd:element name="%s" type="%s"%s/>\n'):format(name(x.name), of, repeated)
+  end
+  out[#out + 1] = ('<xsd:complexType name="%s">\n  <xsd:%s>\n'):format(whole, model)
+  out[#out + 1] = table.concat(elements)
+  out[#out + 1] = ("  </xsd:%s>\n</xsd:complexType>\n\n"):format(model)
+  return whole
+end
+
+local function schema_types(out, unit, o)
+  local model = o.forest and "sequence" or "all"
+  local repeated = o.forest and ' minOccurs="0" maxOccurs="unbounded"' or ""
+  local whole = names("SchemaType", CATALOG, unit.name)
+  return outer_types(out, whole, unit.tables, table_types, o, model, repeated)
+end
+
+local function catalog_types(out, units, o)
+  return outer_types(out, names("CatalogType", CATALOG), units, schema_types, o, "all", "")
+end
+
+-- A schema document: the types of the columns, those of x by types, and x's element.
+local function document(tag, x, types, list, o)
   local out = { schema_start(o) }
   for _, t in ipairs(list) do
     out[#out + 1] = shown(t)
   end
-  local of = table_types(out, x, columns, o)
-  local tag = x.name and name(x.name) or o.forest and "row" or "table"
+  local of = types(out, x, o)
   out[#out + 1] = ('<xsd:element name="%s" type="%s"/>\n\n</xsd:schema>'):format(tag, of)
   return table.concat(out)
 end
@@ -472,22 +521,71 @@ local WHAT = {
   _and_xmlschema = { data = true, schema = true },
 }
 
+-- The schemas, or the one of a name, with the tables that have a column to map (4.10.8).
+local function units(session, only, list, with_rows)
+  local out = {}
+  for _, s in ipairs(require("flatql.infoschema").contents(session.dbs, only)) do
+    local unit = { name = s.schema, tables = {} }
+    for _, def in ipairs(s.tables) do
+      local x = relation(session, s.schema, def, with_rows)
+      x.visible = visible(list, x.columns)
+      if #x.visible > 0 then
+        unit.tables[#unit.tables + 1] = x
+      end
+    end
+    out[#out + 1] = unit
+  end
+  return out
+end
+
+-- What each function maps, by the word it begins with: read(session, args, with_rows, list)
+-- gives it, name its element; data and types write it.
 local SOURCES = {
-  table = function(session, args, with_rows)
-    return find(session, args[1], with_rows)
-  end,
-  query = function(session, args, with_rows)
-    local p = plan(session, args[1])
-    return { columns = planned(session, p), rows = with_rows and p.run() }
-  end,
-  cursor = function(session, args, with_rows)
-    local cursor = require("flatql.cursor")
-    local p = cursor.result(session, args[1])
-    local s = { name = args[1], dir = "forward", count = args.count }
-    local rows = with_rows and cursor.fetch(session, s, no_parameter).rows
-    return { columns = planned(session, p), rows = rows }
-  end,
+  table = { nargs = 4, data = data, types = table_types },
+  query = { nargs = 4, data = data, types = table_types },
+  cursor = { nargs = 4, data = data, types = table_types },
+  schema = { nargs = 4, data = schema_data, types = schema_types },
+  database = { nargs = 3, data = catalog_data, types = catalog_types },
 }
+
+local function one_table(x, list, o)
+  x.visible = visible(list, x.columns)
+  return x, x.name and name(x.name) or o.forest and "row" or "table"
+end
+
+function SOURCES.table.read(session, args, with_rows, list, o)
+  return one_table(find(session, args[1], with_rows), list, o)
+end
+
+function SOURCES.query.read(session, args, with_rows, list, o)
+  local p = plan(session, args[1])
+  local x = { columns = planned(session, p), rows = with_rows and p.run() }
+  return one_table(x, list, o)
+end
+
+function SOURCES.cursor.read(session, args, with_rows, list, o)
+  local cursor = require("flatql.cursor")
+  local p = cursor.result(session, args[1])
+  local s = { name = args[1], dir = "forward", count = args.count }
+  local rows = with_rows and cursor.fetch(session, s, no_parameter).rows
+  return one_table({ columns = planned(session, p), rows = rows }, list, o)
+end
+
+function SOURCES.schema.read(session, args, with_rows, list)
+  local schema = session.dbs:database(args[1])
+  if not schema then
+    E.raise("ERROR", 'schema "%s" does not exist', args[1])
+  end
+  return units(session, schema, list, with_rows)[1], name(schema)
+end
+
+function SOURCES.database.read(session, _, with_rows, list)
+  local out = {}
+  for _, unit in ipairs(units(session, nil, list, with_rows)) do
+    out[#out + 1] = #unit.tables > 0 and unit or nil
+  end
+  return out, name(CATALOG)
+end
 
 local function text(v, what)
   if type(v) ~= "string" then
@@ -514,7 +612,9 @@ local function mapped(session, source, what, args, hex)
     targetns = text(args[n], "target namespace"),
     hex = hex,
   }
-  text(args[1], source == "query" and "query" or source .. "'s name")
+  if source ~= "database" then
+    text(args[1], source == "query" and "query" or source .. "'s name")
+  end
   if source == "cursor" and what.data then
     args.count = args[2]
     if type(args.count) ~= "number" or args.count % 1 ~= 0 then
@@ -522,24 +622,24 @@ local function mapped(session, source, what, args, hex)
     end
   end
   local list = type_list(session, o)
-  local x = SOURCES[source](session, args, what.data)
-  local columns = visible(list, x.columns)
-  local schema = what.schema and table_schema(x, columns, list, o)
+  local s = SOURCES[source]
+  local x, tag = s.read(session, args, what.data, list, o)
+  local schema = what.schema and document(tag, x, s.types, list, o)
   if not what.data then
     return schema
   end
   local out = {}
-  data(out, x, columns, o, schema or nil)
+  s.data(out, x, o, schema or nil)
   return table.concat(out)
 end
 
 ---The functions, by name: { nargs, fn(session, args, hex) }, fn giving a text.
 M.FUNCTIONS = {}
-for source in pairs(SOURCES) do
+for source, s in pairs(SOURCES) do
   for word, what in pairs(WHAT) do
     if not (source == "cursor" and what.data and what.schema) then -- (PostgreSQL has none)
       M.FUNCTIONS[source .. "_to_xml" .. word] = {
-        nargs = source == "cursor" and what.data and 5 or 4,
+        nargs = s.nargs + (source == "cursor" and what.data and 1 or 0),
         fn = function(session, args, hex)
           return mapped(session, source, what, args, hex)
         end,

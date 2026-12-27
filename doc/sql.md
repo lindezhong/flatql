@@ -2429,6 +2429,8 @@ The standard has rules for this mapping and no syntax; the functions are Postgre
 | `cursor_to_xml(cursor, count, nulls, tableforest, targetns)` | the next `count` rows of an open cursor |
 | `table_to_xmlschema`, `query_to_xmlschema`, `cursor_to_xmlschema` `(x, nulls, tableforest, targetns)` | the XML Schema of that |
 | `table_to_xml_and_xmlschema`, `query_to_xml_and_xmlschema` `(x, nulls, tableforest, targetns)` | both, the data naming the schema as `#` |
+| `schema_to_xml`, `schema_to_xmlschema`, `schema_to_xml_and_xmlschema` `(schema, nulls, tableforest, targetns)` | the tables and views of a database, each in an element of its own or its rows so (`tableforest`), in one named after the database |
+| `database_to_xml`, `database_to_xmlschema`, `database_to_xml_and_xmlschema` `(nulls, tableforest, targetns)` | all databases of the session so, in an element `flatql`; without `temp`, `flatql` and `information_schema` |
 
 - `nulls`: a NULL is an element with `xsi:nil="true"`, else no element. `tableforest`: each row is
   an element named after the table (a query's `row`), else all are `<row>` in one (a query's
@@ -2444,7 +2446,8 @@ The standard has rules for this mapping and no syntax; the functions are Postgre
   schemas have no lengths and no `NOT NULL`, and with a `targetns` they do not find their own types.
 - Columns of structured types, of references, of `XML(SEQUENCE)`, and of collections or rows with
   one, have no mapping: they are left out, with the warning event `column cannot be mapped to XML`
-  (`01010`).
+  (`01010`). A table with no other column is left out of its schema, a schema with no table out of
+  the catalog.
 
 ### Dates and times
 
