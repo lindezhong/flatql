@@ -361,6 +361,7 @@ build = {
     ["flatql.xmlatomic"] = "lua/flatql/xmlatomic.lua",
     ["flatql.xmlmap"] = "lua/flatql/xmlmap.lua",
     ["flatql.xmlparse"] = "lua/flatql/xmlparse.lua",
+    ["flatql.xmltables"] = "lua/flatql/xmltables.lua",
     ["flatql.xmlvalue"] = "lua/flatql/xmlvalue.lua",
     ["flatql.xmlwrite"] = "lua/flatql/xmlwrite.lua",
     ["flatql.xquery"] = "lua/flatql/xquery.lua",

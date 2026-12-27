@@ -639,6 +639,22 @@ function M.new(p)
     return args, s
   end
 
+  -- table_to_xml(t, nulls, tableforest, targetns) and the others (xmltables.lua): PostgreSQL's
+  -- functions for the mappings of clause 9.
+  for name, d in pairs(require("flatql.xmltables").FUNCTIONS) do
+    parse[name] = function(fname, t)
+      p.nonstd(name:upper())
+      local args = {}
+      repeat
+        args[#args + 1] = parse_expr()
+      until not accept_op(",")
+      if #args ~= d.nargs then
+        p.fail_at(t, "ERROR", "wrong number of arguments to function %s()", name)
+      end
+      return node(fname, args, name, { hex = scope[HEX] or nil }, t)
+    end
+  end
+
   ---A function's call after its "(", the cursor then at its ")"; the type its result is made one
   ---of and where that is. Nil when the name is no function's here.
   ---@param fname string

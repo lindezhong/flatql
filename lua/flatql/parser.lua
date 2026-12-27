@@ -176,6 +176,14 @@ local JSON_NAMES = {
   xmlquery = "xml",
   xmlserialize = "xml",
   xmltext = "xml",
+  cursor_to_xml = "xml",
+  cursor_to_xmlschema = "xml",
+  query_to_xml = "xml",
+  query_to_xml_and_xmlschema = "xml",
+  query_to_xmlschema = "xml",
+  table_to_xml = "xml",
+  table_to_xml_and_xmlschema = "xml",
+  table_to_xmlschema = "xml",
 }
 local STD_NAMES = {
   substring = true,

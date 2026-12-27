@@ -230,4 +230,24 @@ describe("reading XML", function()
   it("says the line", function()
     assert.matches("at line 3$", message(parse.parse, "<a>\n<b>\n</a>", {}))
   end)
+
+  it("warns of a column that has no mapping to XML (01010)", function()
+    local warnings = {}
+    local d = assert(flatql.open(":memory:", {
+      on_event = function(e)
+        warnings[#warnings + 1] = e.kind .. ": " .. e.message
+      end,
+    }))
+    assert(d:exec("CREATE TYPE s AS (a INTEGER)"))
+    assert(d:exec("CREATE TABLE t (a s, b INTEGER)"))
+    assert(d:exec("SELECT table_to_xmlschema('t', FALSE, FALSE, '')"))
+    assert.are.same({ 'warning: column cannot be mapped to XML: "a"' }, warnings)
+    assert(d:exec([[CREATE PROCEDURE p(OUT st TEXT) BEGIN ATOMIC
+      INSERT INTO t (b) SELECT 1 WHERE table_to_xml('t', FALSE, FALSE, '') IS DOCUMENT;
+      GET DIAGNOSTICS CONDITION 1 st = RETURNED_SQLSTATE; END]]))
+    for r in d:rows("CALL p(NULL)") do
+      assert.are.equal("01010", r.st)
+    end
+    d:close()
+  end)
 end)

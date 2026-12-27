@@ -694,7 +694,7 @@ local function of_call(e, cx)
     return "JSON"
   elseif name == "xmlagg" then
     return (e.opts or {}).sequence and SEQUENCE or "XML"
-  elseif e.std and name:find("^xml") then
+  elseif e.std and (name:find("^xml") or name:find("_to_xml")) then
     return name == "xmlserialize" and "VARCHAR"
       or name == "xmlexists" and "BOOLEAN"
       or e.opts.sequence and SEQUENCE

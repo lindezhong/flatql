@@ -157,7 +157,8 @@ function M.warned(session, message)
   local area = session.diagnostics
   local too_many = message:find("^attempt to return too many result sets")
   local few_items = message:find("^insufficient item descriptor areas")
-  local state = too_many and "0100E" or few_items and "01005" or "01000"
+  local unmapped = message:find("^column cannot be mapped to XML")
+  local state = too_many and "0100E" or few_items and "01005" or unmapped and "01010" or "01000"
   local condition = { state = state, message = message, routine = area.routine }
   while area do
     area.warnings[#area.warnings + 1] = condition

@@ -410,15 +410,11 @@ create table t (id integer, "a b" varchar(10), n integer)
 statement ok
 insert into t values (1, 'x<y', null)
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content table_to_xml('t', false, false, '') as varchar(9000))
 ----
 unistr('<t xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\u000a\u000a<row>\u000a  <id>1</id>\u000a  <a_x0020_b>x&lt;y</a_x0020_b>\u000a</row>\u000a\u000a</t>\u000a')
 
-# no SQL/XML
-xfail flatql
 query
 select table_to_xml('t', false, false, '') is document
 ----
@@ -432,15 +428,11 @@ create table t (id integer, "a b" varchar(10), n integer)
 statement ok
 insert into t values (1, 'x<y', null)
 
-# no SQL/XML
-xfail flatql
 query
 select position('<n' in xmlserialize(content table_to_xml('t', false, false, '') as varchar(9000))) > 0, position('<id>1</id>' in xmlserialize(content table_to_xml('t', false, false, '') as varchar(9000))) > 0
 ----
 FALSE,TRUE
 
-# no SQL/XML
-xfail flatql
 query
 select position('minOccurs="0"' in xmlserialize(content table_to_xmlschema('t', false, false, '') as varchar(9000))) > 0, position('nillable' in xmlserialize(content table_to_xmlschema('t', false, false, '') as varchar(9000))) > 0
 ----
@@ -454,15 +446,11 @@ create table t (id integer, "a b" varchar(10), n integer)
 statement ok
 insert into t values (1, 'x<y', null)
 
-# no SQL/XML
-xfail flatql
 query
 select position('<n xsi:nil="true"/>' in xmlserialize(content table_to_xml('t', true, false, '') as varchar(9000))) > 0, position('<id>1</id>' in xmlserialize(content table_to_xml('t', true, false, '') as varchar(9000))) > 0
 ----
 TRUE,TRUE
 
-# no SQL/XML
-xfail flatql
 query
 select position('nillable="true"' in xmlserialize(content table_to_xmlschema('t', true, false, '') as varchar(9000))) > 0
 ----
@@ -476,15 +464,11 @@ create table t (id integer, "a b" varchar(10), n integer)
 statement ok
 insert into t values (1, 'x<y', null)
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content table_to_xml('t', false, true, '') as varchar(9000))
 ----
 unistr('<t xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\u000a  <id>1</id>\u000a  <a_x0020_b>x&lt;y</a_x0020_b>\u000a</t>\u000a\u000a')
 
-# no SQL/XML
-xfail flatql
 query
 select position('<xsd:element name="row"' in xmlserialize(content table_to_xmlschema('t', false, true, '') as varchar(9000))) > 0
 ----
@@ -498,15 +482,11 @@ create table t (id integer, "a b" varchar(10), n integer)
 statement ok
 insert into t values (1, 'x<y', null)
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content table_to_xml('t', true, false, '') as varchar(9000))
 ----
 unistr('<t xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\u000a\u000a<row>\u000a  <id>1</id>\u000a  <a_x0020_b>x&lt;y</a_x0020_b>\u000a  <n xsi:nil="true"/>\u000a</row>\u000a\u000a</t>\u000a')
 
-# no SQL/XML
-xfail flatql
 query
 select position('maxOccurs="unbounded"' in xmlserialize(content table_to_xmlschema('t', false, false, '') as varchar(9000))) > 0
 ----
@@ -520,15 +500,11 @@ create table t (id integer, "a b" varchar(10), n integer)
 statement ok
 insert into t values (1, 'x<y', null)
 
-# no SQL/XML
-xfail flatql
 query
 select position('xmlns="http://x.y"' in xmlserialize(content table_to_xml('t', false, false, 'http://x.y') as varchar(9000))) > 0
 ----
 TRUE
 
-# no SQL/XML
-xfail flatql
 query
 select position('targetNamespace="http://x.y"' in xmlserialize(content table_to_xmlschema('t', false, false, 'http://x.y') as varchar(9000))) > 0, position('elementFormDefault="qualified"' in xmlserialize(content table_to_xmlschema('t', false, false, 'http://x.y') as varchar(9000))) > 0
 ----
@@ -542,8 +518,6 @@ create table t (id integer, "a b" varchar(10), n integer)
 statement ok
 insert into t values (1, 'x<y', null)
 
-# no SQL/XML
-xfail flatql
 query
 select position('<id>1</id>' in xmlserialize(content table_to_xml('t', false, false, '') as varchar(9000))) > 0, position('<a_x0020_b>x&lt;y</a_x0020_b>' in xmlserialize(content table_to_xml('t', false, false, '') as varchar(9000))) > 0
 ----
@@ -557,77 +531,67 @@ create table t (id integer, "a b" varchar(10), n integer)
 statement ok
 insert into t values (1, 'x<y', null)
 
-# no SQL/XML
-xfail flatql
 query
 select position('<xsd:element name="id" type="INTEGER"' in xmlserialize(content table_to_xmlschema('t', false, false, '') as varchar(9000))) > 0, position('<xsd:simpleType name="INTEGER">' in xmlserialize(content table_to_xmlschema('t', false, false, '') as varchar(9000))) > 0, position('<xsd:element name="t"' in xmlserialize(content table_to_xmlschema('t', false, false, '') as varchar(9000))) > 0
 ----
 TRUE,TRUE,TRUE
 
-# no SQL/XML
-xfail flatql
+# by hand: 9075-14, 9.5 GR 7 d (the greatest INTEGER, which is 2147483647 in PostgreSQL)
+skipif postgresql
 query
-select position('<xsd:maxInclusive value="2147483647"/>' in xmlserialize(content table_to_xmlschema('t', false, false, '') as varchar(9000))) > 0
+select position('<xsd:maxInclusive value="9007199254740991"/>' in xmlserialize(content table_to_xmlschema('t', false, false, '') as varchar(9000))) > 0
 ----
 TRUE
 
 feature X048
-# the mapping is no SQL syntax: PostgreSQL has functions for it, and a setting for the
-# encoding
-# no SQL/XML
-xfail flatql
+# the mapping is no SQL syntax: PostgreSQL has functions for it, whose encoding a setting tells
+# by hand: BLOB is not a type of PostgreSQL
+skipif postgresql
 statement ok
-set xmlbinary to base64
+create table b (x blob)
 
+# by hand: BLOB is not a type of PostgreSQL
+skipif postgresql
 statement ok
-create table b (x bytea)
+insert into b values (x'0110')
 
-# no SQL/XML
-xfail flatql
-statement ok
-insert into b values ('\x0110')
-
-# no SQL/XML
-xfail flatql
+# by hand: 9075-14, 9.10, 10.12; PostgreSQL has SET xmlbinary
+skipif postgresql
 query
-select position('<x>ARA=</x>' in xmlserialize(content table_to_xml('b', false, false, '') as varchar(9000))) > 0, position('<x>' in xmlserialize(content table_to_xml('b', false, false, '') as varchar(9000))) > 0
+with xmlbinary base64 select position('<x>ARA=</x>' in xmlserialize(content table_to_xml('b', false, false, '') as varchar(9000))) > 0
 ----
-TRUE,TRUE
+TRUE
 
-# no SQL/XML
-xfail flatql
+# by hand: 9075-14, 9.5, 10.12
+skipif postgresql
 query
-select position('base64Binary' in xmlserialize(content table_to_xmlschema('b', false, false, '') as varchar(9000))) > 0, position('hexBinary' in xmlserialize(content table_to_xmlschema('b', false, false, '') as varchar(9000))) > 0
+with xmlbinary base64 select position('base64Binary' in xmlserialize(content table_to_xmlschema('b', false, false, '') as varchar(9000))) > 0, position('hexBinary' in xmlserialize(content table_to_xmlschema('b', false, false, '') as varchar(9000))) > 0
 ----
 TRUE,FALSE
 
 feature X049
-# the mapping is no SQL syntax: PostgreSQL has functions for it, and a setting for the
-# encoding
-# no SQL/XML
-xfail flatql
+# the mapping is no SQL syntax: PostgreSQL has functions for it, whose encoding a setting tells
+# by hand: BLOB is not a type of PostgreSQL
+skipif postgresql
 statement ok
-set xmlbinary to hex
+create table b (x blob)
 
+# by hand: BLOB is not a type of PostgreSQL
+skipif postgresql
 statement ok
-create table b (x bytea)
+insert into b values (x'0110')
 
-# no SQL/XML
-xfail flatql
-statement ok
-insert into b values ('\x0110')
-
-# no SQL/XML
-xfail flatql
+# by hand: 9075-14, 9.10, 10.12; PostgreSQL has SET xmlbinary
+skipif postgresql
 query
-select position('<x>0110</x>' in xmlserialize(content table_to_xml('b', false, false, '') as varchar(9000))) > 0, position('<x>' in xmlserialize(content table_to_xml('b', false, false, '') as varchar(9000))) > 0
+with xmlbinary hex select position('<x>0110</x>' in xmlserialize(content table_to_xml('b', false, false, '') as varchar(9000))) > 0
 ----
-TRUE,TRUE
+TRUE
 
-# no SQL/XML
-xfail flatql
+# by hand: 9075-14, 9.5, 10.12
+skipif postgresql
 query
-select position('base64Binary' in xmlserialize(content table_to_xmlschema('b', false, false, '') as varchar(9000))) > 0, position('hexBinary' in xmlserialize(content table_to_xmlschema('b', false, false, '') as varchar(9000))) > 0
+with xmlbinary hex select position('base64Binary' in xmlserialize(content table_to_xmlschema('b', false, false, '') as varchar(9000))) > 0, position('hexBinary' in xmlserialize(content table_to_xmlschema('b', false, false, '') as varchar(9000))) > 0
 ----
 FALSE,TRUE
 
@@ -796,10 +760,11 @@ select position('<xsd:simpleType name="INTEGER">' in xmlserialize(content schema
 ----
 TRUE,TRUE
 
-# no SQL/XML
+# by hand: 9075-14, 9.5 GR 7 d (the greatest INTEGER, which is 2147483647 in PostgreSQL)
+skipif postgresql
 xfail flatql
 query
-select position('<xsd:maxInclusive value="2147483647"/>' in xmlserialize(content schema_to_xmlschema('s', false, false, '') as varchar(9000))) > 0
+select position('<xsd:maxInclusive value="9007199254740991"/>' in xmlserialize(content schema_to_xmlschema('s', false, false, '') as varchar(9000))) > 0
 ----
 TRUE
 

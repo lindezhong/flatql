@@ -700,6 +700,28 @@ function M.xmltable(from, fs, convs, cx)
   end
 end
 
+-- table_to_xml() and the others: they read the database as it is when they run.
+for name, d in pairs(require("flatql.xmltables").FUNCTIONS) do
+  M[name] = {
+    name = name,
+    nargs = d.nargs,
+    trusted = true,
+    affinity = "xml",
+    plan = function(e, _, cx)
+      return { hex = e.opts.hex, session = cx.session }
+    end,
+    fn = function(ctx, ...)
+      local args = { ... }
+      for i = 1, d.nargs do
+        if args[i] == NULL then
+          return NULL
+        end
+      end
+      return values.of_text(d.fn(ctx.opts.session, args, ctx.opts.hex))
+    end,
+  }
+end
+
 -- x IS [NOT] CONTENT (8.2)
 M.is_content = {
   name = "is content",

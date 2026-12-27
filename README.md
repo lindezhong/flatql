@@ -63,6 +63,7 @@ SQLite lacks) over text files.
 | The simplified accessor of JSON columns: `t.doc.lines[0].qty.integer()` | 0.13.0 |
 | `JSON_TABLE`, with `NESTED PATH` and `PLAN` | 0.13.0 |
 | `XMLTABLE('/a/b' PASSING BY REF x COLUMNS n INTEGER PATH '@n', ...)` | 0.13.0 |
+| Tables and queries as XML and XML Schema: `table_to_xml`, `query_to_xmlschema`, `cursor_to_xml`, ... | 0.13.0 |
 | Datetime templates: `CAST('02.01.2024' AS DATE FORMAT 'DD.MM.YYYY')`, and back to text | 0.13.0 |
 | Foreign keys (`ON DELETE` / `ON UPDATE` actions, deferred; checked by default) | 0.6.0 |
 | Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions') | 0.6.0 |

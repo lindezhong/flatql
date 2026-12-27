@@ -639,16 +639,16 @@ X035	XMLAgg: ORDER BY option	yes
 X036	XMLComment	yes	
 X037	XMLPI	yes	
 X038	XMLText	yes	
-X040	Basic table mapping	no	no SQL/XML
-X041	Basic table mapping: null absent	no	no SQL/XML
-X042	Basic table mapping: null as nil	no	no SQL/XML
-X043	Basic table mapping: table as forest	no	no SQL/XML
-X044	Basic table mapping: table as element	no	no SQL/XML
-X045	Basic table mapping: with target namespace	no	no SQL/XML
-X046	Basic table mapping: data mapping	no	no SQL/XML
-X047	Basic table mapping: metadata mapping	no	no SQL/XML
-X048	Basic table mapping: base64 encoding of binary strings	no	no SQL/XML
-X049	Basic table mapping: hex encoding of binary strings	no	no SQL/XML
+X040	Basic table mapping	yes	
+X041	Basic table mapping: null absent	yes	
+X042	Basic table mapping: null as nil	yes	
+X043	Basic table mapping: table as forest	yes	
+X044	Basic table mapping: table as element	yes	
+X045	Basic table mapping: with target namespace	yes	
+X046	Basic table mapping: data mapping	yes	
+X047	Basic table mapping: metadata mapping	yes	
+X048	Basic table mapping: base64 encoding of binary strings	yes	
+X049	Basic table mapping: hex encoding of binary strings	yes	
 X050	Advanced table mapping	no	no SQL/XML
 X051	Advanced table mapping: null absent	no	no SQL/XML
 X052	Advanced table mapping: null as nil	no	no SQL/XML

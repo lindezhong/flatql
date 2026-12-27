@@ -606,7 +606,7 @@ end)
 -- SQL/JSON's (sqljson.lua) and SQL/XML's (sqlxml.lua), loaded at their first use.
 setmetatable(M, {
   __index = function(_, k)
-    local xml = k:find("^xml") or k == "is_document" or k == "is_content"
+    local xml = k:find("^xml") or k:find("_to_xml") or k == "is_document" or k == "is_content"
     return require(xml and "flatql.sqlxml" or "flatql.sqljson")[k]
   end,
 })

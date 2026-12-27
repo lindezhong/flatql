@@ -84,8 +84,9 @@ M.outer = outer
 ---does it (PostgreSQL's INDENT).
 ---@param nodes table[]
 ---@param indent boolean?
+---@param default string? the default namespace where the text goes
 ---@return string
-function M.write(nodes, indent)
+function M.write(nodes, indent, default)
   local out, n = {}, 0
   local function put(s)
     n = n + 1
@@ -93,7 +94,7 @@ function M.write(nodes, indent)
   end
   local element
   -- The namespaces declared where the writer is: prefix, "" for the default one, to URI.
-  local scope = { xml = "" }
+  local scope = { xml = "", [""] = default }
 
   local function undo(before)
     for k = #before, 1, -1 do

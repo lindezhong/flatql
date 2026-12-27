@@ -258,6 +258,9 @@ function describe(session, m)
     or by_key(overload.of_column(session, m))
 end
 
+---What a column of a plan's last is: { declared } or { distinct = Catalog:domain's }.
+M.describe = describe
+
 -- The session's name of the database a distinct type is in: an attached one is main in its unit.
 local function home_of(session, dom)
   local dbs = session.dbs
@@ -268,6 +271,8 @@ local function home_of(session, dom)
   end
   return dom.schema
 end
+
+M.home_of = home_of
 
 -- The items of a type: one, and with nesting those subordinate to it, of its element or of its
 -- fields in their order, one LEVEL further.

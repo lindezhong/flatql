@@ -2393,6 +2393,59 @@ SELECT id, XMLQUERY('for $i in /order/item order by $i return <i p="{$i/@price}"
   -- 1
   ```
 
+#### Tables as XML
+
+```sql
+CREATE TABLE city (id INTEGER PRIMARY KEY, name VARCHAR(9), pop INTEGER);
+INSERT INTO city VALUES (1, 'Rome', 28), (2, 'Oslo', NULL);
+SELECT table_to_xml('city', TRUE, FALSE, '');
+-- <city xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+--
+-- <row>
+--   <id>1</id>
+--   <name>Rome</name>
+--   <pop>28</pop>
+-- </row>
+--
+-- <row>
+--   <id>2</id>
+--   <name>Oslo</name>
+--   <pop xsi:nil="true"/>
+-- </row>
+--
+-- </city>
+SELECT query_to_xml('SELECT name FROM city WHERE id = 1', FALSE, TRUE, 'http://x.y');
+-- <row xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://x.y">
+--   <name>Rome</name>
+-- </row>
+```
+
+The standard has rules for this mapping and no syntax; the functions are PostgreSQL's.
+
+| Function | Gives |
+|---|---|
+| `table_to_xml(table, nulls, tableforest, targetns)` | the rows of a table or view, its name a text as SQL writes it: `'main.city'`, `'"a b"'` |
+| `query_to_xml(query, nulls, tableforest, targetns)` | the rows of a `SELECT`, which sees the tables, not the statement around it, and has no parameters |
+| `cursor_to_xml(cursor, count, nulls, tableforest, targetns)` | the next `count` rows of an open cursor |
+| `table_to_xmlschema`, `query_to_xmlschema`, `cursor_to_xmlschema` `(x, nulls, tableforest, targetns)` | the XML Schema of that |
+| `table_to_xml_and_xmlschema`, `query_to_xml_and_xmlschema` `(x, nulls, tableforest, targetns)` | both, the data naming the schema as `#` |
+
+- `nulls`: a NULL is an element with `xsi:nil="true"`, else no element. `tableforest`: each row is
+  an element named after the table (a query's `row`), else all are `<row>` in one (a query's
+  `table`).
+  `targetns`: the namespace of the elements, `''` for none. A NULL argument gives NULL.
+- Values are written as in [`XMLELEMENT`](#xml-of-rows-and-values), and so are names, their `:` and
+  all escaped. `WITH XMLBINARY HEX` around the call is for its binary strings and their type.
+  An array's, a multiset's elements are `<element>`, a NULL among them always `xsi:nil`; a row's are
+  its fields.
+- The schema has the types with their lengths, as the standard says: `VARCHAR_9`, `NUMERIC_5_2`,
+  `TIMESTAMP_WTZ_3`, `Array_3.INTEGER`, `Domain.flatql.main.pos`, `UDT.flatql.main.usd`. An
+  `INTEGER` is an `xsd:long` up to 9007199254740991, what the column can have. PostgreSQL's
+  schemas have no lengths and no `NOT NULL`, and with a `targetns` they do not find their own types.
+- Columns of structured types, of references, of `XML(SEQUENCE)`, and of collections or rows with
+  one, have no mapping: they are left out, with the warning event `column cannot be mapped to XML`
+  (`01010`).
+
 ### Dates and times
 
 ```sql
@@ -4118,8 +4171,9 @@ CALL close_all(3, NULL, NULL);   -- closed_now | state: 2 | 00000
 - **A condition's items** follow `CONDITION n`: `RETURNED_SQLSTATE`, `MESSAGE_TEXT` (its
   length in characters `MESSAGE_LENGTH`, in bytes `MESSAGE_OCTET_LENGTH`), `CONDITION_NUMBER`,
   `CLASS_ORIGIN`, `SUBCLASS_ORIGIN`. A statement that wrote or gave no row has `02000`, no
-  data; then come its warnings, `01000` ([Flagging](#flagging)'s) or `01005` (a
-  [descriptor area](#descriptor-areas) too small), whose `ROUTINE_CATALOG`,
+  data; then come its warnings, `01000` ([Flagging](#flagging)'s), `01005` (a
+  [descriptor area](#descriptor-areas) too small) or `01010` (a column without a
+  [mapping to XML](#tables-as-xml)), whose `ROUTINE_CATALOG`,
   `ROUTINE_SCHEMA`, `ROUTINE_NAME` and `SPECIFIC_NAME` are the procedure that raised them;
   without either there is one, `00000`. An n (a number or a parameter) there is no condition
   for is an error, `invalid condition number` (SQLSTATE `35000`).

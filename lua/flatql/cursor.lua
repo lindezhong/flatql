@@ -120,6 +120,14 @@ local function get(session, name)
   return c
 end
 
+---The plan of an open cursor's query.
+---@param session table
+---@param name string
+---@return table
+function M.result(session, name)
+  return get(session, name).plan
+end
+
 -- A cursor closes; its declaration stays.
 local function close(c)
   c.rows, c.base, c.held = nil, nil, nil
