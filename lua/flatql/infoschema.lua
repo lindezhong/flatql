@@ -2021,7 +2021,7 @@ local function each_routine(cx, fn)
       session.routine_body = require("flatql.routine").scope(session, row[2], s, function()
         return NULL
       end)
-      for _, st in ipairs(s.body) do
+      for _, st in ipairs(require("flatql.routine").statements(s)) do
         if st.kind == "return" then
           st = { kind = "select", columns = { { expr = st.expr } } }
         end

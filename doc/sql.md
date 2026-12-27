@@ -183,6 +183,8 @@ GET [CURRENT] DIAGNOSTICS param = item, ... | CONDITION n param = item, ...
   | param = ALL [STATEMENT | CONDITION [n]]                    -- in a procedure's body
 DECLARE name, ... type [DEFAULT expr]             -- a variable, at the start of BEGIN ATOMIC
 SET name = expr | SET name[i] = expr              -- a variable or parameter, in a body
+IF expr THEN stmt; ... [ELSEIF expr THEN stmt; ...] [ELSE stmt; ...] END IF   -- in a body
+WHILE expr DO stmt; ... END WHILE                                             -- in a body
 
 DECLARE name [SENSITIVE | ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR
   [WITH HOLD | WITHOUT HOLD] [WITH RETURN | WITHOUT RETURN]
@@ -4190,6 +4192,44 @@ CREATE PROCEDURE order_stats (cust integer, OUT total real, OUT share real)
 - `FETCH ... INTO`, `EXECUTE ... INTO`, `GET DIAGNOSTICS` and `GET DESCRIPTOR` take variables too.
 - Not taken: `SET (a, b) = ...`, `SET` of a row's field or an attribute, `DECLARE` in a function's
   body or a trigger's.
+
+### IF and WHILE
+
+In a procedure's body, with or without `BEGIN ATOMIC` (SQL/PSM's 14.7 and 14.11; PostgreSQL has them
+in PL/pgSQL with `LOOP` for `DO`, SQLite not at all):
+
+```sql
+CREATE PROCEDURE ship_until (budget real, OUT shipped integer)
+  BEGIN ATOMIC
+    DECLARE state char(5) DEFAULT '00000';
+    DECLARE next_id, n integer DEFAULT 0;
+    DECLARE cost, spent real DEFAULT 0;
+    DECLARE c CURSOR FOR SELECT id, amount FROM orders WHERE closed IS NULL ORDER BY due, id;
+    FETCH c INTO next_id, cost;
+    GET DIAGNOSTICS CONDITION 1 state = RETURNED_SQLSTATE;
+    WHILE state = '00000' DO
+      IF spent + cost <= budget THEN
+        UPDATE orders SET closed = CURRENT_TIMESTAMP WHERE id = next_id;
+        SET spent = spent + cost;
+        SET n = n + 1;
+      END IF;
+      FETCH c INTO next_id, cost;
+      GET DIAGNOSTICS CONDITION 1 state = RETURNED_SQLSTATE;
+    END WHILE;
+    SET shipped = n;
+  END;
+```
+
+- A condition that is `NULL` counts as false. `IF`s and `WHILE`s nest; variables are declared at
+  the start of the body only.
+- The queries, assignments and conditions of a loop are planned once, not at each turn, until the
+  schema changes.
+- An `IF`, a `WHILE` and each turn of it empty the [diagnostics](#get-diagnostics) (the standard's
+  rule; PL/pgSQL keeps them): read what a statement did right after it, into a variable.
+- The rows of a query in an `IF` or a `WHILE` are not a procedure's `OUT` values, even when it
+  is the last statement.
+- Nothing stops a loop whose condition stays true. Not taken: `LOOP`, `REPEAT`, `FOR`, `CASE` as a
+  statement, `LEAVE`, `ITERATE`, labels, handlers.
 
 ### Overloading
 

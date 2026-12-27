@@ -58,6 +58,34 @@ local function idchar(c)
     )
 end
 
+-- A procedure's body that is an IF or a WHILE without BEGIN ATOMIC: its semicolons end nothing up
+-- to its END IF or END WHILE. word: each word (in lower case) and other character of the statement
+-- after CREATE PROCEDURE; gives whether it is within one.
+local STATEMENT = { drop = true, alter = true, create = true } -- (their IF [NOT] EXISTS)
+local STARTS = { [";"] = true, ["then"] = true, ["else"] = true, ["do"] = true }
+local function control()
+  local depth, parens, before, other = 0, 0, "", false
+  return function(word)
+    if word == "(" then
+      parens = parens + 1
+    elseif word == ")" then
+      parens = parens - 1
+    elseif parens > 0 then
+      return depth > 0
+    elseif word == "if" or word == "while" then
+      if before == "end" and depth > 0 then
+        depth = depth - 1
+      elseif depth == 0 and not other or STARTS[before] then
+        depth, other = depth + 1, true
+      end
+    elseif STATEMENT[word] then
+      other = true
+    end
+    before = word
+    return depth > 0
+  end
+end
+
 ---Whether sql is one or more complete statements: it ends with a semicolon that is not in
 ---a string, an identifier or a comment (nor inside a trigger's body).
 ---@param sql string
@@ -65,9 +93,11 @@ end
 function M.complete(sql)
   local state, i, n = 0, 1, #sql
   local routine, depth = false, 0 -- in a routine's body, the bodies within it (T651)
+  local step, within -- control's, in state 8
   while i <= n do
     local c = byte(sql, i)
     local token
+    local word = sub(sql, i, i)
     if c == 59 then -- ;
       token = SEMI
     elseif c == 32 or c == 13 or c == 9 or c == 10 or c == 12 then
@@ -96,7 +126,8 @@ function M.complete(sql)
       while idchar(byte(sql, j + 1)) do
         j = j + 1
       end
-      token = WORDS[sub(sql, i, j):lower()] or OTHER
+      word = sub(sql, i, j):lower()
+      token = WORDS[word] or OTHER
       i = j
     else
       token = OTHER
@@ -106,7 +137,13 @@ function M.complete(sql)
     elseif state == 5 and token == BEGIN and routine then
       depth = depth + 1
     end
-    state = TRANS[state][token]
+    if state == 8 and token ~= WS then
+      step = step or control()
+      within = step(word)
+    elseif state ~= 8 then
+      step, within = nil, false
+    end
+    state = within and 8 or TRANS[state][token]
     if state == 1 and depth > 0 then
       state, depth = 6, depth - 1 -- END; of one within
     elseif state == 1 then

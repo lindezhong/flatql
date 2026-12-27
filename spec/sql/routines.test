@@ -580,7 +580,7 @@ onlyif flatql
 statement error
 create procedure bad (out x int) insert into uno values (1, 'a')
 ----
-a procedure with OUT or INOUT parameters ends with a query (or RETURNING, or GET DIAGNOSTICS) of their values
+a procedure with OUT or INOUT parameters ends with a query (or RETURNING) of their values, or assigns them (SET, GET DIAGNOSTICS)
 
 onlyif flatql
 statement error
@@ -872,7 +872,7 @@ onlyif flatql
 statement error
 create procedure nu (out s int) begin atomic insert into n values (1, 1); end
 ----
-a procedure with OUT or INOUT parameters ends with a query (or RETURNING, or GET DIAGNOSTICS) of their values
+a procedure with OUT or INOUT parameters ends with a query (or RETURNING) of their values, or assigns them (SET, GET DIAGNOSTICS)
 
 onlyif flatql
 statement ok

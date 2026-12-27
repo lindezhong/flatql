@@ -474,12 +474,14 @@
   (select (column 1)))
 -- CREATE PROCEDURE p (OUT a int) BEGIN ATOMIC DECLARE b, c int DEFAULT 2; DECLARE d int ARRAY; SET b = c + 1; SET d[b] = 3; SET p.a = b; END
 (create-procedure p (out a int)
-  (declare b int default 2)
-  (declare c int default 2)
+  (declare b int, c int default 2)
   (declare d int ARRAY)
   (set b (+ (col c) 1))
   (set d[(col b)] 3)
   (set p.a (col b)))
+-- CREATE PROCEDURE p () BEGIN ATOMIC WHILE a < 3 DO SET a = a + 1; IF a = 2 THEN SELECT 1; ELSEIF b THEN SELECT 2; SELECT 3; ELSE CALL p(); END IF; END WHILE; END
+(create-procedure p ()
+  (while (< (col a) 3) (set a (+ (col a) 1)) (if ((= (col a) 2) (select (column 1))) ((col b) (select (column 2)) (select (column 3))) (else (call p )))))
 -- CREATE PROCEDURE p (OUT a int, OUT b text) BEGIN ATOMIC GET DIAGNOSTICS a = NUMBER, p.b = MORE; GET CURRENT DIAGNOSTICS CONDITION 1 b = MESSAGE_TEXT; GET DIAGNOSTICS b = ALL; GET DIAGNOSTICS b = ALL STATEMENT; GET DIAGNOSTICS b = ALL CONDITION; GET DIAGNOSTICS b = ALL CONDITION a; END
 (create-procedure p (out a int, out b text)
   (get-diagnostics (a NUMBER) (p.b MORE))

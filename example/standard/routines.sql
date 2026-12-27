@@ -63,6 +63,26 @@ SELECT * FROM report;
 -- customer | total | checked
 -- ben      | 30.0  | false
 
+-- Variables, SET, WHILE and IF: how many years until an amount has doubled.
+CREATE PROCEDURE doubled (rate REAL, OUT years INTEGER, OUT slow BOOLEAN)
+  BEGIN ATOMIC
+    DECLARE amount REAL DEFAULT 1;
+    DECLARE n INTEGER DEFAULT 0;
+    WHILE amount < 2 DO
+      SET amount = amount * (1 + rate);
+      SET n = n + 1;
+    END WHILE;
+    SET years = n;
+    IF n > 20 THEN SET slow = TRUE; ELSE SET slow = FALSE; END IF;
+  END;
+
+CALL doubled(0.05, NULL, NULL);
+-- years | slow
+-- 15    | false
+CALL doubled(0.02, NULL, NULL);
+-- years | slow
+-- 36    | true
+
 -- A function that returns a table, called in FROM, for each row of the table before it.
 CREATE FUNCTION orders_over (least REAL) RETURNS TABLE (who TEXT, total REAL)
   RETURN TABLE (SELECT customer, total FROM orders WHERE total > least);

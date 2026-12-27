@@ -338,3 +338,225 @@ create trigger tr after insert on u for each row call f(1)
 onlyif flatql
 statement ok
 insert into u values (1)
+
+# IF and WHILE (ISO/IEC 9075-4 14.7, 14.11)
+onlyif flatql
+statement ok
+drop table if exists t cascade
+
+onlyif flatql
+statement ok
+drop table if exists u cascade
+
+onlyif flatql
+statement ok
+create table t(a integer, b text)
+
+onlyif flatql
+statement ok
+create procedure fill(n integer) begin atomic declare i integer default 0; while i < n do set i = i + 1; if i % 15 = 0 then insert into t values (i, 'fizzbuzz'); elseif i % 5 = 0 then insert into t values (i, 'buzz'); else insert into t values (i, null); end if; end while; end
+
+onlyif flatql
+statement ok
+call fill(16)
+
+onlyif flatql
+query
+select a, b from t where b is not null
+----
+5,'buzz'
+10,'buzz'
+15,'fizzbuzz'
+
+onlyif flatql
+statement ok
+create procedure walk(out s integer, out k integer) begin atomic declare v integer; declare st char(5) default '00000'; declare sm, n integer default 0; declare c cursor for select a from t order by a; fetch c into v; get diagnostics condition 1 st = returned_sqlstate; while st = '00000' do set sm = sm + v; set n = n + 1; fetch c into v; get diagnostics condition 1 st = returned_sqlstate; end while; close c; set s = sm; set k = n; end
+
+onlyif flatql
+query
+call walk(null, null)
+----
+136,16
+
+onlyif flatql
+statement ok
+create procedure one(inout n integer) if n > 3 then set n = 100; end if
+
+onlyif flatql
+query
+call one(4)
+----
+100
+
+onlyif flatql
+query
+call one(2)
+----
+2
+
+onlyif flatql
+query
+call one(null)
+----
+NULL
+
+onlyif flatql
+statement ok
+create procedure wh(inout n integer) while n < 50 do set n = n * 2; end while
+
+onlyif flatql
+query
+call wh(3)
+----
+96
+
+onlyif flatql
+statement error
+create procedure lastrows(out r integer) begin atomic if true then select 1; end if; end
+----
+a procedure with OUT or INOUT parameters ends with a query (or RETURNING) of their values, or assigns them (SET, GET DIAGNOSTICS)
+
+onlyif flatql
+statement error
+create procedure bad() begin atomic if 1 then return 3; end if; end
+----
+RETURN is not allowed in a procedure's body
+
+onlyif flatql
+statement error
+create procedure bad() begin atomic while true do commit; end while; end
+----
+COMMIT is not allowed in a procedure's body
+
+onlyif flatql
+statement error
+create procedure bad() begin atomic if true then select 1; end; end
+----
+near ";": syntax error
+
+onlyif flatql
+statement error
+create procedure bad() begin atomic if true then select 1; end while; end
+----
+near "while": syntax error
+
+onlyif flatql
+statement error
+create procedure bad() begin atomic if true then declare x integer; end if; end
+----
+near "integer": syntax error
+
+onlyif flatql
+statement error
+create function bad() returns integer begin atomic if true then select 1; end if; return 1; end
+----
+near "if": syntax error
+
+onlyif flatql
+statement ok
+alter table t rename column a to n
+
+onlyif flatql
+query
+select routine_definition from information_schema.routines where routine_name in ('cnt', 'walk', 'fill')
+----
+'begin atomic declare i integer default 0; while i < fill.n do set i = i + 1; if i % 15 = 0 then insert into t values (i, ''fizzbuzz''); elseif i % 5 = 0 then insert into t values (i, ''buzz''); else insert into t values (i, null); end if; end while; end'
+'begin atomic declare v integer; declare st char(5) default ''00000''; declare sm, n integer default 0; declare c cursor for select n from t order by n; fetch c into v; get diagnostics condition 1 st = returned_sqlstate; while st = ''00000'' do set sm = sm + v; set n = walk.n + 1; fetch c into v; get diagnostics condition 1 st = returned_sqlstate; end while; close c; set s = sm; set k = walk.n; end'
+
+onlyif flatql
+statement ok
+create function g(x integer) returns integer return x + 1
+
+onlyif flatql
+statement ok
+create procedure useg() begin atomic while g(1) > 5 do select 1; end while; end
+
+onlyif flatql
+statement error
+drop function g
+----
+cannot drop function g because other objects depend on it
+
+onlyif flatql
+query
+select column_name, table_name from information_schema.routine_column_usage where routine_name = 'walk'
+----
+'n','t'
+
+onlyif flatql
+statement error
+drop table t
+----
+cannot drop table t because other objects depend on it
+
+onlyif flatql
+statement ok
+create procedure sel(out r integer) begin atomic declare i integer default 0; declare q integer default 0; while i < 5 do set i = i + 1; select i; update t set b = i where n = i; set q = q + (select n from t where n = i limit 1); end while; set r = q; end
+
+onlyif flatql
+query
+call sel(null)
+----
+15
+
+onlyif flatql
+query
+select n, b from t where n between 1 and 6 limit 6
+----
+1,'1'
+2,'2'
+3,'3'
+4,'4'
+5,'5'
+6,NULL
+
+# a count that changes in the loop
+onlyif flatql
+statement ok
+create procedure cnt(out r integer) begin atomic declare c integer; set c = (select count(*) from t); while c < 20 do insert into t values (0, 'x'); set c = (select count(*) from t); end while; set r = c; end
+
+onlyif flatql
+query
+call cnt(null)
+----
+20
+
+onlyif flatql
+statement ok
+drop table t cascade
+
+# the diagnostics area is emptied by IF and WHILE (9075-2 13.4 GR 5)
+onlyif flatql
+statement ok
+create table t(a integer)
+
+onlyif flatql
+statement ok
+create procedure dg(out a integer, out b varchar(20), out c integer) begin atomic insert into t values (1), (2); if true then get diagnostics a = row_count; end if; get diagnostics b = command_function; insert into t values (1), (2); get diagnostics c = row_count; end
+
+onlyif flatql
+query
+call dg(null, null, null)
+----
+0,'IF',2
+
+onlyif flatql
+statement ok
+create procedure de(out a varchar(5)) begin atomic if true then get diagnostics condition 1 a = returned_sqlstate; end if; end
+
+onlyif flatql
+statement error
+call de(null)
+----
+invalid condition number
+
+# a statement kept from turn to turn: its warnings, too
+onlyif flatql
+statement ok
+create procedure wn(out n integer) begin atomic declare i integer default 0; while i < 3 do set i = i + 1; select cast('abc' as varchar(2)); end while; get diagnostics n = number; end
+
+onlyif flatql
+query
+call wn(null)
+----
+1

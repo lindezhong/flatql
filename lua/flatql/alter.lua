@@ -244,6 +244,9 @@ function plan_step(session, st)
       planner.compile(e, cx)
     end
     return
+  elseif st.kind == "condition" then
+    planner.compile(st.expr, planner.context(session, nil, null_param))
+    return
   elseif st.kind == "set_variable" or st.kind == "declare_variable" then
     local cx = planner.context(session, nil, null_param)
     for _, a in ipairs(require("flatql.routine").assignments(session.routine_body, st)) do
@@ -558,7 +561,9 @@ M.plan_step = plan_step
 -- What a routine's statement gives to its result or its parameters, as it is stored: the casts
 -- that convert it are noted by the statement (usercast.lua). cursors: the plans of the body's.
 local function note_results(session, x, s, k, plan, cursors)
-  local st = s.body[k]
+  local list = require("flatql.routine").statements(s)
+  local st = list[k]
+  local final = st == s.body[#s.body]
   local function pass(p, m)
     pcall(distinct.pass, session, p, x.db, m, st)
   end
@@ -574,14 +579,14 @@ local function note_results(session, x, s, k, plan, cursors)
       end
     end
   end
-  if st.returning and st.table and k == #s.body then
+  if st.returning and st.table and final then
     local ok, schema, def = pcall(session.dbs.find, session.dbs, st.schema, st.table)
     if ok then
       ok, plan = pcall(planner.returning, session, st.returning, def, schema, nil, null_param)
       plan = ok and plan or nil
     end
   end
-  if k < #s.body or not plan then
+  if not (final and plan) then
     return
   elseif s.returns_table then
     for i, c in ipairs(s.returns_table) do
@@ -628,7 +633,7 @@ local function plan_routine(session, x, s, done)
       end
     end
   end
-  for k, st in ipairs(s.body) do
+  for k, st in ipairs(require("flatql.routine").statements(s)) do
     if st.kind == "return" then
       st = { kind = "select", columns = { { expr = st.expr } } }
     end
@@ -723,7 +728,7 @@ function M.plan_object(session, x, tree)
       plan_tree(session, o, nil, tree.select)
     elseif x.kind == "routine" then
       steps.fixed = 0
-      for k, st in ipairs(tree.body) do
+      for k, st in ipairs(require("flatql.routine").statements(tree)) do
         if st.kind:find("^create_") or st.kind:find("^alter_") or st.kind:find("^drop_") then
           break
         end

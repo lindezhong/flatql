@@ -42,6 +42,34 @@ function M.locals(s)
   return s.locals
 end
 
+---The statements of a routine's body in the order they are written, those of an IF or a WHILE
+---after its condition ({ kind = "condition", expr }) instead of it (parsepsm.lua).
+---@param s table its statement
+---@return table[]
+function M.statements(s)
+  if not s.flat then
+    s.flat = {}
+    local function walk(body)
+      for _, st in ipairs(body or {}) do
+        if st.kind == "if" then
+          for _, c in ipairs(st.cases) do
+            s.flat[#s.flat + 1] = c.cond
+            walk(c.body)
+          end
+          walk(st.otherwise)
+        elseif st.kind == "while" then
+          s.flat[#s.flat + 1] = st.cond
+          walk(st.body)
+        else
+          s.flat[#s.flat + 1] = st
+        end
+      end
+    end
+    walk(s.body)
+  end
+  return s.flat
+end
+
 -- A routine's statement, parsed once per row and database name. Its body (and parameters'
 -- defaults) names the tables and routines of its database, as a view's query does (schema:
 -- the name it is found by); a temp one's, of the current database.
@@ -282,6 +310,7 @@ M.params_json = params_json
 -- What a procedure's body may run (PostgreSQL's BEGIN ATOMIC): writes, queries (their
 -- rows dropped), CALL; and GET DIAGNOSTICS and cursors (its own: cursor.lua).
 local IN_PROCEDURE = {
+  condition = true, -- (an IF's, a WHILE's: M.statements)
   declare_variable = true,
   set_variable = true,
   insert = true,
@@ -415,7 +444,7 @@ local function check_body(s)
   local body = s.body
   if s.routine == "procedure" then
     local assigned, locals = false, M.locals(s)
-    for _, st in ipairs(body) do
+    for _, st in ipairs(M.statements(s)) do
       assigned = assigned or assigns(st)
       local what = st.kind:gsub("_", " "):upper()
       if SCHEMA_STATEMENTS[st.kind] then
@@ -438,8 +467,8 @@ local function check_body(s)
     if outputs(s.params) > 0 and not (last and (assigned or gives_rows(last))) then
       E.raise(
         "ERROR",
-        "a procedure with OUT or INOUT parameters ends with a query (or RETURNING, or "
-          .. "GET DIAGNOSTICS) of their values"
+        "a procedure with OUT or INOUT parameters ends with a query (or RETURNING) of their "
+          .. "values, or assigns them (SET, GET DIAGNOSTICS)"
       )
     end
     if s.savepoint_level == "new" and s.data_access and s.data_access ~= "MODIFIES SQL DATA" then
@@ -1576,9 +1605,10 @@ function M.run(session, s, param, exec)
   session.body_cursors = { list = {}, up = cursors }
   local runs = session.runs
   local new_level = entry.s.savepoint_level == "new"
+  local compiled = entry.compiled
   local block = entry.s.atomic or entry.s.text_body ~= nil
   local savepoints = M.savepoints.enter(session, new_level, block)
-  for _, x in ipairs(entry.s.body) do
+  local function run(x)
     session.runs = {} -- a run of its own (planner rows_of), as a trigger's statement
     if x.kind == "get_diagnostics" then
       diagnostics.get(session, x, entry.name, locals, vals)
@@ -1607,12 +1637,57 @@ function M.run(session, s, param, exec)
       elseif SCHEMA_STATEMENTS[x.kind] then
         res = run_schema(session, x, exec)
       else
-        res = exec(x)
+        compiled[x] = compiled[x] or {}
+        res = exec(x, nil, compiled[x])
       end
       last = gives_rows(x) and res or nil
+      if session.diagnostics.warnings[1] then
+        compiled[x] = nil -- (a warning may be of its planning: again the next time)
+      end
       diagnostics.done(session, x, res, prepared or res.prepared, cursor.is_dynamic(session, x))
     end
   end
+  local list
+  local function holds(cond)
+    session.runs = {}
+    local f = compiled[cond]
+    if not f then
+      f = planner.compile(cond.expr, planner.context(session, nil, null_param)).f
+      compiled[cond] = f
+    end
+    return T.truth(f(nil)) == true
+  end
+  local function control(x)
+    diagnostics.emptied(session)
+    if x.kind == "while" then
+      while holds(x.cond) do
+        diagnostics.emptied(session)
+        list(x.body)
+      end
+    else
+      local body = x.otherwise
+      for _, c in ipairs(x.cases) do
+        if holds(c.cond) then
+          body = c.body
+          break
+        end
+      end
+      list(body or {})
+    end
+    last = nil -- (its rows are none of the body's last statement)
+    diagnostics.begin(session)
+    diagnostics.done(session, x, { changes = 0 })
+  end
+  function list(body)
+    for _, x in ipairs(body) do
+      if x.kind == "if" or x.kind == "while" then
+        control(x)
+      else
+        run(x)
+      end
+    end
+  end
+  list(entry.s.body)
   local max = entry.s.result_sets or 0
   local sets, more = cursor.returned(session, max)
   if savepoints then

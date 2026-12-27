@@ -54,6 +54,8 @@ local COMMANDS = {
   merge = { "MERGE", 128 },
   select = { "SELECT", 21 },
   set_variable = { "ASSIGNMENT", 5 },
+  ["if"] = { "IF", 88 },
+  ["while"] = { "WHILE", 97 },
   call = { "CALL", 7 },
   open_cursor = { "OPEN", 53 },
   fetch = { "FETCH", 45 },
@@ -171,6 +173,15 @@ end
 ---@param session table
 function M.begin(session)
   session.diagnostics.warnings = {}
+end
+
+---An IF or a WHILE starts, or a turn of one: what ran before it is no longer known (9075-2 13.4
+---GR 5; PostgreSQL's keep it).
+---@param session table
+function M.emptied(session)
+  local area = session.diagnostics
+  M.begin(session)
+  area.command, area.dynamic, area.rows, area.conditions, area.more = nil, nil, 0, {}, false
 end
 
 ---It has ended, successfully.

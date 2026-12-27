@@ -5984,7 +5984,8 @@ function M.parse(sql, file, dynamic)
           )
         end
 
-        -- Variables and SET (parsepsm.lua), made at the first use.
+        -- Variables, SET, IF and WHILE (parsepsm.lua), made at the first use.
+        local statements_until
         local function psm()
           built.psm = built.psm
             or require("flatql.parsepsm").new({
@@ -5994,10 +5995,15 @@ function M.parse(sql, file, dynamic)
               is_op = is_op,
               is_name = is_name,
               accept_kw = accept_kw,
+              expect_kw = expect_kw,
+              expect_word = expect_word,
               expect_op = expect_op,
               fail_at = fail_at,
               name = name,
               parse_expr = parse_expr,
+              statements = function(ends)
+                return statements_until({}, { routine = "procedure" }, ends)
+              end,
               target = later_parsers("dynamic").target,
               data_type = function()
                 return type_of(
@@ -6016,8 +6022,31 @@ function M.parse(sql, file, dynamic)
 
         -- A statement of a procedure's body.
         local function body_statement(s)
-          return s.routine == "procedure" and is_kw("SET") and psm().statement()
+          return s.routine == "procedure"
+              and (is_kw("SET") or is_kw("IF") or is_word("WHILE"))
+              and psm().statement()
             or parse_statement()
+        end
+
+        -- The statements of a list, each with its semicolon, up to what ends it, into body.
+        function statements_until(body, s, ends)
+          while not ends() do
+            local u = peek()
+            local st
+            if accept_word("RETURN") then
+              st = returned(u)
+            else
+              st = body_statement(s)
+              if not st then
+                syntax(u)
+              end
+            end
+            ---@cast st table
+            st.line, st.col = st.line or u.line, st.col or u.col
+            body[#body + 1] = st
+            expect_op(";")
+          end
+          return body
         end
 
         -- CREATE [OR REPLACE] FUNCTION | PROCEDURE name ([[IN | OUT | INOUT] [name] type
@@ -6125,22 +6154,9 @@ function M.parse(sql, file, dynamic)
               if s.routine == "procedure" and is_word("DECLARE") then
                 psm().variables(s.body)
               end
-              while not is_kw("END") do
-                local u = peek()
-                local st
-                if accept_word("RETURN") then
-                  st = returned(u)
-                else
-                  st = body_statement(s)
-                  if not st then
-                    syntax(u)
-                  end
-                end
-                ---@cast st table
-                st.line, st.col = st.line or u.line, st.col or u.col
-                s.body[#s.body + 1] = st
-                expect_op(";")
-              end
+              statements_until(s.body, s, function()
+                return is_kw("END")
+              end)
             end
             if is_word("DECLARE") and xml_options(1) then
               later_parsers("xml").scoped(function() -- (their scope: the body)
@@ -6165,6 +6181,7 @@ function M.parse(sql, file, dynamic)
             and (
               body_at.type == "keyword"
               or is_word("CALL")
+              or is_word("WHILE")
               or is_word("MERGE")
               or is_word("GET")
               or is_word("TRUNCATE")
@@ -9338,21 +9355,42 @@ function M.dump(s)
       table.concat(ps, ", "),
       s.returns and (" returns " .. s.returns) or ""
     )
-    for _, st in ipairs(s.body) do
+    local text
+    local function list(body)
+      local out = {}
+      for j, st in ipairs(body) do
+        out[j] = " " .. text(st)
+      end
+      return table.concat(out)
+    end
+    function text(st)
       if st.kind == "return" then
-        add("(return %s)", dump_expr(st.expr))
-      elseif st.kind == "declare_variable" then
-        for _, v in ipairs(st.vars) do
-          local default = st.default and " default " .. dump_expr(st.default) or ""
-          add("(declare %s %s%s)", v.name, v.type, default)
+        return ("(return %s)"):format(dump_expr(st.expr))
+      elseif st.kind == "if" then
+        local out = {}
+        for j, c in ipairs(st.cases) do
+          out[j] = ("(%s%s)"):format(dump_expr(c.cond.expr), list(c.body))
         end
+        out[#out + 1] = st.otherwise and ("(else%s)"):format(list(st.otherwise)) or nil
+        return ("(if %s)"):format(table.concat(out, " "))
+      elseif st.kind == "while" then
+        return ("(while %s%s)"):format(dump_expr(st.cond.expr), list(st.body))
+      elseif st.kind == "declare_variable" then
+        local out = {}
+        for j, v in ipairs(st.vars) do
+          out[j] = v.name .. " " .. v.type
+        end
+        local default = st.default and " default " .. dump_expr(st.default) or ""
+        return ("(declare %s%s)"):format(table.concat(out, ", "), default)
       elseif st.kind == "set_variable" then
         local x = st.into[1]
         local at = x.index and "[" .. dump_expr(x.index) .. "]" or ""
-        add("(set %s%s %s)", q(x.qualifier, x.target), at, dump_expr(st.expr))
-      else
-        add("%s", M.dump_inline(st))
+        return ("(set %s%s %s)"):format(q(x.qualifier, x.target), at, dump_expr(st.expr))
       end
+      return M.dump_inline(st)
+    end
+    for _, st in ipairs(s.body) do
+      add("%s", text(st))
     end
   elseif k == "call" then
     lines[1] = ("(call %s %s"):format(q(s.schema, s.name), dump_args(s))

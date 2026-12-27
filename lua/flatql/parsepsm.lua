@@ -1,9 +1,14 @@
--- The syntax of what a procedure's body has of SQL/PSM (ISO/IEC 9075-4 14.4, 14.5), for parser.lua,
--- whose helpers it gets as p: variables and SET, which routine.lua runs. Made at the first use
--- (parser.lua later_parsers).
+-- The syntax of what a procedure's body has of SQL/PSM (ISO/IEC 9075-4 14.4, 14.5, 14.7, 14.11),
+-- for parser.lua, whose helpers it gets as p: variables, SET, IF and WHILE, which routine.lua runs.
+-- Made at the first use (parser.lua later_parsers).
 --
 --   { kind = "declare_variable", vars = { { name, type, tytok } }, default? }
 --   { kind = "set_variable", into = { { target, qualifier?, index? } }, expr }
+--   { kind = "if", cases = { { cond, body } }, otherwise = body? }
+--   { kind = "while", cond, body }
+--
+-- A body is a list of statements, a condition { kind = "condition", expr }: one of what
+-- routine.lua's statements() lists.
 local M = {}
 
 -- What follows the name of a cursor in DECLARE.
@@ -51,10 +56,56 @@ function M.new(p)
     end
   end
 
-  ---SET target = expr, or nil when what comes is none.
+  local function condition()
+    local t = peek()
+    return { kind = "condition", expr = p.parse_expr(), line = t.line, col = t.col }
+  end
+
+  -- IF condition THEN statement; ... [ELSEIF condition THEN ...] [ELSE ...] END IF
+  local function if_statement()
+    local function ends()
+      return is_kw("END") or is_kw("ELSE") or is_word("ELSEIF")
+    end
+    local s = { kind = "if", cases = {}, line = peek().line, col = peek().col }
+    repeat
+      p.advance(1)
+      local c = { cond = condition() }
+      p.expect_kw("THEN")
+      c.body = p.statements(ends)
+      s.cases[#s.cases + 1] = c
+    until not is_word("ELSEIF")
+    if p.accept_kw("ELSE") then
+      s.otherwise = p.statements(function()
+        return is_kw("END")
+      end)
+    end
+    p.expect_kw("END")
+    p.expect_kw("IF")
+    return s
+  end
+
+  -- WHILE condition DO statement; ... END WHILE
+  local function while_statement()
+    local s = { kind = "while", line = peek().line, col = peek().col }
+    p.advance(1)
+    s.cond = condition()
+    p.expect_kw("DO")
+    s.body = p.statements(function()
+      return is_kw("END")
+    end)
+    p.expect_kw("END")
+    p.expect_word("WHILE")
+    return s
+  end
+
+  ---SET target = expr, IF, WHILE; or nil when what comes is none.
   ---@return table?
   function P.statement()
-    if not is_kw("SET") or not p.is_name(1) then
+    if is_kw("IF") then
+      return if_statement()
+    elseif is_word("WHILE") then
+      return while_statement()
+    elseif not is_kw("SET") or not p.is_name(1) then
       return nil
     end
     local at = is_op(".", 2) and p.is_name(3) and 4 or 2
