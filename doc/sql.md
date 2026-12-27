@@ -2773,7 +2773,7 @@ PostgreSQL's (`ExecuteTruncate`):
   (`CONTINUE IDENTITY`, the default); `RESTART IDENTITY` starts it again at 1, and
   restarts the [sequences](#sequences) its columns own (identity and `SERIAL` ones) at
   their `START`, in the transaction: a `ROLLBACK` takes that back too.
-- `ONLY` and `*` are taken and change nothing: no table has [subtables](#typed-tables).
+- A table's [subtables](#subtables) are emptied with it, but for `ONLY (t)`; `*` changes nothing.
 - Refused: a view (`"v" is not a table`), a foreign table (`cannot truncate foreign table
   "t"`: no wrapper truncates), a system table (`permission denied: "tables" is a system
   catalog`).
@@ -3322,11 +3322,55 @@ structured type, inherited ones first: its type, `DEFAULT` and collation.
 - `INFORMATION_SCHEMA.TABLES` has `is_typed` and the type's name, `flatql.tables` the `of_type`.
 - `REF IS c` makes a column of [references](#references) to its rows; the standard asks for one,
   PostgreSQL has none.
-- Not there: subtables (`UNDER`; `0A000`).
+- A table of a type `NOT INSTANTIABLE` has no rows of its own: no `INSERT`, `UPDATE`, `DELETE` or
+  `MERGE` (`55000`). Its subtables have.
 
 `ONLY (t)` (S111) in `FROM`, `UPDATE`, `DELETE`, `MERGE` and `TRUNCATE` is the table without the
-rows of its subtables: every row as yet. `ONLY t` is PostgreSQL's. A table may still be named
-`only`, but `FROM only x` is the table `x`, not `only` with an alias.
+rows of its [subtables](#subtables). `ONLY t` is PostgreSQL's. A table may still be named `only`,
+but `FROM only x` is the table `x`, not `only` with an alias.
+
+#### Subtables
+
+```sql
+CREATE TYPE player AS (name varchar(20), since integer DEFAULT 2020) NOT FINAL;
+CREATE TYPE coach UNDER player AS (sport text) NOT FINAL;
+CREATE TABLE players OF player (REF IS oid SYSTEM GENERATED);
+CREATE TABLE coaches OF coach UNDER players (sport WITH OPTIONS DEFAULT 'chess');
+INSERT INTO players (name) VALUES ('Ann');
+INSERT INTO coaches (name) VALUES ('Bob');
+SELECT * FROM players;                                -- 1 | Ann | 2020, 2 | Bob | 2020
+SELECT * FROM ONLY (players);                         -- 1 | Ann | 2020
+UPDATE players SET since = 2021;
+SELECT * FROM coaches;                                -- 2 | Bob | 2021 | chess
+DROP TABLE players;                                   -- error: other objects depend on it
+```
+
+The standard's S081, in part. `CREATE TABLE t OF type UNDER s` makes a subtable: its rows are rows
+of the supertable `s` too, which shows them with its own columns. PostgreSQL's `INHERITS` is alike
+in reading and writing, but has no types or references; SQLite has neither.
+
+- **The type** is directly under that of the supertable, which has a self-referencing column
+  (`REF IS`) and is of the same database; a family has one table of a type.
+- **The columns**: the [self-referencing](#references) one is that of the supertable, its scope
+  the table itself; the inherited ones have the defaults and scopes the supertable's have now. A
+  subtable has no `REF IS` and no `PRIMARY KEY`. Options of an inherited column (but `SCOPE`) are
+  flatql's, so that `.schema` can show a default changed since.
+- **The rows** of each table are in its own file, with all its columns. References that the system
+  generates are numbered together in all tables of a family.
+- **A query** of a table reads its subtables too, so do its views, assertions, functions and
+  `COUNT(*)`; an index of the table serves them. The order is that of the tables, the supertable
+  first.
+- **`INSERT`** is into the table it names. **`UPDATE`**, **`DELETE`** and **`MERGE`** change a row
+  in the table it is in, and know the columns of the table they name; so `TRUNCATE`. `WHERE CURRENT
+  OF` has `ONLY` when the cursor's query has.
+- **`DEREF(r)`** has the type of the table the row is in, so a [method](#methods) called by `r->m()`
+  is that type's, and `TREAT(r AS REF(coach))` is right for a row of `coaches`.
+- **`DROP TABLE`** is refused while there are subtables; `CASCADE` drops them. `ADD SCOPE` and
+  `DROP SCOPE` for a column of the supertable change the subtables' columns.
+- `flatql.tables` has the supertable's name in `under`.
+- Not there yet: a `UNIQUE` or `PRIMARY KEY`, a `CHECK` and a `NOT NULL` of a table hold for its own
+  rows only, a `FOREIGN KEY` to it finds those only, and its triggers fire for them only. (A
+  subtable's own hold for its rows.)
 
 #### References
 

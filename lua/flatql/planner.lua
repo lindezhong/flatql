@@ -3348,6 +3348,9 @@ local function compile_node(e, cx)
       local inner = compile(node, cx)
       local g, session = inner.f, cx.session
       local check = require("flatql.domain").check
+      if e.subrow then
+        g = e.subrow(cx, g, compile) -- (reference.lua)
+      end
       return {
         f = function(row)
           local v = g(row)
@@ -6806,6 +6809,15 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           -- store of this scope's own (a statement writing it has the table's).
           store = { idx = {}, rows = {} }
         end
+        if def.of_type and not (f.one_table or f.columns or f.tablesample or session.renaming) then
+          -- With the rows of its subtables; made again when the query runs, if one was written.
+          local family = require("flatql.subtable").family(session, schema, def, store)
+          if family then
+            def, store = family.def, family.store
+            subs.families = subs.families or {}
+            table.insert(subs.families, family)
+          end
+        end
         if f.system_time and not (def.sysperiod and def.sysperiod.mark) then
           E.raise(
             "ERROR",
@@ -6841,6 +6853,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
               {
                 schema = f.schema,
                 name = f.name,
+                one_table = f.one_table,
                 ntok = f.ntok,
                 stok = f.stok,
                 indexed_by = f.indexed_by,
@@ -7330,7 +7343,13 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     and not (scope.def.view or scope.def.tvf or scope.def.foreign or scope.def.matview)
   then
     local bases = setmetatable({}, { __mode = "k" })
-    cursor = { schema = scope.schema, def = scope.def, store = scope.store, bases = bases }
+    cursor = {
+      schema = scope.schema,
+      def = scope.def,
+      store = scope.store,
+      bases = bases,
+      family = scope.def.family, -- (subtable.lua)
+    }
     cursor.alias = scope.alias and scope.alias:lower()
     cursor.values = function(row) -- a table row's result row
       local one = {}
@@ -7362,6 +7381,9 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   local function source()
     for _, sb in ipairs(subs) do
       sb.store.rows = sb.get()
+    end
+    for _, family in ipairs(subs.families or {}) do
+      family.rows() -- (into its store: subtable.lua)
     end
     if not scope then
       return { {} }

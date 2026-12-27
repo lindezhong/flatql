@@ -1,0 +1,964 @@
+# Subtables (9075-2 4.15.9, 11.3 SR 11 d): CREATE TABLE ... UNDER, and what reads and writes a table
+# with its subtables. PostgreSQL's table inheritance is another thing (no types, no references).
+onlyif flatql
+statement ok
+create type person as (name varchar(10), born integer default 2000) not final method hi () returns text
+
+onlyif flatql
+statement ok
+create method hi () for person return 'hi ' || self.name
+
+onlyif flatql
+statement ok
+create type student under person as (school text) not final overriding method hi () returns text
+
+onlyif flatql
+statement ok
+create method hi () for student return self.school || ': ' || self.name
+
+onlyif flatql
+statement ok
+create type teacher under person as (salary integer) not final
+
+onlyif flatql
+statement ok
+create type grad under student as (thesis text) not final
+
+onlyif flatql
+statement ok
+create table people of person (ref is oid system generated)
+
+onlyif flatql
+statement ok
+create table students of student under people
+
+onlyif flatql
+statement ok
+create table teachers of teacher under people
+
+onlyif flatql
+statement ok
+create table grads of grad under students (thesis with options default 'none')
+
+onlyif flatql
+statement ok
+insert into people (name, born) values ('Ann', 1980)
+
+onlyif flatql
+statement ok
+insert into students (name, born, school) values ('Bob', 1999, 'MIT')
+
+onlyif flatql
+statement ok
+insert into teachers (name, born, salary) values ('Cy', 1970, 100)
+
+onlyif flatql
+statement ok
+insert into grads (name, school) values ('Di', 'ETH')
+
+# the rows of a table are its own and its subtables'; the references are numbered together
+onlyif flatql
+query
+select * from people
+----
+1,'Ann',1980
+2,'Bob',1999
+3,'Cy',1970
+4,'Di',2000
+
+onlyif flatql
+query
+select * from only (people)
+----
+1,'Ann',1980
+
+onlyif flatql
+query
+select * from students
+----
+2,'Bob',1999,'MIT'
+4,'Di',2000,'ETH'
+
+onlyif flatql
+query
+select * from only (students)
+----
+2,'Bob',1999,'MIT'
+
+onlyif flatql
+query
+select * from grads
+----
+4,'Di',2000,'ETH','none'
+
+onlyif flatql
+query
+select count(*), count(distinct oid), min(born) from people
+----
+4,4,1970
+
+onlyif flatql
+query
+select p.n from people as p (o, n, b) where b > 1990
+----
+'Bob'
+'Di'
+
+onlyif flatql
+query
+select p.n from only (people) as p (o, n, b)
+----
+'Ann'
+
+onlyif flatql
+query
+select a.name, b.name from people a join only (people) b on a.born < b.born
+----
+'Cy','Ann'
+
+onlyif flatql
+query
+select name from people where born = (select max(born) from students)
+----
+'Di'
+
+# an index of the table finds its subtables' rows
+onlyif flatql
+statement ok
+create index born on people (born)
+
+onlyif flatql
+query
+explain query plan select name from people where born = 1970
+----
+1,0,0,'SEARCH people USING INDEX born (born=?)'
+
+onlyif flatql
+query
+select name from people where born = 1970
+----
+'Cy'
+
+# the type of what a reference refers to is that of the table its row is in (6.23, 6.16)
+onlyif flatql
+statement ok
+create table pets (pet text, owner ref (person) scope people)
+
+onlyif flatql
+statement ok
+insert into pets select 'pet of ' || name, oid from people
+
+onlyif flatql
+query
+select pet, owner->name, owner->hi(), deref(owner) from pets
+----
+'pet of Ann','Ann','hi Ann',{"name":"Ann","born":1980}
+'pet of Bob','Bob','MIT: Bob',{"name":"Bob","born":1999,"school":"MIT"}
+'pet of Cy','Cy','hi Cy',{"name":"Cy","born":1970,"salary":100}
+'pet of Di','Di','ETH: Di',{"name":"Di","born":2000,"school":"ETH","thesis":"none"}
+
+onlyif flatql
+query
+select pet from pets where deref(owner) is of (student)
+----
+'pet of Bob'
+'pet of Di'
+
+onlyif flatql
+query
+select pet, treat(deref(owner) as student).school from pets where deref(owner) is of (student)
+----
+'pet of Bob','MIT'
+'pet of Di','ETH'
+
+onlyif flatql
+query
+select treat(owner as ref (student)) = owner from pets where pet = 'pet of Bob'
+----
+1
+
+onlyif flatql
+statement error
+select treat(owner as ref (student)) from pets where pet = 'pet of Ann'
+----
+invalid target type specification: a value of type REF(person) SCOPE people is not of type REF(student)
+
+# UPDATE (14.14): each row in its table; only the columns of the table named
+onlyif flatql
+statement ok
+update people set born = born + 1 where born > 1975
+
+onlyif flatql
+query
+select name, born from people
+----
+'Ann',1981
+'Bob',2000
+'Cy',1970
+'Di',2001
+
+onlyif flatql
+statement error
+update people set school = 'x'
+----
+no such column: school
+
+onlyif flatql
+query
+update people set name = upper(name) where name in ('Ann', 'Di') returning *
+----
+1,'ANN',1981
+4,'DI',2001
+
+onlyif flatql
+query
+select * from grads
+----
+4,'DI',2001,'ETH','none'
+
+onlyif flatql
+query
+update only (people) set born = 1 returning name, born
+----
+'ANN',1
+
+onlyif flatql
+query
+update students set school = 'S' || name returning oid, school
+----
+2,'SBob'
+4,'SDI'
+
+onlyif flatql
+statement ok
+update people set born = v.b from (values ('Bob', 7), ('Cy', 8)) as v (n, b) where v.n = name
+
+onlyif flatql
+query
+select name, born from people
+----
+'ANN',1
+'Bob',7
+'Cy',8
+'DI',2001
+
+# DELETE (14.9), MERGE (14.12), TRUNCATE (14.10)
+onlyif flatql
+statement ok
+delete from only (people) where name = 'Bob'
+
+onlyif flatql
+query
+delete from people where name = 'Bob' returning *
+----
+2,'Bob',7
+
+onlyif flatql
+query
+select name from students
+----
+'DI'
+
+onlyif flatql
+query
+merge into people p using (values ('Cy', 1), ('DI', 2), ('New', 3)) as v (n, b) on p.name = v.n when matched and v.b = 1 then update set born = v.b when matched then delete when not matched then insert (name, born) values (v.n, v.b) returning merge_action(), p.name, p.born
+----
+'UPDATE','Cy',1
+'DELETE','DI',2001
+'INSERT','New',3
+
+onlyif flatql
+query
+select * from people
+----
+1,'ANN',1
+5,'New',3
+3,'Cy',1
+
+onlyif flatql
+query
+select * from teachers
+----
+3,'Cy',1,100
+
+onlyif flatql
+query
+select name from old table (update people set name = name || '!')
+----
+'ANN'
+'New'
+'Cy'
+
+onlyif flatql
+query
+select name from final table (update people set name = name || '?')
+----
+'ANN!?'
+'New!?'
+'Cy!?'
+
+onlyif flatql
+statement ok
+insert into grads (name) values ('Gil')
+
+onlyif flatql
+statement ok
+truncate only (people)
+
+onlyif flatql
+query
+select name from people
+----
+'Cy!?'
+'Gil'
+
+onlyif flatql
+statement ok
+truncate people
+
+onlyif flatql
+query
+select count(*) from people
+----
+0
+
+# undone together
+onlyif flatql
+statement ok
+insert into people (name) values ('A')
+
+onlyif flatql
+statement ok
+insert into grads (name) values ('G')
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+update people set name = 'x'
+
+onlyif flatql
+query
+select name from people
+----
+'x'
+'x'
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+query
+select name from people
+----
+'A'
+'G'
+
+onlyif flatql
+statement ok
+delete from people
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+query
+select name from people
+----
+'A'
+'G'
+
+# cursors: ONLY in both or in neither (14.8 SR 9)
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare c cursor for select name from people for update
+
+onlyif flatql
+query
+fetch 2 from c
+----
+'A'
+'G'
+
+onlyif flatql
+statement error
+update only (people) set name = 'z' where current of c
+----
+cursor "c" is not a simply updatable scan of table "people"
+
+onlyif flatql
+statement ok
+update people set name = 'here' where current of c
+
+onlyif flatql
+statement ok
+update people set name = name || '!' where current of c
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+select name from people
+----
+'A'
+'here!'
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare c cursor for select name from people for update
+
+onlyif flatql
+query
+fetch 2 from c
+----
+'A'
+'here!'
+
+onlyif flatql
+statement ok
+delete from people where current of c
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+select name from people
+----
+'A'
+
+# views
+onlyif flatql
+statement ok
+create view v as select name, born from people where born > 1980 with check option
+
+onlyif flatql
+statement ok
+create view o as select name from only (people)
+
+onlyif flatql
+statement ok
+insert into students (name, school) values ('Eve', 'E'), ('Fay', 'F')
+
+onlyif flatql
+query
+select * from o
+----
+'A'
+
+onlyif flatql
+query
+update v set born = born + 1 where name = 'Eve' returning *
+----
+'Eve',2001
+
+onlyif flatql
+statement error
+update v set born = 1 where name = 'Eve'
+----
+new row violates check option for view "v"
+
+onlyif flatql
+query
+update o set name = 'own' returning *
+----
+'own'
+
+onlyif flatql
+query
+delete from v where name = 'Fay' returning *
+----
+'Fay',2000
+
+onlyif flatql
+query
+select * from people
+----
+7,'own',2000
+9,'Eve',2001
+
+# a trigger of the subtable sees the family as it is
+onlyif flatql
+statement ok
+create table log (t text)
+
+onlyif flatql
+statement ok
+create trigger tr after update on students for each row begin insert into log select new.name || count(*) from people where born = 5; end
+
+onlyif flatql
+statement ok
+insert into students (name) values ('Hal')
+
+onlyif flatql
+statement ok
+update people set born = 5 where name <> 'own'
+
+onlyif flatql
+query
+select * from log
+----
+'Eve1'
+'Hal2'
+
+# an assertion holds over the subtables' rows
+onlyif flatql
+statement ok
+create assertion few check ((select count(*) from people) < 5)
+
+onlyif flatql
+statement error
+insert into students (name) values ('i'), ('j')
+----
+assertion "few" violated
+
+onlyif flatql
+statement ok
+drop assertion few
+
+# what CREATE TABLE ... UNDER refuses (11.3 SR 11 b, d)
+onlyif flatql
+statement error
+create table t of student under people
+----
+the family of table people has a table of type student: students
+
+onlyif flatql
+statement error
+create table t of grad under people
+----
+type grad is no direct subtype of person
+
+onlyif flatql
+statement error
+create table t of grad under nope
+----
+no such table: nope
+
+onlyif flatql
+statement error
+create table t of grad under pets
+----
+table pets is no typed table
+
+onlyif flatql
+statement error
+create table t of grad under students (ref is x system generated)
+----
+subtable t has the self-referencing column of its supertable
+
+onlyif flatql
+statement ok
+create type rector under teacher as (since integer) not final
+
+onlyif flatql
+statement error
+create table t of rector under teachers (primary key (since))
+----
+subtable t cannot have a PRIMARY KEY
+
+onlyif flatql
+statement error
+create table t of rector under teachers (nope with options not null)
+----
+column "nope" does not exist
+
+onlyif flatql
+statement ok
+create table rectors of rector under teachers (since with options not null check (since > 0), unique (since))
+
+onlyif flatql
+statement error
+insert into rectors (name, since) values ('R', 0)
+----
+CHECK constraint failed: since > 0
+
+onlyif flatql
+statement ok
+insert into rectors (name, since) values ('R', 1)
+
+onlyif flatql
+statement error
+alter table rectors add primary key (since)
+----
+subtable rectors cannot have a PRIMARY KEY
+
+onlyif flatql
+query
+select name, of_type, under from flatql.tables where of_type is not null
+----
+'people','person',NULL
+'students','student','people'
+'teachers','teacher','people'
+'grads','grad','students'
+'rectors','rector','teachers'
+
+# scopes and names follow the supertable (11.17, 11.18 GR)
+onlyif flatql
+statement ok
+create type city as (n text, mayor ref (person)) not final
+
+onlyif flatql
+statement ok
+create type capital under city as (since integer) not final
+
+onlyif flatql
+statement ok
+create table cities of city (ref is oid system generated, mayor with options scope people)
+
+onlyif flatql
+statement ok
+create table capitals of capital under cities
+
+onlyif flatql
+statement ok
+insert into capitals (n, mayor) select 'C', oid from people where name = 'R'
+
+onlyif flatql
+query
+select n, mayor->name from cities
+----
+'C','R'
+
+onlyif flatql
+statement error
+alter table capitals alter column mayor drop scope
+----
+the scope of column "mayor" is that of supertable cities
+
+onlyif flatql
+statement ok
+alter table cities alter column mayor drop scope
+
+onlyif flatql
+statement error
+select mayor->name from capitals
+----
+a reference of type REF(person) has no scope
+
+onlyif flatql
+statement ok
+alter table cities alter column mayor add scope people
+
+onlyif flatql
+query
+select mayor->name from capitals
+----
+'R'
+
+onlyif flatql
+statement error
+create table t of capital under cities (mayor with options scope people)
+----
+the family of table cities has a table of type capital: capitals
+
+onlyif flatql
+statement ok
+alter table people rename to folk
+
+onlyif flatql
+query
+select name, under from flatql.tables where of_type is not null
+----
+'folk',NULL
+'students','folk'
+'teachers','folk'
+'grads','students'
+'rectors','teachers'
+'cities',NULL
+'capitals','cities'
+
+onlyif flatql
+query
+select mayor->name from capitals
+----
+'R'
+
+# ALTER TYPE ... CASCADE changes the subtables too
+onlyif flatql
+statement ok
+alter type person add attribute zip integer default 5 cascade
+
+onlyif flatql
+statement ok
+insert into grads (name) values ('Z')
+
+onlyif flatql
+query
+select name, zip from folk where zip is not null
+----
+'own',5
+'Eve',5
+'Hal',5
+'Z',5
+'R',5
+
+onlyif flatql
+statement ok
+alter type person rename attribute born to year cascade
+
+onlyif flatql
+query
+select year from folk where name = 'Z'
+----
+2000
+
+onlyif flatql
+statement ok
+alter type person drop attribute zip cascade
+
+onlyif flatql
+query
+select * from grads
+----
+16,'Z',2000,NULL,'none'
+
+# DROP TABLE (11.31 SR 6, GR 1)
+onlyif flatql
+statement error
+drop table folk
+----
+cannot drop table folk because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table grads
+
+onlyif flatql
+statement error
+insert into grads (name) values ('Z')
+----
+no such table: grads
+
+onlyif flatql
+statement ok
+drop table students cascade
+
+onlyif flatql
+query
+select name from flatql.tables where of_type is not null
+----
+'folk'
+'teachers'
+'rectors'
+'cities'
+'capitals'
+
+onlyif flatql
+statement ok
+drop type teacher cascade
+
+onlyif flatql
+statement ok
+drop table folk cascade
+
+onlyif flatql
+query
+select name from flatql.tables where of_type is not null
+----
+'cities'
+'capitals'
+
+# a type NOT INSTANTIABLE has a table without rows of its own (11.3 GR 4 n)
+onlyif flatql
+statement ok
+create type shape as (name text) not instantiable not final
+
+onlyif flatql
+statement ok
+create type square under shape as (side integer) not final
+
+onlyif flatql
+statement ok
+create table shapes of shape (ref is oid system generated)
+
+onlyif flatql
+statement ok
+create table squares of square under shapes
+
+onlyif flatql
+statement error
+insert into shapes (name) values ('s')
+----
+cannot change table shapes: its type shape is not instantiable
+
+onlyif flatql
+statement ok
+insert into squares (name, side) values ('s', 2)
+
+onlyif flatql
+statement error
+update shapes set name = 't'
+----
+cannot change table shapes: its type shape is not instantiable
+
+onlyif flatql
+statement error
+delete from shapes
+----
+cannot change table shapes: its type shape is not instantiable
+
+onlyif flatql
+statement error
+merge into shapes using (values (1)) as v (q) on true when matched then delete
+----
+cannot change table shapes: its type shape is not instantiable
+
+onlyif flatql
+query
+select * from shapes
+----
+1,'s'
+
+onlyif flatql
+query
+select table_name, is_insertable_into from information_schema.tables where table_name in ('shapes', 'squares')
+----
+'shapes','NO'
+'squares','YES'
+
+# references with REF USING, and of attributes
+onlyif flatql
+statement ok
+create type part as (n integer, m integer) not final ref using varchar(8)
+
+onlyif flatql
+statement ok
+create type screw under part as (len integer) not final
+
+onlyif flatql
+statement ok
+create table parts of part (ref is oid user generated)
+
+onlyif flatql
+statement ok
+create table screws of screw under parts
+
+onlyif flatql
+statement ok
+insert into parts values (part('a'), 1, 1)
+
+onlyif flatql
+statement ok
+insert into screws values (screw('b'), 2, 2, 9)
+
+onlyif flatql
+query
+select * from parts
+----
+'a',1,1
+'b',2,2
+
+onlyif flatql
+statement ok
+create type code as (n integer, m integer) not final ref from (n, m)
+
+onlyif flatql
+statement ok
+create type mark under code as (k integer) not final
+
+onlyif flatql
+statement ok
+create table codes of code (ref is oid derived, primary key (n, m))
+
+onlyif flatql
+statement ok
+create table marks of mark under codes
+
+onlyif flatql
+statement ok
+insert into codes (n, m) values (1, 1)
+
+onlyif flatql
+statement ok
+insert into marks (n, m, k) values (1, 2, 3)
+
+onlyif flatql
+query
+update codes set m = 9 where m = 2 returning *
+----
+'[1,9]',1,9
+
+onlyif flatql
+query
+select * from marks
+----
+'[1,9]',1,9,3
+
+# a cursor of a join: the row is changed in the table it is in
+onlyif flatql
+statement ok
+create type cj_p as (k int, b text) not final
+
+onlyif flatql
+statement ok
+create type cj_q under cj_p as (c int)
+
+onlyif flatql
+statement ok
+create table cj of cj_p (ref is oid system generated)
+
+onlyif flatql
+statement ok
+create table cj_sub of cj_q under cj
+
+onlyif flatql
+statement ok
+create table cj_k (id int primary key, w text)
+
+onlyif flatql
+statement ok
+insert into cj_k values (1, 'a'), (2, 'b')
+
+onlyif flatql
+statement ok
+insert into cj (k, b) values (1, 'x')
+
+onlyif flatql
+statement ok
+insert into cj_sub (k, b, c) values (2, 'y', 5)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare cjc cursor for select cj.oid, cj.b, w from cj join cj_k on cj_k.id = cj.k for update
+
+onlyif flatql
+statement ok
+move 2 from cjc
+
+onlyif flatql
+statement ok
+update cj set b = 'z' where current of cjc
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+select * from cj_sub
+----
+2,2,'z',5

@@ -185,3 +185,25 @@ SELECT owner IS NULL AS none, owner->name FROM cats;
 ALTER TABLE cats ALTER COLUMN owner DROP SCOPE;
 SELECT owner->name FROM cats;
 -- error: a reference of type REF(human) has no scope
+
+-- Subtables: a row of coaches is a row of players too.
+CREATE TYPE player AS (name varchar(20), since integer DEFAULT 2020) NOT FINAL;
+CREATE TYPE coach UNDER player AS (sport text) NOT FINAL;
+CREATE TABLE players OF player (REF IS oid SYSTEM GENERATED);
+CREATE TABLE coaches OF coach UNDER players (sport WITH OPTIONS DEFAULT 'chess');
+INSERT INTO players (name) VALUES ('Ann');
+INSERT INTO coaches (name) VALUES ('Bob');
+SELECT * FROM players;
+-- oid | name | since
+-- 1   | Ann  | 2020
+-- 2   | Bob  | 2020
+SELECT * FROM ONLY (players);
+-- oid | name | since
+-- 1   | Ann  | 2020
+UPDATE players SET since = 2021;
+SELECT * FROM coaches;
+-- oid | name | since | sport
+-- 2   | Bob  | 2021  | chess
+DROP TABLE players;
+-- error: cannot drop table players because other objects depend on it
+DROP TABLE players CASCADE;

@@ -28,6 +28,9 @@ end
 ---Undo every change after mark, the latest first.
 ---@param mark integer
 function Journal:rollback(mark)
+  if self.n > mark then
+    self.undone = (self.undone or 0) + 1 -- what a family of tables checks (subtable.lua)
+  end
   for i = self.n, mark + 1, -1 do
     local undo = self[i]
     self[i] = nil

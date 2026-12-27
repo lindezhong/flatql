@@ -541,6 +541,8 @@ local function writes(cx, schema, def)
     end
     w.columns = w.update and w.delete or {}
     return w
+  elseif def.abstract then -- (11.3 GR 4 n: a table of a type without values of its own)
+    return w
   elseif not def.view then
     return { insert = true, update = true, delete = true, columns = true }
   end

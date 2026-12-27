@@ -402,7 +402,7 @@ function M.rewrite(session, s, param, schema, vdef, info)
     n[key] = v
   end
   n.schema, n.table, n.alias = info.schema, info.base.name, info.alias
-  n.ttok, n.stok = nil, nil
+  n.ttok, n.stok, n.one_table = nil, nil, info.item.one_table
   local function base_column(name, verb)
     local cid = info.by_name[lower(name)]
     if not cid then
@@ -482,13 +482,16 @@ end
 function M.checker(session, s, def, schema)
   local T = require("flatql.types")
   local fns = {}
+  def = s.shown or def -- (a subtable's row, as the supertable shows it)
   for i, c in ipairs(s.view_checks) do
     local cx = planner.context(session, { def = def, schema = schema, alias = s.alias }, function()
       return T.NULL
     end)
     fns[i] = { f = planner.compile(c.expr, cx).f, view = c.view }
   end
+  local read = s.member and require("flatql.subtable").reader(s.member)
   return function(row)
+    row = read and read(row) or row
     for _, c in ipairs(fns) do
       local v = c.f(row)
       if v == T.NULL or not T.truth(v) then

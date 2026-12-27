@@ -234,6 +234,8 @@ function TABLES.update(cx, old, new, diff)
     refuse("tables", "the created of %s cannot be changed", old[2])
   elseif diff[12] then
     refuse("tables", "the of_type of %s cannot be changed", old[2])
+  elseif diff[13] then
+    refuse("tables", "the under of %s cannot be changed", old[2])
   end
   if old[3] == "view" then
     no_format(new)

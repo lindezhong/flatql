@@ -327,6 +327,7 @@ build = {
     ["flatql.sqlstate"] = "lua/flatql/sqlstate.lua",
     ["flatql.stdfunctions"] = "lua/flatql/stdfunctions.lua",
     ["flatql.structured"] = "lua/flatql/structured.lua",
+    ["flatql.subtable"] = "lua/flatql/subtable.lua",
     ["flatql.storage"] = "lua/flatql/storage/init.lua",
     ["flatql.storage.base64"] = "lua/flatql/storage/base64.lua",
     ["flatql.sysversion"] = "lua/flatql/sysversion.lua",

@@ -57,6 +57,10 @@ function M.reads(session, schema, tree)
           local def = d.catalog:def(inner, name)
           if def and def.view then
             walk((planner.view_query(def, s)))
+          elseif def and def.of_type then -- (its subtables' rows too)
+            for _, r in ipairs(require("flatql.subtable").proper(d.catalog, inner, def.name)) do
+              out[d][inner .. "\0" .. lower(r[2])] = true
+            end
           end
         end
       end

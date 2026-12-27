@@ -1010,25 +1010,68 @@ skipif postgresql
 statement ok
 create table people of person (ref is oid system generated)
 
-# no subtables
+# by hand: 9075-2 11.3 SR 11 d
 skipif postgresql
-xfail flatql
 statement ok
 create table students of student under people
 
-# no subtables
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 insert into students (name, school) values ('Ann', 'X')
 
-# a row of a subtable is one of its supertable; flatql: no subtables
+# by hand: 4.15.9, a row of a subtable is one of its supertable
 skipif postgresql
-xfail flatql
 query
 select name from people
 ----
 'Ann'
+
+# by hand: 7.6 GR 4 a, the rows without a subrow in a proper subtable
+skipif postgresql
+query
+select name from only (people)
+----
+
+# by hand: 14.14, the row and its superrow
+skipif postgresql
+statement ok
+update people set name = 'Bea' where name = 'Ann'
+
+# by hand
+skipif postgresql
+query
+select name, school from students
+----
+'Bea','X'
+
+# by hand: 11.31 SR 6
+skipif postgresql
+statement error
+drop table people restrict
+----
+2BP01
+
+# by hand: 11.3 SR 11 d v
+skipif postgresql
+statement error
+create table t of student under people (primary key (name))
+----
+42P16
+
+# by hand: 4.15.9, a unique constraint of a supertable holds for its subtables' rows; flatql: only
+# for the table's own
+skipif postgresql
+statement ok
+alter table people add constraint one unique (name)
+
+# by hand
+skipif postgresql
+xfail flatql
+statement error
+insert into people (name) values ('Bea')
+----
+23505
 
 feature S090
 statement ok

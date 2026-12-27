@@ -868,7 +868,8 @@ end
 ---@return integer
 function M.identity_next(session, st, def, cid)
   local d = st and st.owner or session.dbs
-  local seq = M.identity_of(d, def.schema, def.name, def.columns[cid].name)
+  local of = def.under and require("flatql.subtable").root(d.catalog, def) or def
+  local seq = M.identity_of(d, def.schema, of.name, def.columns[cid].name)
   if not seq then
     E.raise("CORRUPT", "the identity column %s.%s has no sequence", def.name, def.columns[cid].name)
   end

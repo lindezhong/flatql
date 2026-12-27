@@ -1194,6 +1194,10 @@ local function rename_table(session, s)
         r[4] = autoname(r[4])
       end
     end
+    if t == "tables" and require("flatql.subtable").is_under(row, sc, old) then
+      r = r or copy(row)
+      r[13] = new
+    end
     -- The sequences OWNED BY its columns.
     if
       t == "sequences"
@@ -1790,6 +1794,9 @@ local function add_key(session, s)
   end
   local pk = k.origin == "pk"
   no_foreign_table(def, pk and "primary key" or "unique")
+  if pk and def.under then -- 11.24 SR 2
+    E.raise("ERROR", "subtable %s cannot have a PRIMARY KEY", def.name)
+  end
   if pk and def.pk then
     E.raise("ERROR", 'table "%s" has more than one primary key', def.name)
   end

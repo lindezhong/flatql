@@ -94,7 +94,7 @@ onlyif flatql
 statement error
 create table t2 of addr under t
 ----
-a subtable is not supported
+table t has no self-referencing column: it has no subtables
 
 onlyif flatql
 statement error

@@ -360,4 +360,80 @@ describe("structured types", function()
     a:close()
     b:close()
   end)
+
+  it("have subtables in files of their own, which two sessions write", function()
+    for _, format in ipairs({ "json", "csv", "yaml" }) do
+      local dir = helpers.tmpdir()
+      local a = assert(flatql.open(dir, { format = format }))
+      assert(a:exec([[
+        CREATE TYPE person AS (name text, born integer) NOT FINAL;
+        CREATE TYPE student UNDER person AS (school text) NOT FINAL;
+        CREATE TABLE people OF person (REF IS oid SYSTEM GENERATED);
+        CREATE TABLE students OF student UNDER people;
+        INSERT INTO people (name) VALUES ('Ann');
+        INSERT INTO students (name, school) VALUES ('Bob', 'X');
+      ]]))
+      local b = assert(flatql.open(dir))
+      assert.same({ "1 Ann", "2 Bob" }, texts(b, "SELECT oid, name FROM people"))
+      assert(b:exec("INSERT INTO students (name) VALUES ('Cy')"))
+      -- (rows read, then read again to be written)
+      assert(a:exec("UPDATE people SET born = 9 WHERE name <> 'Ann'"))
+      assert.same({ "Bob 9 X", "Cy 9 NULL" }, texts(b, "SELECT name, born, school FROM students"))
+      assert(a:exec("BEGIN; INSERT INTO people (name) VALUES ('Di')"))
+      assert(b:exec("BEGIN; INSERT INTO students (name) VALUES ('Eve')"))
+      assert(a:exec("COMMIT"))
+      assert(b:exec("COMMIT"))
+      for _, db in ipairs({ a, b }) do
+        assert.same({ "5 5" }, texts(db, "SELECT count(*), count(DISTINCT oid) FROM people"))
+      end
+      assert(b:exec("CREATE TYPE grad UNDER student AS (t text)"))
+      assert(b:exec("CREATE TABLE grads OF grad UNDER students"))
+      assert(b:exec("INSERT INTO grads (name) VALUES ('Flo')"))
+      assert.same({ "6" }, texts(a, "SELECT count(*) FROM people"))
+      a:close()
+      b:close()
+    end
+  end)
+
+  it("have a subtable's statement written as CREATE TABLE takes it", function()
+    local setup = [[
+      CREATE TYPE person AS (name text DEFAULT 'n', boss REF(person)) NOT FINAL;
+      CREATE TYPE student UNDER person AS (school text) NOT FINAL;
+      CREATE TABLE people OF person (REF IS oid SYSTEM GENERATED, boss SCOPE people);
+    ]]
+    local create = [[CREATE TABLE "a b" OF student UNDER people (name WITH OPTIONS NOT NULL]]
+      .. " DEFAULT 'm', school WITH OPTIONS UNIQUE, CHECK (school <> ''))"
+    local a, b = assert(flatql.open(":memory:")), assert(flatql.open(":memory:"))
+    assert(a:exec(setup .. create))
+    local create_sql = require("flatql.catalog").create_sql
+    local sql = create_sql(a.dbs.catalog:def("main", "a b"))
+    assert.truthy(sql:find('CREATE TABLE "a b" OF "?student"? UNDER "?people"? %('))
+    assert.is_nil(sql:find("SCOPE", 1, true))
+    assert(b:exec(setup .. sql))
+    assert.are.equal(sql, create_sql(b.dbs.catalog:def("main", "a b")))
+  end)
+
+  it("bear a supertable that a file has wrong", function()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir))
+    assert(db:exec([[
+      CREATE TYPE p AS (n integer) NOT FINAL; CREATE TYPE q UNDER p AS (m integer) NOT FINAL;
+      CREATE TABLE tp OF p (REF IS oid SYSTEM GENERATED); CREATE TABLE tq OF q UNDER tp;
+      INSERT INTO tq (n) VALUES (1);
+    ]]))
+    db:close()
+    local path = dir .. "/.flatql/tables.json"
+    local file = assert(io.open(path, "rb"))
+    local text = file:read("*a")
+    file:close()
+    for under, count in pairs({ tq = "0", nope = "0" }) do
+      local f = assert(io.open(path, "wb"))
+      f:write((text:gsub('"under": "tp"', '"under": "' .. under .. '"')))
+      f:close()
+      db = assert(flatql.open(dir))
+      assert.same({ count }, texts(db, "SELECT count(*) FROM tp"))
+      assert.same({ "1" }, texts(db, "SELECT count(*) FROM tq"))
+      db:close()
+    end
+  end)
 end)

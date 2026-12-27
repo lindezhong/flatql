@@ -53,6 +53,24 @@ local function self_column(s, dom)
   return c
 end
 
+-- A subtable's: that of its supertable, of its own type and scope (11.3 SR 11 d vii). (The numbers
+-- a system generates are of the sequence of the maximal supertable's column: sequence.lua.)
+local function inherited_column(s, up)
+  local own = up.columns[1]
+  ---@type table
+  local c = { name = own.name, notnull = true, unique = true, autoincrement = false }
+  c.self_ref = true
+  local scope = { false, s.name } ---@type table
+  c.type = T.make_ref_type(s.of.type, scope)
+  c.identity = own.identity and { when = own.identity, inherited = true } or nil
+  if own.generated then
+    local sql = own.generated.sql
+    local expr = require("flatql.parser").parse("SELECT " .. sql)[1].columns[1].expr
+    c.generated = { expr = expr, sql = sql, stored = true }
+  end
+  return c
+end
+
 -- A derived representation's attributes are a key of the table, in their order, NOT NULL (11.3 SR
 -- 11 c vi).
 local function key_of_attributes(s, dom, columns)
@@ -116,7 +134,10 @@ function M.columns(session, s, d, sc)
     given[lower(c.name)] = c
   end
   local columns = {}
-  if s.ref then
+  local up = s.of.under and require("flatql.subtable").above(session, s, d, sc, dom)
+  if up then
+    columns[1] = inherited_column(s, up)
+  elseif s.ref then
     columns[1] = self_column(s, dom)
   end
   local first = #columns
@@ -127,6 +148,18 @@ function M.columns(session, s, d, sc)
       c[k] = v
     end
     c.name, c.type = a.name, a.type
+    -- (of the supertable's column: its scope and its default, 11.3 SR 11 d vi, f iii)
+    local above = up and up.columns[up.by_name[lower(a.name)] or 0]
+    if above and c.scope then
+      local what = 'the scope of column "%s" is that of supertable %s'
+      E.raise("ERROR", what, a.name, up.name)
+    elseif above then
+      c.type = above.type
+    end
+    local default = a.default
+    if above then
+      default = above.default_sql
+    end
     if c.scope then
       local ref = T.ref_type(a.type)
       if not ref then
@@ -136,9 +169,9 @@ function M.columns(session, s, d, sc)
       c.type = T.make_ref_type(ref.of, c.scope)
     end
     c.collate = c.collate or a.collate
-    if a.default and not c.default then
-      c.default_sql = a.default
-      c.default = require("flatql.parser").parse("SELECT " .. a.default)[1].columns[1].expr
+    if default and not c.default then
+      c.default_sql = default
+      c.default = require("flatql.parser").parse("SELECT " .. default)[1].columns[1].expr
     end
     columns[first + i], given[lower(a.name)] = c, nil
     if o then
@@ -155,9 +188,11 @@ function M.columns(session, s, d, sc)
     checks[i] = setmetatable({ column = copies[k.column] }, { __index = k })
   end
   local unique = s.unique
-  if s.ref then
-    key_of_attributes(s, dom, columns)
-    unique = { { columns = { { name = s.ref.name } } } }
+  if columns[1] and columns[1].self_ref then
+    if s.ref then
+      key_of_attributes(s, dom, columns)
+    end
+    unique = { { columns = { { name = columns[1].name } } } }
     for _, u in ipairs(s.unique) do
       unique[#unique + 1] = u
     end

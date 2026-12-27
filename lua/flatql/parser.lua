@@ -8814,7 +8814,8 @@ function M.dump(s)
       s.no_data and " no-data" or ""
     )
     if s.of then
-      add("(of %s)", s.of.type)
+      local under = s.of.under
+      add("(of %s%s)", s.of.type, under and " under " .. q(under.schema, under.name) or "")
     end
     for _, c in ipairs(s.columns) do
       local f = { c.name }

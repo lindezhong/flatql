@@ -438,13 +438,14 @@ function M.new(p)
     return p.qualified()
   end
 
-  ---OF [db.]t, after CREATE TABLE's name (11.3 <typed table clause>).
-  ---@return table { type, tytok }
+  ---OF [db.]t [UNDER [db.]table], after CREATE TABLE's name (11.3 <typed table clause>).
+  ---@return table { type, tytok, under? }
   function P.of_type()
     advance(1)
     local of = type_into({})
-    if is_word("UNDER") then
-      p.unsupported(peek(), "a subtable")
+    if accept_word("UNDER") then
+      local schema, n = p.qualified()
+      of.under = { schema = schema, name = n }
     end
     return of
   end

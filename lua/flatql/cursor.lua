@@ -406,7 +406,16 @@ end
 -- The table row a result row is of, as it is now (executor update_row).
 local function base_row(session, c, row)
   local moved = session.cursor_moved
-  local target = c.base.bases[row]
+  local target, family = c.base.bases[row], c.base.family
+  local at = family and family.of[target]
+  if at then -- (the row is a table's of the family: subtable.lua)
+    local was = at.m.st.was
+    local now = was and was[at.row] or at.row
+    while moved and moved[now] do
+      now = moved[now]
+    end
+    return now == at.row and target or family.shown(at.m, now)
+  end
   local was = c.base.store.was -- (its rows before it was read again, to be written)
   target = was and was[target] or target
   while moved and moved[target] do
@@ -800,7 +809,13 @@ function M.current_of(cx, e)
     E.raise("ERROR", 'cursor "%s" is declared FOR READ ONLY', name)
   end
   local b = c.base
-  if not b or not sc or b.schema ~= sc.schema or b.def.name:lower() ~= tname:lower() then
+  if
+    not b
+    or not sc
+    or b.schema ~= sc.schema
+    or b.def.name:lower() ~= tname:lower()
+    or b.family ~= sc.def.family -- (ONLY of one of them: 14.6 SR 6, 14.13 SR 6)
+  then
     E.raise("ERROR", 'cursor "%s" is not a simply updatable scan of table "%s"', name, tname)
   elseif c.at_start or c.at_end or c.between then
     E.raise("ERROR", 'cursor "%s" is not positioned on a row', name)

@@ -32,6 +32,7 @@ M.SYSTEM = {
     -- When a trigger was made (UTC; NULL: before 0.13.0, and for all else)
     { "created", "TEXT", omit = true },
     { "of_type", "TEXT", omit = true }, -- a typed table's type (typedtable.lua)
+    { "under", "TEXT", omit = true }, -- the table a subtable is directly under (subtable.lua)
   },
   columns = {
     { "schema", "TEXT" },
@@ -1000,6 +1001,7 @@ function Catalog:add_table(schema, s, format)
       NULL,
       NULL,
       NULL,
+      NULL,
     }
   else
     local mv = s.matview
@@ -1020,6 +1022,7 @@ function Catalog:add_table(schema, s, format)
       populated,
       NULL,
       s.of and s.of.type or NULL,
+      s.of and s.of.under and s.of.under.name or NULL,
     }
   end
   for i, c in ipairs(s.columns) do
@@ -1361,7 +1364,7 @@ function Catalog:add_view(schema, s)
     s.check_option and (" WITH %s CHECK OPTION"):format(s.check_option:upper()) or ""
   )
   r.tables[#r.tables + 1] =
-    { schema, s.name, "view", NULL, NULL, sql, NULL, NULL, NULL, NULL, NULL, NULL }
+    { schema, s.name, "view", NULL, NULL, sql, NULL, NULL, NULL, NULL, NULL, NULL, NULL }
   return undo
 end
 
@@ -1376,7 +1379,7 @@ function Catalog:add_trigger(schema, s, created)
   self:drop_comments(schema, "trigger", lower(s.name))
   local r = self.rows
   local row = { schema, s.name, "trigger", NULL, NULL, s.trigger_sql, NULL, NULL, NULL, NULL }
-  row[11], row[12] = created, NULL
+  row[11], row[12], row[13] = created, NULL, NULL
   r.tables[#r.tables + 1] = row
   return undo
 end
@@ -2132,6 +2135,13 @@ function Catalog:def(schema, name)
   if type(trow[12]) == "string" then -- a typed table (typedtable.lua)
     local dom = self:domain(schema, trow[12])
     d.of_type, d.of_attributes = trow[12], dom and dom.attributes or {}
+    d.abstract = dom ~= nil and dom.instantiable == false or nil
+    if type(trow[13]) == "string" then
+      d.under = trow[13]
+      d.above = function()
+        return self:def(schema, d.under)
+      end
+    end
     if columns[1] and require("flatql.reference").self_column(d) then
       columns[1].self_ref = true
     end
@@ -2583,7 +2593,8 @@ function M.create_sql(def)
     end
   end
   local ref = def.of_type and require("flatql.reference").self_column(def)
-  if ref then
+  local above = def.under and def.above() or nil
+  if ref and not def.under then
     parts[1] = "REF IS " .. quote_name(ref.name) .. " " .. ref.generation
   end
   for cid, c in columns_shown(def) do
@@ -2591,6 +2602,10 @@ function M.create_sql(def)
     local of = def.of_type and { name = c.name } -- (its type's attribute: only what differs)
     for _, a in ipairs(of and def.of_attributes or {}) do
       of = lower(a.name) == lower(c.name) and a or of
+    end
+    local up = above and above.columns[above.by_name[lower(c.name)] or 0]
+    if up then -- (a column of the supertable's, whose default it had when it was made)
+      of = { name = c.name, type = up.type, default = up.default_sql, collate = up.coll_name }
     end
     if of then
       t[#t + 1] = "WITH OPTIONS"
@@ -2705,7 +2720,9 @@ function M.create_sql(def)
     def.foreign and "FOREIGN " or temp and "TEMP " or "",
     def.schema and def.schema ~= "main" and not temp and (quote_name(def.schema) .. ".") or "",
     quote_name(def.name),
-    def.of_type and " OF " .. type_sql(def.of_type) or "",
+    def.of_type
+        and " OF " .. type_sql(def.of_type) .. (def.under and " UNDER " .. quote_name(def.under) or "")
+      or "",
     parts[1] and " (" .. table.concat(parts, ", ") .. ")" or ""
   )
   if def.without_rowid then

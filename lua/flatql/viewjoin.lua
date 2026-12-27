@@ -456,6 +456,10 @@ function M.cursor(session, sel, plan)
     cids[m] = item.target.by_name[lower(name)]
   end
   local cursor = { schema = item.schema, def = item.target, store = st, bases = bases }
+  if st and not sel.from[item.k].one_table then -- (with its subtables' rows)
+    cursor.family = require("flatql.subtable").family(session, item.schema, item.target, st)
+    table_rows = cursor.family and cursor.family.rows() or table_rows
+  end
   cursor.alias = sel.from[item.k].alias and lower(sel.from[item.k].alias)
   -- The rows of the query, each noted with the table's row it has.
   function cursor.note(rows)

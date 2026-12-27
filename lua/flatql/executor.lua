@@ -49,6 +49,15 @@ local function writable(session, schema, def, store, filling)
   session.dbs:materialize(store)
 end
 
+-- A table of a type that has no values of its own has no rows of its own either: it is no
+-- updatable table (11.3 GR 4 n), its subtables are.
+local function updatable(def)
+  if def.abstract then
+    local text = "cannot change table %s: its type %s is not instantiable"
+    E.raise("ERROR", text, def.name, def.of_type)
+  end
+end
+
 local instead_of -- INSERT, UPDATE, DELETE of a view (below)
 local merge_statement -- MERGE (below)
 
@@ -423,7 +432,7 @@ local function writer(session, def, st, alg, upsert)
   -- writes; the DELETE triggers of rows REPLACE deletes (with recursive_triggers).
   w.tb, w.ta, w.rdb, w.rda, w.moving, w.set_cids = nil, nil, nil, nil, nil, nil
   w.refired, w.updating, w.fk, w.skip, w.view_checks = nil, nil, nil, nil, nil
-  w.portion = nil
+  w.portion, w.top = nil, nil
   -- NEXT VALUE FOR's memories (planner's next_row): an INSERT's rows of VALUES, the row
   -- being written, a SET list's.
   w.memos, w.next_row, w.set_row = nil, {}, nil
@@ -529,7 +538,8 @@ end
 local function final_table(session, s, st)
   if s.delta == "final" then
     st.final = session.trig_depth or 0
-    session.final = st
+    session.final = session.final or {}
+    table.insert(session.final, st)
   end
 end
 
@@ -826,6 +836,9 @@ end
 -- TABLE).
 local function changed(w, row, old)
   w.n = w.n + 1
+  if w.top then
+    w.top.n = w.n + w.top.before
+  end
   local ret = w.ret
   if ret then
     w.out[#w.out + 1] = ret.values(w.gives_old and old or row)
@@ -835,7 +848,9 @@ end
 -- A statement's RETURNING clause compiled, or nil, and the list its rows go to.
 ---@return flatql.Returning?, table[]?
 local function returning(session, s, def, schema, st, param)
-  if not s.returning then
+  if s.gives then -- (the supertable's: write_family)
+    return s.gives.ret, s.gives.out
+  elseif not s.returning then
     return nil, nil
   end
   return planner.returning(session, s.returning, def, schema, st, param), {}
@@ -1349,6 +1364,7 @@ local function insert_statement(session, s, param)
   if def.view then
     return instead_of(session, s, param, schema, def)
   end
+  updatable(def)
   writable(session, schema, def, st)
   final_table(session, s, st)
   if def.foreign then
@@ -1733,10 +1749,65 @@ local function only(session, st, rows)
   return out
 end
 
+-- The rows an UPDATE or a DELETE on a supertable without ONLY writes, its subtables' too (fam:
+-- subtable.lua): picked of them all by run, which is the statement itself, then each table's
+-- written, as what it shows of the supertable's columns said.
+local function write_family(session, s, param, schema, def, st, fam, run)
+  for _, m in ipairs(fam.members) do
+    writable(session, m.schema, m.def, m.st)
+  end
+  local found = s.picked or s.only and { rows = s.only }
+  if not found then
+    found = {}
+    local first = {}
+    for k, v in pairs(s) do
+      first[k] = v
+    end
+    first.staging, first.returning = found, nil
+    run(session, first, param)
+  end
+  local top = { n = 0, before = 0 } -- the rows changed before a FAIL (M.run), of all tables
+  if not session.trig_depth then
+    session.top_writer, session.trig_depth = top, 0 -- (0: rows are found again as they moved)
+  end
+  local subtable = require("flatql.subtable")
+  local ret, out = returning(session, s, def, schema, st, param)
+  local n = 0
+  for _, x in ipairs(subtable.split(fam, found)) do
+    local one = {}
+    for k, v in pairs(s) do
+      one[k] = v
+    end
+    one.schema, one.table, one.member, one.shown = schema, x.m.def.name, x.m, def
+    one.where, one.from, one.limit, one.order_by, one.returning = nil, nil, nil, nil, nil
+    one.indexed_by, one.not_indexed = nil, nil
+    one.picked, one.only = x.vals and x or nil, not x.vals and x.rows or nil
+    one.gives = ret and { ret = subtable.returning(ret, x.m), out = out }
+    one.top, top.before = top, n
+    n = n + run(session, one, param).changes
+  end
+  return result(n, ret, out)
+end
+
+-- The family a statement on a table is of, nil when it is on the table alone.
+local function family_of(session, s, schema, def, st)
+  if not def.of_type or s.one_table or s.member then
+    return nil
+  end
+  return require("flatql.subtable").family(session, schema, def, st)
+end
+
 local function update_statement(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
   if def.view then
     return instead_of(session, s, param, schema, def)
+  end
+  updatable(def)
+  local fam = family_of(session, s, schema, def, st)
+  if fam and not s.staging then
+    return write_family(session, s, param, schema, def, st, fam, update_statement)
+  elseif fam then
+    def, st = fam.def, fam.store
   end
   writable(session, schema, def, st)
   final_table(session, s, st)
@@ -1813,7 +1884,7 @@ local function update_statement(session, s, param)
   end
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg)
-  w.sets, w.vals, w.updating = sets, vals, true
+  w.sets, w.vals, w.updating, w.top = sets, vals, true, s.top
   w.gives_old = s.delta == "old"
   w.set_row = cx and cx.next_row or nil
   w.capture = s.capture
@@ -2053,6 +2124,10 @@ local function explain_write(session, s, param)
   if s.portion then
     s = portioned(session, s, def, param)
   end
+  local fam = family_of(session, s, schema, def, st)
+  if fam then
+    def, st = fam.def, fam.store
+  end
   if def.view then
     eqp.add(session, "SCAN " .. (s.alias or def.name), s, "scan")
     return
@@ -2127,6 +2202,13 @@ local function delete_statement(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
   if def.view then
     return instead_of(session, s, param, schema, def)
+  end
+  updatable(def)
+  local fam = family_of(session, s, schema, def, st)
+  if fam and not s.staging then
+    return write_family(session, s, param, schema, def, st, fam, delete_statement)
+  elseif fam then
+    def, st = fam.def, fam.store
   end
   writable(session, schema, def, st)
   final_table(session, s, st)
@@ -2306,12 +2388,12 @@ local run_create_index, run_drop_index, run_reindex, system_target
 -- nothing is checked. An AUTOINCREMENT table goes on from its largest id, or from 1 with
 -- RESTART IDENTITY. Undone by ROLLBACK; changes() as it was.
 local function truncate_statement(session, s)
-  local dbs = session.dbs
+  local dbs, subtable = session.dbs, require("flatql.subtable")
   local list, seen = {}, {} -- seen: by database and name (a def may be read again)
   local function key(schema, name)
     return schema .. "." .. name:lower()
   end
-  local function add(schema, def, st)
+  local function add(schema, def, st, alone)
     if seen[key(schema, def.name)] then
       return
     end
@@ -2327,9 +2409,15 @@ local function truncate_statement(session, s)
     writable(session, schema, def, st)
     seen[key(schema, def.name)] = true
     list[#list + 1] = { schema = schema, def = def, st = st }
+    local d, sc = dbs:unit_of(schema)
+    for _, r in ipairs(def.of_type and not alone and subtable.proper(d.catalog, sc, def.name) or {}) do
+      local _, sdef, sst = dbs:find(schema, r[2])
+      add(schema, sdef, sst, true)
+    end
   end
   for _, t in ipairs(s.tables) do
-    add(dbs:find(t.schema, t.name))
+    local schema, def, st = dbs:find(t.schema, t.name)
+    add(schema, def, st, t.one_table)
   end
   local k = 1
   while k <= #list do
@@ -2418,6 +2506,7 @@ function merge_statement(session, s, param, explain)
     end
     has[c.match] = true
   end
+  updatable(def)
   if not explain then
     writable(session, schema, def, st)
     final_table(session, s, st)
@@ -2467,6 +2556,15 @@ function merge_statement(session, s, param, explain)
   local trs = {}
   for i, r in ipairs(st.rows) do
     trs[i] = r
+  end
+  local fam = family_of(session, s, schema, def, st)
+  if fam then -- (its subtables' rows too, each written in its table: subtable.lua)
+    for i = 2, explain and 1 or #fam.members do
+      local m = fam.members[i]
+      writable(session, m.schema, m.def, m.st)
+    end
+    trs = fam.rows()
+    session.trig_depth = session.trig_depth or 0
   end
   local tdef, trows = placed(def, trs, n)
   local sdef2, srows2 = placed(sdef, srows, ns)
@@ -2616,12 +2714,50 @@ function merge_statement(session, s, param, explain)
   if explain then
     return result(0, nil, nil)
   end
+  -- What an UPDATE's or a DELETE's clause does in a subtable: its own keys and triggers.
+  local function in_member(cl, m, its)
+    local mdef, one = m.def, { sets = {}, cids = {} }
+    for i, a in ipairs(cl.sets or {}) do
+      local cid = m.places[a.cid]
+      one.sets[i], one.cids[i] = { cid = cid, x = a.x }, cid
+    end
+    local cids = cl.sets and one.cids or nil
+    one.fk = fkey.plan(session, schema, mdef, cl.action, cids)
+    fkey.share(one.fk, marks)
+    one.moving = true
+    if its then
+      one.tb, one.ta = trigger.select(session, its, cl.action, mdef, cids)
+      trigger.begin(session, its, cl.action, mdef, cids)
+    end
+    return one
+  end
   local w = writer(session, def, st, nil)
   w.ret, w.out, w.n = ret, out, 0
   if not session.trig_depth then
     session.top_writer = w -- the rows written before a FAIL (M.run)
   end
   local gen = computed(session, def, st)
+  local main = { w = w, def = def, st = st, trigs = trigs, gen = gen, ret = ret }
+  local writers = {} -- of the subtables, as main, with what each clause does there
+  local function writer_of(m)
+    if not writers[m] then
+      local to = { w = writer(session, m.def, m.st, nil), def = m.def, st = m.st, clauses = {} }
+      to.gen, to.trigs = computed(session, m.def, m.st), trigger.of(session, schema, m.def)
+      to.ret = ret and require("flatql.subtable").returning(ret, m)
+      to.w.n = 0
+      writers[m] = to
+      for k, cl in ipairs(clauses) do
+        if cl.action == "update" or cl.action == "delete" then
+          to.clauses[cl] = in_member(clauses[k], m, to.trigs)
+        end
+      end
+    end
+    return writers[m]
+  end
+  local members = fam and fam.members or {}
+  for i = 2, #members do
+    writer_of(members[i])
+  end
   for _, cl in ipairs(clauses) do
     if trigs and cl.action ~= "nothing" then
       trigger.begin(session, trigs, cl.action, def, cl.cids)
@@ -2662,20 +2798,28 @@ function merge_statement(session, s, param, explain)
       end
       touched[trow] = true
     end
-    local cur = trow and trigger.current(session, trow)
+    local at = fam and trow and fam.of[trow]
+    local cur = trow and trigger.current(session, at and at.row or trow)
+    local to = main
+    if at and at.m.st ~= st and (a == "update" or a == "delete") then
+      to = writer_of(at.m)
+      cl = to.clauses[cl]
+    end
     if a and a ~= "nothing" and (cur or a == "insert") then
       state.action = ACTION[a]
       -- The writer as the action's statement would set it.
-      w.tb, w.ta, w.fk, w.gen = cl.tb, cl.ta, cl.fk, gen
+      ---@cast cl table
+      w = to.w
+      w.tb, w.ta, w.fk, w.gen = cl.tb, cl.ta, cl.fk, to.gen
       w.sets, w.vals, w.updating, w.moving, w.set_cids = nil, nil, nil, nil, nil
       w.rdb, w.rda = nil, nil
-      local gives = ret
+      local gives = to.ret
       if s.delta and a == (s.delta == "old" and "insert" or "delete") then
         gives = nil
       end
       w.ret, w.out, w.gives_old = gives, out, s.delta == "old"
-      if trigs and a ~= "delete" then
-        replace_triggers(session, w, trigs, def)
+      if to.trigs and a ~= "delete" then
+        replace_triggers(session, w, to.trigs, to.def)
       end
       if a == "insert" then
         local vals, mem = {}, cx.next_row or {}
@@ -2697,12 +2841,17 @@ function merge_statement(session, s, param, explain)
         w.moving, w.set_cids = cl.moving, cl.cids
         update_values(w, cur)
       else
-        local d = delete_loop(session, def, st, { cur }, cl.tb, cl.ta, gives, out, cl.fk, false)
+        local tb, ta = cl.tb, cl.ta
+        local d = delete_loop(session, to.def, to.st, { cur }, tb, ta, gives, out, cl.fk, false)
         w.n = w.n + d.changes
       end
     end
   end
-  return result(w.n, ret, out)
+  local changes = main.w.n
+  for _, to in pairs(writers) do
+    changes = changes + to.w.n
+  end
+  return result(changes, ret, out)
 end
 
 run_merge = framed(function(session, s, param)
@@ -2926,7 +3075,9 @@ local SERIALS = require("flatql.sequence").SERIALS
 local function serial_columns(session, schema, s)
   local any = false
   for _, c in ipairs(s.columns) do
-    any = any or c.identity ~= nil or (c.type ~= nil and SERIALS[c.type:lower()] ~= nil)
+    any = any
+      or c.identity and not c.identity.inherited
+      or (c.type ~= nil and SERIALS[c.type:lower()] ~= nil)
   end
   if not any then
     return s, {}
@@ -2944,7 +3095,9 @@ local function serial_columns(session, schema, s)
     end
     map[c], copy.columns[i] = n, n
     local serial = c.type and SERIALS[c.type:lower()]
-    if serial or c.identity then
+    if c.identity and c.identity.inherited then -- (a subtable's: subtable.lua)
+      n.notnull = true
+    elseif serial or c.identity then
       local o = {}
       for k, v in pairs(c.identity and c.identity.options or {}) do
         o[k] = v
@@ -3420,8 +3573,13 @@ local function with_dependents(session, schema, def, s, what, drop)
   if what == "table" then
     scopes = select(2, reference.scoped(d, sc, def.name))
   end
-  if (#fks > 0 or scopes) and not s.cascade then
+  local subs = what == "table" and require("flatql.subtable").direct(d.catalog, sc, def.name) or {}
+  if (#fks > 0 or scopes or subs[1]) and not s.cascade then
     refuse()
+  end
+  for _, r in ipairs(subs) do -- 11.31 GR 1
+    require("flatql.declare").notify(session, "notice", "drop cascades to table %s", r[2])
+    M.drop_table_cascade(session, { schema = schema, name = r[2], cascade = true })
   end
   -- (a routine does not keep a table: what it reads is looked for when it runs)
   local broken = scopes and reference.watch(session, "routine")

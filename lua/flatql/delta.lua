@@ -142,8 +142,8 @@ function M.prepare(session, s, param, run)
     local ok, res = pcall(within, session, withs, param, function()
       return run(change)
     end)
-    if session.final then
-      session.final.final = nil
+    for _, st in ipairs(session.final or {}) do
+      st.final = nil
     end
     session.runs, session.final = runs, final
     if not ok then

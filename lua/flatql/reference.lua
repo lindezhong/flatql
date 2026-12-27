@@ -540,13 +540,25 @@ function M.alter_scope(session, s, schema, def, d, sc, run)
   ---@cast ref table
   local typename = T.make_ref_type(ref.of, s.scope)
   M.check(session, typename, schema)
+  local above = def.under and def.above()
+  if above and above.by_name[lower(col.name)] then -- 11.17 SR 2, 11.18 SR 2
+    local what = 'the scope of column "%s" is that of supertable %s'
+    E.raise("ERROR", what, col.name, above.name)
+  end
   local broken = s.scope and function() end or M.watch(session)
+  local tables = { [lower(def.name)] = true } -- (its subtables' columns too: their GR 2 and 1)
+  for _, r in
+    ipairs(def.of_type and require("flatql.subtable").proper(d.catalog, sc, def.name) or {})
+  do
+    tables[lower(r[2])] = true
+  end
+  local edits = {}
   for _, r in ipairs(d.catalog.rows.columns) do
-    if r[1] == sc and lower(r[2]) == lower(def.name) and r[3] == cid - 1 then
-      M.write(session, d, { [r] = { [5] = typename } })
-      break
+    if r[1] == sc and tables[lower(r[2])] and lower(r[4]) == lower(col.name) then
+      edits[r] = { [5] = typename }
     end
   end
+  M.write(session, d, edits)
   local first = broken()
   if first and not s.cascade then
     local text = "cannot drop the scope of column %s of table %s because other objects depend on it"
@@ -632,12 +644,50 @@ local function no_scope(dom)
   E.raise("ERROR", "a reference of type %s has no scope", dom.name)
 end
 
+-- The family of the table a reference type's scope is, when it has subtables (subtable.lua).
+local function family_of(session, dom)
+  local schema, def = M.table_of(session, dom)
+  local _, _, st = session.dbs:find(schema, def.name)
+  return require("flatql.subtable").family(session, schema, def, st)
+end
+
+-- The type of a member of a family, as Catalog:domain gives it.
+local function type_of_member(session, m)
+  local d, sc = session.dbs:unit_of(m.schema)
+  return d.catalog:domain(sc, m.def.of_type)
+end
+
+-- What a reference to a row of a family gives: a value of the type of the table the row is in. f:
+-- that of the supertable's type; column: the self-referencing column.
+local function subrow(dom, column, cx, f, compile)
+  local session = cx.session
+  local fam = family_of(session, dom)
+  if not fam then
+    return f
+  end
+  local oid = compile(column, cx).f
+  local subtable, rowvalue = require("flatql.subtable"), require("flatql.rowvalue")
+  return function(row)
+    local m, found = subtable.find(fam, oid(row))
+    if not m or not found or m == fam.members[1] then
+      return f(row)
+    end
+    local of, items = type_of_member(session, m), {}
+    for i, a in ipairs(of.attributes) do
+      items[i] = found[m.def.by_name[lower(a.name)]]
+    end
+    return rowvalue.new(items, of.ty)
+  end
+end
+
 -- DEREF(e) as a node: the row as a value of the scoped table's type (6.23).
 local function resolution(session, dom, e)
   if not dom.scope then
     no_scope(dom)
   end
-  return subquery(session, dom, e, function(names, def, schema)
+  local oid
+  local node = subquery(session, dom, e, function(names, def, schema)
+    oid = names[1]
     local at, name = require("flatql.catalog").type_parts(def.of_type)
     -- (ALTER TYPE puts new columns last, whatever their attributes' places are)
     local list = {}
@@ -650,6 +700,12 @@ local function resolution(session, dom, e)
       quoted(name or def.of_type)
     )
   end)
+  local column = require("flatql.parser").parse("SELECT " .. oid)[1].columns[1].expr
+  -- (a function: the CAST is walked as a parsed node)
+  node.select.columns[1].expr.subrow = function(cx, f, compile)
+    return subrow(dom, column, cx, f, compile)
+  end
+  return node
 end
 
 -- What e.left->e.right is, e.left a reference: a node, nil when it is JSON's operator.
@@ -750,9 +806,11 @@ function M.treat(e, cx, compile)
   local f = x.f
   if from.scope and not M.above(from, to) then
     -- What the reference refers to is of the type of the table its row is in.
+    local fam = family_of(session, from)
     f = function(row)
       local v = x.f(row)
-      if v ~= NULL then
+      local m = fam and require("flatql.subtable").find(fam, v)
+      if v ~= NULL and not (m and M.above(type_of_member(session, m).ty, to)) then
         E.raise(
           "ERROR",
           "invalid target type specification: a value of type %s is not of type %s",
