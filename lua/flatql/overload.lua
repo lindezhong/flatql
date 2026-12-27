@@ -690,6 +690,10 @@ local function of_call(e, cx)
   if e.opts and e.opts.returning then
     local to = e.opts.returning
     return designator(cx.session, type(to) == "table" and to.type or to)
+  elseif name == "json_exists" then
+    return "BOOLEAN" -- (a predicate)
+  elseif name == "json_serialize" then
+    return "TEXT" -- (no RETURNING)
   elseif name:find("^json") and not GIVES[name] then
     return "JSON"
   elseif name == "xmlagg" then

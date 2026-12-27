@@ -699,3 +699,26 @@ query
 select lt(localtime), lt(localtimestamp), lt(localtime(0)), lt(localtimestamp(0)), lt(current_timestamp)
 ----
 'time','timestamp','time','timestamp','timestamptz'
+
+# JSON_EXISTS is a predicate, JSON_SERIALIZE without RETURNING gives a text (PostgreSQL's results)
+onlyif flatql
+statement ok
+create function jt (x boolean) returns varchar(20) return 'boolean'
+
+onlyif flatql
+statement ok
+create function jt (x json) returns varchar(20) return 'json'
+
+onlyif flatql
+statement ok
+create function jt (x text) returns varchar(20) return 'text'
+
+onlyif flatql
+statement ok
+create function jt (x blob) returns varchar(20) return 'blob'
+
+onlyif flatql
+query
+select jt(json_exists('{"a":1}', '$.a')), jt(json_serialize('{"a":1}')), jt(json_serialize('{"a":1}' returning blob)), jt(json_value('{"a":1}', '$.a')), jt(json_query('{"a":1}', '$.a')), jt(json_object('a': 1))
+----
+'boolean','text','blob','text','json','json'
