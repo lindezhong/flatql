@@ -1,0 +1,198 @@
+# The views of structured types (infoschema.lua; 9075-11 5.11, 5.26, 5.27, 5.35, 5.36, 5.39, 5.64)
+onlyif flatql
+statement ok
+create type addr as (street varchar(20) default 'none' collate nocase, zip integer) not final ref using varchar(10) method line (sep char(1)) returns varchar(40) deterministic returns null on null input, static method home () returns addr specific addr_home reads sql data, constructor method addr (z integer) returns addr self as result
+
+onlyif flatql
+statement ok
+create type office under addr as (floors integer array[3], boss ref(addr)) not final overriding method line (sep char(1)) returns varchar(40)
+
+onlyif flatql
+statement ok
+create type pair as (a integer, b row(x integer, y ref(addr))) not final ref from (a) method refs (r ref(addr) array) returns ref(addr) array
+
+onlyif flatql
+statement ok
+create type usd as decimal(10,2) final
+
+onlyif flatql
+query
+select udt_schema, udt_name, attribute_name, ordinal_position, attribute_default, data_type, character_maximum_length, collation_name, maximum_cardinality, attribute_udt_name, dtd_identifier, is_derived_reference_attribute from information_schema.attributes order by udt_name, ordinal_position
+----
+'main','addr','street',1,'''none''','character varying',20,'nocase',NULL,NULL,'1','NO'
+'main','addr','zip',2,NULL,'integer',NULL,NULL,NULL,NULL,'2','NO'
+'main','office','street',1,'''none''','character varying',20,'nocase',NULL,NULL,'1','NO'
+'main','office','zip',2,NULL,'integer',NULL,NULL,NULL,NULL,'2','NO'
+'main','office','floors',3,NULL,'ARRAY',NULL,NULL,3,NULL,'3','NO'
+'main','office','boss',4,NULL,'REF',NULL,NULL,NULL,'addr','4','NO'
+'main','pair','a',1,NULL,'integer',NULL,NULL,NULL,NULL,'1','YES'
+'main','pair','b',2,NULL,'ROW',NULL,NULL,NULL,NULL,'2','NO'
+
+onlyif flatql
+query
+select specific_name, udt_name, method_name, is_static, is_overriding, is_constructor, data_type, character_maximum_length, return_udt_name, dtd_identifier, method_language, is_deterministic, sql_data_access, is_null_call from information_schema.method_specifications order by udt_name, dtd_identifier
+----
+'line','addr','line','NO','NO','NO','character varying',40,NULL,'m1','SQL',NULL,'CONTAINS SQL','YES'
+'addr_home','addr','home','YES','NO','NO','USER-DEFINED',NULL,'addr','m2','SQL',NULL,'READS SQL DATA','NO'
+'addr','addr','addr','NO','NO','YES','USER-DEFINED',NULL,'addr','m3','SQL',NULL,'CONTAINS SQL','NO'
+'line_2','office','line','NO','YES','NO','character varying',40,NULL,'m1','SQL',NULL,'CONTAINS SQL','YES'
+'refs','pair','refs','NO','NO','NO','ARRAY',NULL,NULL,'m1','SQL',NULL,'CONTAINS SQL','NO'
+
+onlyif flatql
+query
+select m.udt_name, m.method_name, p.ordinal_position, p.parameter_mode, p.is_result, p.parameter_name, p.data_type, p.parameter_udt_name from information_schema.method_specification_parameters p join information_schema.method_specifications m using (specific_catalog, specific_schema, specific_name) order by 1, 2, 3
+----
+'addr','addr',1,'IN','YES','SELF','USER-DEFINED','addr'
+'addr','addr',2,'IN','NO','z','integer',NULL
+'addr','line',1,'IN','NO','SELF','USER-DEFINED','addr'
+'addr','line',2,'IN','NO','sep','character',NULL
+'office','line',1,'IN','NO','SELF','USER-DEFINED','office'
+'office','line',2,'IN','NO','sep','character',NULL
+'pair','refs',1,'IN','NO','SELF','USER-DEFINED','pair'
+'pair','refs',2,'IN','NO','r','ARRAY',NULL
+
+onlyif flatql
+query
+select udt_name, supertype_schema, supertype_name from information_schema.direct_supertypes
+----
+'office','main','addr'
+
+onlyif flatql
+query
+select user_defined_type_name, reference_type, data_type, character_maximum_length, source_dtd_identifier, ref_dtd_identifier from information_schema.user_defined_types order by 1
+----
+'addr','USER GENERATED','character varying',10,NULL,'0'
+'office','USER GENERATED','character varying',10,NULL,'0'
+'pair','DERIVED',NULL,NULL,NULL,NULL
+'usd',NULL,'numeric',NULL,'1',NULL
+
+# an attribute of a domain has its type and collation, and one a collation of its own
+onlyif flatql
+statement ok
+create collation ci for utf8 from nocase
+
+onlyif flatql
+statement ok
+create domain word as varchar(5) collate rtrim
+
+onlyif flatql
+statement ok
+create type dict as (w word, c varchar(3) collate ci) not final
+
+onlyif flatql
+query
+select attribute_name, data_type, character_maximum_length, collation_schema, collation_name from information_schema.attributes where udt_name = 'dict' order by ordinal_position
+----
+'w','character varying',5,'flatql','rtrim'
+'c','character varying',3,'main','ci'
+
+# references at any depth, tables' too
+onlyif flatql
+statement ok
+create table places of addr (ref is oid user generated)
+
+onlyif flatql
+statement ok
+create table offices of office under places
+
+onlyif flatql
+statement ok
+create table t (a integer, r ref(addr) scope places, l ref(office) array)
+
+onlyif flatql
+statement ok
+create view pv of addr (ref is oid user generated) as select cast(cast(oid as varchar(10)) as ref(addr)), street, zip from only (places)
+
+onlyif flatql
+statement ok
+create view ov of office under pv as select cast(cast(oid as varchar(10)) as ref(office)), street, zip, floors, boss from only (offices)
+
+onlyif flatql
+query
+select object_name, object_type, reference_type_identifier, data_type, udt_name, dtd_identifier from information_schema.referenced_types order by object_type, object_name, reference_type_identifier
+----
+'offices','TABLE','1','USER-DEFINED','office','r1'
+'offices','TABLE','5','USER-DEFINED','addr','r5'
+'ov','TABLE','1','USER-DEFINED','office','r1'
+'ov','TABLE','5','USER-DEFINED','addr','r5'
+'places','TABLE','1','USER-DEFINED','addr','r1'
+'pv','TABLE','1','USER-DEFINED','addr','r1'
+'t','TABLE','2','USER-DEFINED','addr','r2'
+'t','TABLE','a3','USER-DEFINED','office','ra3'
+'office','USER-DEFINED TYPE','4','USER-DEFINED','addr','r4'
+'pair','USER-DEFINED TYPE','am1','USER-DEFINED','addr','ram1'
+'pair','USER-DEFINED TYPE','f2_2','USER-DEFINED','addr','rf2_2'
+'refs','USER-DEFINED TYPE','a2','USER-DEFINED','addr','ra2'
+
+onlyif flatql
+query
+select object_name, object_type, collection_type_identifier, data_type, udt_name, dtd_identifier from information_schema.element_types order by object_type, object_name, collection_type_identifier
+----
+'offices','TABLE','4','integer',NULL,'a4'
+'ov','TABLE','4','integer',NULL,'a4'
+'t','TABLE','3','REF','office','a3'
+'office','USER-DEFINED TYPE','3','integer',NULL,'a3'
+'pair','USER-DEFINED TYPE','m1','REF','addr','am1'
+'refs','USER-DEFINED TYPE','2','REF','addr','a2'
+
+onlyif flatql
+query
+select object_name, object_type, row_identifier, field_name, data_type, udt_name from information_schema.fields order by field_name
+----
+'pair','USER-DEFINED TYPE','2','x','integer',NULL
+'pair','USER-DEFINED TYPE','2','y','REF','addr'
+
+onlyif flatql
+query
+select * from information_schema.direct_supertables
+----
+'flatql','main','offices','places'
+'flatql','main','ov','pv'
+
+# the functions of transform groups
+onlyif flatql
+statement ok
+create function usd_text (a usd) returns varchar(40) deterministic return cast(decimal(a) as varchar(20))
+
+onlyif flatql
+statement ok
+create function text_usd (a varchar(40)) returns usd deterministic return usd(cast(a as decimal(10,2)))
+
+onlyif flatql
+statement ok
+create transforms for usd line (to sql with function text_usd, from sql with function usd_text) other (from sql with function usd_text)
+
+onlyif flatql
+query
+select udt_name, specific_name, group_name, transform_type from information_schema.transforms order by group_name, transform_type
+----
+'usd','usd_text','line','FROM SQL'
+'usd','text_usd','line','TO SQL'
+'usd','usd_text','other','FROM SQL'
+
+# in an attached database, by its name here
+onlyif flatql
+statement ok
+attach ':memory:' as other
+
+onlyif flatql
+statement ok
+create type other.p as (n text) not final
+
+onlyif flatql
+statement ok
+create type other.q under p as (m integer) not final
+
+onlyif flatql
+query
+select udt_schema, udt_name, attribute_name from information_schema.attributes where udt_schema = 'other' order by udt_name, ordinal_position
+----
+'other','p','n'
+'other','q','n'
+'other','q','m'
+
+onlyif flatql
+query
+select * from information_schema.direct_supertypes where udt_schema = 'other'
+----
+'flatql','other','q','flatql','other','p'

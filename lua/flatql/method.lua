@@ -622,6 +622,18 @@ function M.schema(session, s)
   return x.schema
 end
 
+-- A specification's parameters as its routine has them, SELF of the type first.
+local function with_self(m, typename)
+  local params = {}
+  if m.kind ~= "static" then
+    params[1] = { name = "SELF", type = typename }
+  end
+  for _, p in ipairs(m.params) do
+    params[#params + 1] = p
+  end
+  return params
+end
+
 ---CREATE [OR REPLACE] METHOD (9075-2 11.60 SR 5, GR 4), its body checked by routine.lua: the row of
 ---flatql.routines, and the one it replaces.
 ---@param session table
@@ -649,13 +661,7 @@ function M.row(session, s)
     E.raise("ERROR", "method %s already exists", of)
   end
   local like = m.overriding and overridden(session, x, m, types) or m
-  local params = {}
-  if m.kind ~= "static" then
-    params[1] = { name = "SELF", type = x.row[2] }
-  end
-  for _, p in ipairs(m.params) do
-    params[#params + 1] = p
-  end
+  local params = with_self(m, x.row[2])
   local row = { x.sc, m.name, "method", require("flatql.routine").params_json(params), m.returns }
   row[6], row[7] = like.deterministic == true, like.null_call ~= false
   row[8], row[9] = like.data_access or "CONTAINS SQL", s.routine_sql
@@ -681,6 +687,23 @@ function M.of_row(session, r)
   end
   E.raise("CORRUPT", "method %s has no specification", r.row[2])
   return {}, {}
+end
+
+---The methods a type's row of flatql.types specifies (INFORMATION_SCHEMA), made or not: { m, like,
+---params (with SELF, a static one's without) }...
+---@param session table
+---@param schema string
+---@param s table { unit, inner }
+---@param row table
+---@return table[]
+function M.listed(session, schema, s, row)
+  local out = {}
+  for i, spec in ipairs(M.specs(row) or {}) do
+    local of = { [2] = spec.name, [SPECIFIC] = spec.specific, [TYPE] = row[2] }
+    local m, like = M.of_row(session, { schema = schema, d = s.unit, sc = s.inner, row = of })
+    out[i] = { m = m, like = like, params = with_self(m, row[2]) }
+  end
+  return out
 end
 
 ---What a method's row of flatql.routines is of (INFORMATION_SCHEMA): { m, like, dom }; nil for

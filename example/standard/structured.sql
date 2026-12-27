@@ -207,6 +207,9 @@ SELECT * FROM coaches;
 ALTER TABLE players ADD UNIQUE (name);
 INSERT INTO coaches (name) VALUES ('Ann');
 -- error: UNIQUE constraint failed: players.name
+SELECT table_name, supertable_name FROM INFORMATION_SCHEMA.DIRECT_SUPERTABLES;
+-- table_name | supertable_name
+-- coaches    | players
 DROP TABLE players;
 -- error: cannot drop table players because other objects depend on it
 DROP TABLE players CASCADE;
@@ -246,3 +249,30 @@ SELECT high FROM days;
 -- 21.5
 ALTER TRANSFORM FOR temp_c nice (DROP (FROM SQL));
 DROP TRANSFORM ALL FOR temp_c;
+
+-- What the standard's views show of types, their methods and tables.
+SELECT attribute_name, ordinal_position AS place, data_type
+  FROM INFORMATION_SCHEMA.ATTRIBUTES WHERE udt_name = 'item' ORDER BY 2;
+-- attribute_name | place | data_type
+-- label          | 1     | character varying
+-- cost           | 2     | integer
+SELECT udt_name, method_name, is_static, data_type
+  FROM INFORMATION_SCHEMA.METHOD_SPECIFICATIONS ORDER BY 1, 2;
+-- udt_name | method_name | is_static | data_type
+-- shape    | area        | NO        | numeric
+-- site     | label       | NO        | text
+-- square   | area        | NO        | numeric
+-- square   | square      | NO        | USER-DEFINED
+-- square   | unit        | YES       | USER-DEFINED
+SELECT udt_name, supertype_name FROM INFORMATION_SCHEMA.DIRECT_SUPERTYPES ORDER BY 1;
+-- udt_name | supertype_name
+-- coach    | player
+-- square   | shape
+-- student  | person
+SELECT object_name, udt_name FROM INFORMATION_SCHEMA.REFERENCED_TYPES
+  WHERE object_type = 'TABLE' ORDER BY 1, 2;
+-- object_name | udt_name
+-- cats        | human
+-- humans      | human
+-- items       | item
+-- wishes      | item

@@ -485,6 +485,7 @@ select data_type, datetime_precision from information_schema.columns where colum
 ----
 'timestamp with time zone',2
 'timestamp with time zone',2
+'timestamp with time zone',2
 
 # What views and routines use
 onlyif flatql

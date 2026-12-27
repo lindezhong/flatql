@@ -144,6 +144,58 @@ local VIEWS = {
     udt_catalog udt_schema udt_name scope_catalog scope_schema scope_name
     #maximum_cardinality dtd_identifier declared_data_type
     #declared_numeric_precision #declared_numeric_scale]],
+  attributes = [[udt_catalog udt_schema udt_name attribute_name #ordinal_position
+    attribute_default is_nullable data_type #character_maximum_length #character_octet_length
+    character_set_catalog character_set_schema character_set_name collation_catalog
+    collation_schema collation_name #numeric_precision #numeric_precision_radix
+    #numeric_scale #datetime_precision interval_type #interval_precision
+    attribute_udt_catalog attribute_udt_schema attribute_udt_name scope_catalog scope_schema
+    scope_name #maximum_cardinality dtd_identifier is_derived_reference_attribute
+    declared_data_type
+    #declared_numeric_precision #declared_numeric_scale]],
+  method_specifications = [[specific_catalog specific_schema specific_name udt_catalog
+    udt_schema udt_name method_name is_static is_overriding is_constructor data_type
+    #character_maximum_length #character_octet_length
+    character_set_catalog character_set_schema character_set_name collation_catalog
+    collation_schema collation_name #numeric_precision #numeric_precision_radix
+    #numeric_scale #datetime_precision interval_type #interval_precision
+    return_udt_catalog return_udt_schema return_udt_name scope_catalog scope_schema
+    scope_name #maximum_cardinality dtd_identifier method_language parameter_style
+    is_deterministic sql_data_access is_null_call to_sql_specific_catalog
+    to_sql_specific_schema to_sql_specific_name @created result_cast_from_data_type
+    result_cast_as_locator #result_cast_char_max_length #result_cast_char_octet_length
+    result_cast_char_set_catalog result_cast_char_set_schema result_cast_char_set_name
+    result_cast_collation_catalog result_cast_collation_schema result_cast_collation_name
+    #result_cast_numeric_precision #result_cast_numeric_radix #result_cast_numeric_scale
+    #result_cast_datetime_precision result_cast_interval_type
+    #result_cast_interval_precision result_cast_type_udt_catalog
+    result_cast_type_udt_schema result_cast_type_udt_name result_cast_scope_catalog
+    result_cast_scope_schema result_cast_scope_name #result_cast_max_cardinality
+    result_cast_dtd_identifier declared_data_type
+    #declared_numeric_precision #declared_numeric_scale]],
+  method_specification_parameters = [[specific_catalog specific_schema specific_name
+    #ordinal_position parameter_mode is_result as_locator parameter_name
+    from_sql_specific_catalog from_sql_specific_schema from_sql_specific_name data_type
+    #character_maximum_length #character_octet_length
+    character_set_catalog character_set_schema character_set_name collation_catalog
+    collation_schema collation_name #numeric_precision #numeric_precision_radix
+    #numeric_scale #datetime_precision interval_type #interval_precision
+    parameter_udt_catalog parameter_udt_schema parameter_udt_name scope_catalog
+    scope_schema scope_name #maximum_cardinality dtd_identifier declared_data_type
+    #declared_numeric_precision #declared_numeric_scale]],
+  referenced_types = [[object_catalog object_schema object_name object_type
+    reference_type_identifier data_type #character_maximum_length #character_octet_length
+    character_set_catalog character_set_schema character_set_name collation_catalog
+    collation_schema collation_name #numeric_precision #numeric_precision_radix
+    #numeric_scale #datetime_precision interval_type #interval_precision
+    udt_catalog udt_schema udt_name scope_catalog scope_schema scope_name
+    #maximum_cardinality dtd_identifier declared_data_type
+    #declared_numeric_precision #declared_numeric_scale]],
+  direct_supertypes = [[udt_catalog udt_schema udt_name supertype_catalog supertype_schema
+    supertype_name]],
+  direct_supertables = "table_catalog table_schema table_name supertable_name",
+  transforms = [[udt_catalog udt_schema udt_name specific_catalog specific_schema
+    specific_name group_name transform_type]],
   triggered_update_columns = [[trigger_catalog trigger_schema trigger_name
     event_object_catalog event_object_schema event_object_table event_object_column]],
   user_defined_types = [[user_defined_type_catalog user_defined_type_schema
@@ -1364,6 +1416,10 @@ function ROWS.user_defined_types(cx, emit)
       r.reference_type = rep.using and "USER GENERATED"
         or rep.from and "DERIVED"
         or "SYSTEM GENERATED"
+      if rep.using then -- (USER_DEFINED_TYPES GR 10)
+        r.ref_dtd_identifier = "0"
+        put_type(r, rep.using)
+      end
       r.is_instantiable, r.is_final = yes(dom.instantiable), yes(dom.final)
       r.ordering_form, r.ordering_category, r.source_dtd_identifier = "NONE", nil, nil
       r.ordering_routine_catalog, r.ordering_routine_schema = nil, nil
@@ -1381,10 +1437,130 @@ function ROWS.user_defined_types(cx, emit)
   end)
 end
 
+-- The structured types: fn(schema, row, s, dom, what names each in the udt_ columns).
+local function each_structured(cx, fn)
+  each_row(cx, "types", function(schema, row, s)
+    local dom = s.unit.catalog:domain(s.inner, row[2])
+    if dom.structured then
+      fn(schema, row, s, dom, function()
+        return { udt_catalog = OWNER, udt_schema = schema, udt_name = row[2] }
+      end)
+    end
+  end)
+end
+
+-- The attributes, inherited ones too (9075-2 4.7.7 has them in the type's descriptor).
+function ROWS.attributes(cx, emit)
+  each_structured(cx, function(schema, row, s, dom, named)
+    local from = {}
+    local rep = s.unit.catalog:domain(s.inner, T.make_ref_type(row[2])).rep
+    for _, name in ipairs(rep.from or {}) do
+      from[lower(name)] = true
+    end
+    for i, a in ipairs(dom.attributes) do
+      local r = named()
+      r.attribute_name, r.ordinal_position, r.attribute_default = a.name, i, a.default
+      r.is_nullable, r.dtd_identifier = "YES", ("%d"):format(i)
+      r.is_derived_reference_attribute = yes(from[lower(a.name)])
+      put_routine_type(cx, r, s, schema, a.type, "attribute_")
+      if a.collate then
+        local _, coll = s.unit.catalog:order(s.inner, a.collate)
+        put_collation(cx, r, { coll_name = a.collate, coll_row = coll })
+      else
+        put_collation(cx, r, dom.fields[i] or {})
+      end
+      emit(r)
+    end
+  end)
+end
+
+-- The methods as their types specify them, made (ROUTINES) or not. What the standard has of a
+-- method in another language only is NULL (6.32 GR 10); when one was specified is not recorded.
+function ROWS.method_specifications(cx, emit)
+  each_structured(cx, function(schema, row, s, _, named)
+    for k, x in ipairs(require("flatql.method").listed(cx.session, schema, s, row)) do
+      local r = named()
+      r.specific_catalog, r.specific_schema, r.specific_name = OWNER, schema, x.m.specific
+      r.method_name = x.m.name
+      r.is_static, r.is_constructor = yes(x.m.kind == "static"), yes(x.m.kind == "constructor")
+      r.is_overriding = yes(x.m.overriding)
+      r.method_language, r.dtd_identifier = "SQL", ("m%d"):format(k)
+      r.sql_data_access = x.like.data_access or "CONTAINS SQL"
+      r.is_null_call = yes(x.like.null_call == false)
+      put_routine_type(cx, r, s, schema, x.m.returns, "return_")
+      emit(r)
+    end
+  end)
+end
+
+function ROWS.method_specification_parameters(cx, emit)
+  each_structured(cx, function(schema, row, s)
+    for _, x in ipairs(require("flatql.method").listed(cx.session, schema, s, row)) do
+      for i, p in ipairs(x.params) do
+        local r = { specific_catalog = OWNER, specific_schema = schema }
+        r.specific_name, r.ordinal_position, r.parameter_mode = x.m.specific, i, "IN"
+        r.is_result = yes(i == 1 and x.like.result)
+        r.as_locator, r.parameter_name = "NO", p.name
+        r.dtd_identifier = ("%d"):format(i)
+        put_routine_type(cx, r, s, schema, p.type, "parameter_")
+        emit(r)
+      end
+    end
+  end)
+end
+
+function ROWS.direct_supertypes(cx, emit)
+  each_structured(cx, function(schema, _, _, dom, named)
+    if dom.super then
+      local r = named()
+      r.supertype_catalog, r.supertype_schema, r.supertype_name = OWNER, schema, dom.super.name
+      emit(r)
+    end
+  end)
+end
+
+-- Of subviews too (11.32: a view under another).
+function ROWS.direct_supertables(cx, emit)
+  for _, rel in ipairs(relations(cx)) do
+    local up = rel.def.under and require("flatql.subtable").super(rel.unit.catalog, rel.def)
+    if up then
+      emit({
+        table_catalog = OWNER,
+        table_schema = rel.schema,
+        table_name = rel.def.name,
+        supertable_name = up.name,
+      })
+    end
+  end
+end
+
+-- A row for each function of a group; the group every type has is of none.
+function ROWS.transforms(cx, emit)
+  each_row(cx, "types", function(schema, row)
+    for _, g in ipairs(require("flatql.transform").groups(row) or {}) do
+      for _, way in ipairs({ "from_sql", "to_sql" }) do
+        if g[way] then
+          emit({
+            udt_catalog = OWNER,
+            udt_schema = schema,
+            udt_name = row[2],
+            specific_catalog = OWNER,
+            specific_schema = schema,
+            specific_name = g[way],
+            group_name = g.group,
+            transform_type = way == "to_sql" and "TO SQL" or "FROM SQL",
+          })
+        end
+      end
+    end
+  end)
+end
+
 -- The types in a type: a row for the elements of each array or multiset type and for each field of
--- each row type, at any depth. declared the type of an object, id its DTD_IDENTIFIER; the elements'
--- is "a" and it (PostgreSQL's), so an element's elements have aa and it; the i-th field's is "f",
--- i, "_" and it. unit, inner, schema: the object's database; what is emitted: "element" or "field".
+-- each row type, and for the type each reference is to, at any depth. declared the type of an
+-- object, id its DTD_IDENTIFIER; the elements' is "a" and it (PostgreSQL's), so an element's
+-- elements have aa and it; the i-th field's is "f", i, "_" and it; a reference's type is "r" and
+-- it. s, schema: the object's database; what is emitted: "element", "field" or "referenced".
 local function put_inner(cx, emit, about, declared, id, s, schema, what)
   local function typed(name)
     return s.unit and s.unit.catalog:domain(s.inner, name)
@@ -1410,7 +1586,10 @@ local function put_inner(cx, emit, about, declared, id, s, schema, what)
     emit(r)
   end
   local function walk(name, at)
-    local whole = base(name)
+    local whole, dom = base(name)
+    if what == "referenced" and dom and dom.ref then
+      put({ reference_type_identifier = at, dtd_identifier = "r" .. at }, dom.of)
+    end
     local of = whole and T.collection_type(whole)
     local row = whole and not of and T.row_type(whole)
     if of then
@@ -1453,6 +1632,17 @@ local function inner_types(cx, emit, what)
     local about = { schema = schema, name = row[2], type = "USER-DEFINED TYPE" }
     if row[3] ~= NULL then -- (a distinct type's)
       put_inner(cx, emit, about, row[3], "1", s, schema, what)
+      return
+    end
+    for i, a in ipairs(s.unit.catalog:domain(s.inner, row[2]).attributes or {}) do
+      put_inner(cx, emit, about, a.type, ("%d"):format(i), s, schema, what)
+    end
+    for k, x in ipairs(require("flatql.method").listed(cx.session, schema, s, row)) do
+      put_inner(cx, emit, about, x.m.returns, ("m%d"):format(k), s, schema, what)
+      local own = { schema = schema, name = x.m.specific, type = "USER-DEFINED TYPE" }
+      for i, p in ipairs(x.params) do
+        put_inner(cx, emit, own, p.type, ("%d"):format(i), s, schema, what)
+      end
     end
   end)
   each_row(cx, "routines", function(schema, row, s)
@@ -1481,6 +1671,10 @@ end
 
 function ROWS.fields(cx, emit)
   inner_types(cx, emit, "field")
+end
+
+function ROWS.referenced_types(cx, emit)
+  inner_types(cx, emit, "referenced")
 end
 
 -- What a query or a routine's statements use ----------------------------------------------

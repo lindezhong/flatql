@@ -291,6 +291,31 @@ select new p1().f()
 ----
 2200G
 
+# by hand: 9075-11 5.36 CR 2, 5.35 CR 1; a method is in its type's descriptor, made or not
+skipif postgresql
+query
+select method_name, is_static, is_constructor, data_type from information_schema.method_specifications where udt_name = 'm' order by specific_name
+----
+'m','NO','YES','USER-DEFINED'
+'plus','NO','NO','USER-DEFINED'
+'twice','NO','NO','integer'
+
+# by hand: SELF is the first parameter (9075-2 4.7.7)
+skipif postgresql
+query
+select ordinal_position, parameter_name, data_type from information_schema.method_specification_parameters where specific_name = 'plus' order by ordinal_position
+----
+1,'SELF','USER-DEFINED'
+2,'n','integer'
+
+# by hand: 9075-11 5.11; PostgreSQL has the same for the type without NOT FINAL
+skipif postgresql
+query
+select attribute_name, ordinal_position, data_type from information_schema.attributes where udt_name = 'addr' order by ordinal_position
+----
+'street',1,'character varying'
+'zip',2,'integer'
+
 feature S024
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
@@ -500,6 +525,14 @@ alter type alt drop attribute a restrict
 ----
 42703
 
+# by hand: 9075-11 5.27 CR 1
+skipif postgresql
+query
+select udt_name, supertype_name from information_schema.direct_supertypes order by udt_name
+----
+'square','shape'
+'st2','st'
+
 feature S025
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
@@ -688,6 +721,13 @@ query
 select owner is null, owner -> name from pets
 ----
 FALSE,NULL
+
+# by hand: 9075-11 5.39 CR 1
+skipif postgresql
+query
+select object_name, object_type, data_type, udt_name from information_schema.referenced_types where object_name = 'pets'
+----
+'pets','TABLE','USER-DEFINED','person'
 
 feature S043
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
@@ -1289,6 +1329,13 @@ query
 select count(*) from pets
 ----
 0
+
+# by hand: 9075-11 5.26 CR 1
+skipif postgresql
+query
+select table_name, supertable_name from information_schema.direct_supertables
+----
+'students','people'
 
 feature S090
 statement ok
@@ -2071,6 +2118,17 @@ drop transforms all for num cascade
 skipif postgresql
 statement ok
 drop function num_out (num) restrict
+
+skipif postgresql
+statement ok
+create transform for num z (to sql with function num_in (integer))
+
+# by hand: 9075-11 5.64 CR 1
+skipif postgresql
+query
+select udt_name, specific_name, group_name, transform_type from information_schema.transforms
+----
+'num','num_in','z','TO SQL'
 
 feature S242
 # by hand: PostgreSQL's transforms are for its procedural languages (11.68)

@@ -3122,7 +3122,7 @@ other type.
 - A file has the value as a JSON object; Lua gets and gives a table by the attributes' names.
 - An attribute may refer to a row of a table, `REF(t)`: [references](#references).
 - They are kept in [`flatql.types`](metadata.md#stored-flatql), and shown by
-  `INFORMATION_SCHEMA.USER_DEFINED_TYPES`.
+  `INFORMATION_SCHEMA.USER_DEFINED_TYPES` and `ATTRIBUTES`.
 
 #### Subtypes
 
@@ -3164,6 +3164,7 @@ that type and its own after them, whose names must be others. PostgreSQL and SQL
 - `DROP TYPE student` is an error while a type is under it, `CASCADE` drops that too; also, with
   `CASCADE` as well, while a column of a supertype has a value of it (`cannot drop type student
   because column who of table members has values of it`, `2BP01`).
+- `INFORMATION_SCHEMA.DIRECT_SUPERTYPES` has the type each is under.
 
 #### Methods
 
@@ -3217,7 +3218,8 @@ A method is a function that belongs to a structured type. PostgreSQL and SQLite 
 - A [cast](#casts-of-your-own) may be one: `CREATE CAST (square AS integer) WITH METHOD m () FOR
   square`.
 - They are kept in [`flatql.types` and `flatql.routines`](metadata.md#stored-flatql), and shown by
-  `INFORMATION_SCHEMA.ROUTINES` and `PARAMETERS`.
+  `INFORMATION_SCHEMA.ROUTINES` and `PARAMETERS`; `METHOD_SPECIFICATIONS` and
+  `METHOD_SPECIFICATION_PARAMETERS` have what the types specify, with a body or without.
 
 #### Orderings
 
@@ -3371,7 +3373,8 @@ in reading and writing, but has no types or references; SQLite has neither.
   is that type's, and `TREAT(r AS REF(coach))` is right for a row of `coaches`.
 - **`DROP TABLE`** is refused while there are subtables; `CASCADE` drops them. `ADD SCOPE` and
   `DROP SCOPE` for a column of the supertable change the subtables' columns.
-- `flatql.tables` has the supertable's name in `under`.
+- `flatql.tables` has the supertable's name in `under`, `INFORMATION_SCHEMA.DIRECT_SUPERTABLES`
+  the two.
 - **Constraints** of a table hold for the rows of its subtables too: a `CHECK`, a `NOT NULL` and a
   `FOREIGN KEY` for each, a `PRIMARY KEY` or `UNIQUE` over all of them together. A `FOREIGN KEY` to
   the table finds the rows of its subtables, and its actions follow them. (In PostgreSQL's
@@ -3475,7 +3478,8 @@ a structured type, with references to them. PostgreSQL and SQLite have none.
 - `DROP VIEW` is refused while there are subviews, or references with the view as their scope;
   `CASCADE` drops the ones, and leaves the others without a scope. `ALTER TYPE` renames an attribute
   with `CASCADE`, but does not add, drop or change one while its type has a view (`2BP01`).
-- `INFORMATION_SCHEMA.TABLES` and `flatql.tables` have the type as a typed table's.
+- `INFORMATION_SCHEMA.TABLES` and `flatql.tables` have the type as a typed table's,
+  `DIRECT_SUPERTABLES` the view a subview is under.
 
 #### Transforms
 
@@ -3518,7 +3522,7 @@ outside SQL. PostgreSQL's `CREATE TRANSFORM` is another thing, for its procedura
 - A prepared statement keeps the groups it was prepared with, Lua's too.
 - `CURRENT_DEFAULT_TRANSFORM_GROUP` and `CURRENT_TRANSFORM_GROUP_FOR_TYPE t` are the names.
 - **`ALTER TRANSFORM`** adds functions to groups or takes them out. `DROP FUNCTION` of one is
-  refused (`2BP01`), `CASCADE` drops its groups.
+  refused (`2BP01`), `CASCADE` drops its groups. `INFORMATION_SCHEMA.TRANSFORMS` shows them.
 
 ### Casts of your own
 
