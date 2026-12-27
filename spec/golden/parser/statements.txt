@@ -958,11 +958,11 @@
 (select
   (*)
   (from (select (*) (from t)) (match-recognize (measure (last (col x.c) (final)) as l) (measure (count * (running)) as n) (all-rows omit) (skip-to past) (pattern (seq x (exclude (repeat{1,} y)))) (define x (col TRUE)))))
--- SELECT * FROM TABLE (f(t => TABLE (s.emp) AS e (a, b) PARTITION BY (a, e.b) ORDER BY (b DESC NULLS LAST, a), n => 1)) AS x (c), g(TABLE (SELECT 1) PARTITION BY (), h(1) ORDER BY k, TABLE (h(2)) PRUNE WHEN EMPTY, TABLE (t) prune PARTITION BY a KEEP WHEN EMPTY ORDER BY a, h(3) KEEP WHEN EMPTY, DESCRIPTOR (a, bc double precision, d numeric(3, 1) ARRAY), CAST (NULL AS DESCRIPTOR))
+-- SELECT * FROM TABLE (f(t => TABLE (s.emp) AS e (a, b) PARTITION BY (a, e.b) ORDER BY (b DESC NULLS LAST, a), n => 1)) AS x (c), g(TABLE (SELECT 1) PARTITION BY (), h(1) ORDER BY k, TABLE (h(2)) PRUNE WHEN EMPTY, TABLE (t) prune PARTITION BY a KEEP WHEN EMPTY ORDER BY a, h(3) KEEP WHEN EMPTY, DESCRIPTOR (a, bc double precision, d numeric(3, 1) ARRAY), CAST (NULL AS DESCRIPTOR) COPARTITION (a, s.b), (c, d, e))
 (select
   (*)
   (from f (args t=>(table-argument (select (*) (from s.emp as e (columns a b))) (partition (col a) (col e.b)) (order-by (col b) desc nulls-last) (order-by (col a))) n=>1) as x (columns c))
-  (join comma g (args (table-argument (select (*) (from (select (column 1)))) (partition )) (table-argument (select (*) (from h)) (order-by (col k))) (table-argument (select (*) (from h)) prune) (table-argument (select (*) (from t as prune)) (partition (col a)) keep (order-by (col a))) (table-argument (select (*) (from h)) keep) (descriptor (a) (bc double precision) (d numeric(3,1) ARRAY)) (cast NULL DESCRIPTOR))))
+  (join comma g (args (table-argument (select (*) (from (select (column 1)))) (partition )) (table-argument (select (*) (from h)) (order-by (col k))) (table-argument (select (*) (from h)) prune) (table-argument (select (*) (from t as prune)) (partition (col a)) keep (order-by (col a))) (table-argument (select (*) (from h)) keep) (descriptor (a) (bc double precision) (d numeric(3,1) ARRAY)) (cast NULL DESCRIPTOR) (copartition (a s.b) (c d e)))))
 -- SELECT m OVER w, m OVER (w MEASURES first(x.a) AS m ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING PATTERN (x+) DEFINE x AS TRUE), a over FROM t WINDOW w AS (ORDER BY a MEASURES last(a) AS m ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING AFTER MATCH SKIP TO x SEEK PATTERN (x y) DEFINE y AS TRUE)
 (select
   (column (measure m (over w)))

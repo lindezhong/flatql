@@ -755,6 +755,9 @@ function M.parse(sql, file, dynamic)
       end
       list[#list + 1] = is_kw("AS") and later_parsers("type").as_type(x, t) or x
     until not accept_op(",")
+    if tables and is_word("COPARTITION") and later_parsers("ptf").copartition_next() then
+      list.copartition = later_parsers("ptf").copartition()
+    end
     built.tables = around
     return list, names
   end
@@ -8488,7 +8491,14 @@ local function dump_from(s, add)
     end
     for _, a in ipairs(f.args or {}) do
       if a.kind == "table_arg" then
-        parts[#parts + 1] = "(args " .. dump_args(f) .. ")"
+        local together = f.args.copartition and " (copartition" or ""
+        for _, group in ipairs(f.args.copartition or {}) do
+          for n, r in ipairs(group) do
+            together = together .. (n == 1 and " (" or " ") .. q(r.schema, r.name)
+          end
+          together = together .. ")"
+        end
+        parts[#parts + 1] = "(args " .. dump_args(f) .. together .. (together ~= "" and "))" or ")")
         break
       end
     end

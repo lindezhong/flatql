@@ -12,7 +12,8 @@
 -- Each table argument is computed, split by PARTITION BY and ordered; the function runs once for
 -- each partition (the standard's virtual processors), one after another, or for each combination of
 -- the partitions of several tables (B201, B207). A table with row semantics is one partition, as is
--- one without PARTITION BY.
+-- one without PARTITION BY. The tables of a COPARTITION (B202, B203) have their partitions matched
+-- by their keys instead, as a FULL JOIN would.
 --
 -- The rules are from the grammar of SQL:2016 and the paper of its authors (SIGMOD Record 47(2)):
 -- the text of the standard was not at hand. PostgreSQL and SQLite have no such functions.
@@ -185,8 +186,10 @@ local function table_input(cx, f, p, node, outer, planner)
       or node.empty:upper() .. " WHEN EMPTY"
     E.raise("ERROR", "%s(): %s has row semantics: no %s", f.name, p.name, what)
   end
+  x.terms = {} -- of PARTITION BY, compiled
   x.prune = (node.empty or p.empty) == "prune"
   x.pass = p.pass_through and p.name or nil
+  x.item = item
   x.qual = visible and { schema = not item.alias and item.schema or nil, table = visible } or nil
   -- PARTITION BY and ORDER BY: its columns, by its name too.
   local pcx = planner.context(session, nil, cx.param)
@@ -210,7 +213,7 @@ local function table_input(cx, f, p, node, outer, planner)
       E.raise("ERROR", "duplicate column name in PARTITION BY: %s", e.name)
     end
     seen[c.cid] = true
-    x.partition[i] = c.cid
+    x.partition[i], x.terms[i] = c.cid, c
     pterms[i] = { cmp = planner.cmpfn(c.coll), nulls_first = true }
   end
   for i, o in ipairs(node.order or {}) do
@@ -225,6 +228,73 @@ local function table_input(cx, f, p, node, outer, planner)
   end
   x.compare_keys, x.compare = planner.order_compare(pterms), planner.order_compare(oterms)
   return x
+end
+
+-- Affinities whose values have one order.
+local NUMBER = {
+  integer = "number",
+  real = "number",
+  decimal = "number",
+  decfloat = "number",
+  numeric = "number",
+}
+
+-- The tables of a COPARTITION, planned together: the parameters' numbers, by their names, and what
+-- compares two partitions' keys, which all of them are then split by.
+local function together(cx, group, inputs, taken, planner)
+  local session = cx.session
+  local members = {}
+  for _, r in ipairs(group) do
+    local found
+    for k in pairs(inputs) do
+      local q = inputs[k].qual
+      local named = q and lower(q.table) == lower(r.name)
+      if named and (not r.schema or q.schema and lower(q.schema) == lower(r.schema)) then
+        if found then
+          E.raise("ERROR", "COPARTITION: two table arguments are named %s", r.name)
+        end
+        found = k
+      end
+    end
+    if not found then
+      E.raise("ERROR", "COPARTITION: no table argument is named %s", r.name)
+    elseif taken[found] then
+      E.raise("ERROR", "COPARTITION: %s is there twice", r.name)
+    end
+    local x = inputs[found]
+    if #x.partition == 0 then
+      E.raise("ERROR", "COPARTITION: %s has no PARTITION BY", r.name)
+    elseif members[1] and #inputs[members[1]].partition ~= #x.partition then
+      E.raise("ERROR", "COPARTITION: the tables are not partitioned by as many columns")
+    end
+    taken[found] = true
+    members[#members + 1] = found
+    local base = x.inner.base
+    if session.renaming and base and x.item.name and not x.item.alias then
+      session.renaming.table(r, nil, base.def) -- (the table's own name)
+    end
+  end
+  local first, terms = inputs[members[1]], {}
+  for i, c in ipairs(first.terms) do
+    local coll = c.coll
+    for n = 2, #members do
+      local o = inputs[members[n]].terms[i]
+      local a, b = NUMBER[c.aff] or c.aff or "blob", NUMBER[o.aff] or o.aff or "blob"
+      if a ~= b and a ~= "blob" and b ~= "blob" then
+        local names = { first.names[c.cid], inputs[members[n]].names[o.cid] }
+        E.raise("ERROR", "COPARTITION: %s and %s cannot be compared", names[1], names[2])
+      end
+      local l, r = { kind = "compiled", x = c }, { kind = "compiled", x = o }
+      planner.compile({ kind = "binary", op = "=", left = l, right = r }, cx) -- (checked)
+      coll = n == 2 and planner.collation(c, o) or coll
+    end
+    terms[i] = { cmp = planner.cmpfn(coll), nulls_first = true }
+  end
+  members.compare = planner.order_compare(terms)
+  for _, k in ipairs(members) do
+    inputs[k].compare_keys = members.compare
+  end
+  return members
 end
 
 -- What the function is told of a table argument: its columns, what it is partitioned by and
@@ -243,10 +313,12 @@ local function described(x)
   return out
 end
 
--- The partitions of a table argument, in the order of their keys: { key, rows }...
+-- The partitions of a table argument that have rows, in the order of their keys: { key, rows }...
 local function partitions(x)
   local rows, np, no = x.rows(), #x.partition, #x.order
-  if np + no == 0 then
+  if #rows == 0 then
+    return {}
+  elseif np + no == 0 then
     return { { key = {}, rows = rows } }
   end
   local list = {}
@@ -272,22 +344,49 @@ local function partitions(x)
     end
     part.rows[#part.rows + 1] = r.row
   end
-  if not part then -- (an empty table: one partition, without rows)
-    local key = {}
-    for k = 1, np do
-      key[k] = NULL
-    end
-    out[1] = { key = key, rows = {} }
-  end
   return out
 end
 
--- Those partitions the function runs for.
-local function kept(x, parts)
-  if x.prune and parts[1] and #parts[1].rows == 0 then -- (only an empty table has an empty one)
-    return {}
+-- The partition of a table without rows, or without any of a key: its columns are NULL.
+local function empty(x)
+  local key = {}
+  for k = 1, #x.partition do
+    key[k] = NULL
   end
-  return parts
+  return { key = key, rows = {} }
+end
+
+-- What the partitions of the tables of a unit (one, or those of a COPARTITION) that the function
+-- runs for together are: { [parameter] = partition }...
+local function combinations(unit, inputs)
+  local lists, at, out = {}, {}, {}
+  for n, k in ipairs(unit) do
+    lists[n], at[n] = partitions(inputs[k]), 1
+  end
+  repeat
+    local least
+    for n, list in ipairs(lists) do
+      local key = list[at[n]] and list[at[n]].key
+      if key and (not least or unit.compare(key, least) < 0) then
+        least = key
+      end
+    end
+    local parts, whole = {}, true
+    for n, k in ipairs(unit) do
+      local part = lists[n][at[n]]
+      if part and (not unit.compare or unit.compare(part.key, least) == 0) then
+        at[n] = at[n] + 1
+      else
+        part = empty(inputs[k])
+        whole = whole and not inputs[k].prune
+      end
+      parts[k] = part
+    end
+    if whole and (least or #out == 0) then
+      out[#out + 1] = parts
+    end
+  until not least
+  return out
 end
 
 -- A row as the function gets it: its own to change.
@@ -344,6 +443,21 @@ function M.def(cx, f, d, outer, planner)
       args[k] = T.fromlua(p.default)
     elseif not a then
       E.raise("ERROR", "%s() needs an argument for %s", f.name, p.name)
+    end
+  end
+
+  -- The tables that are partitioned together, and each other one: { parameter..., compare? }.
+  local units, taken, unit_of = {}, {}, {}
+  for _, group in ipairs(f.args.copartition or {}) do
+    local unit = together(cx, group, inputs, taken, planner)
+    for _, k in ipairs(unit) do
+      unit_of[k] = unit
+    end
+  end
+  for k = 1, #params do
+    if inputs[k] and not (unit_of[k] and unit_of[k].placed) then
+      units[#units + 1] = unit_of[k] or { k }
+      units[#units].placed = true
     end
   end
 
@@ -461,14 +575,12 @@ function M.def(cx, f, d, outer, planner)
           out[#out + 1] = r
         end
       end
-      -- One processor for each combination of the partitions, the first table's outermost.
-      local lists = {} -- { parameter, its partitions }...
-      for k = 1, #params do
-        if inputs[k] then
-          lists[#lists + 1] = { k, kept(inputs[k], partitions(inputs[k])) }
-          if #lists[#lists][2] == 0 then
-            return out
-          end
+      -- One processor for each combination of the units' partitions, the first's outermost.
+      local lists = {}
+      for n, unit in ipairs(units) do
+        lists[n] = combinations(unit, inputs)
+        if #lists[n] == 0 then
+          return out
         end
       end
       local parts = {}
@@ -477,8 +589,10 @@ function M.def(cx, f, d, outer, planner)
           processor(parts)
           return
         end
-        for _, part in ipairs(lists[n][2]) do
-          parts[lists[n][1]] = part
+        for _, of_unit in ipairs(lists[n]) do
+          for k, part in pairs(of_unit) do
+            parts[k] = part
+          end
           combine(n + 1)
         end
       end

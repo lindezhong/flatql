@@ -270,13 +270,14 @@ parts:   PARTITION BY (columns)    -- beside an outer join
 table:   [db.]name [[AS] alias] | [LATERAL] (SELECT ...) [[AS] alias]
          | [LATERAL] (VALUES ...) [[AS] alias] | (tables) [[AS] alias]
          | [LATERAL] f(args) [WITH ORDINALITY] [[AS] alias]
-         | [TABLE (] f([name =>] targ | desc | expr, ...) [)] [[AS] alias]
+         | [TABLE (] f([name =>] targ | desc | expr, ... [copart]) [)] [[AS] alias]
          | [LATERAL] JSON_TABLE(...) [[AS] alias] | [LATERAL] XMLTABLE(...) [[AS] alias]
          | FINAL | NEW | OLD TABLE (INSERT | UPDATE | DELETE | MERGE ...) [[AS] alias]
          -- each alias may name the columns too: [AS] alias (columns)
 targ:    TABLE (table | SELECT ... | f(args)) [[AS] alias [(columns)]]    -- a whole table
          [PARTITION BY column | (columns)] [PRUNE | KEEP WHEN EMPTY]
          [ORDER BY tkey | (tkey, ...)]
+copart:  COPARTITION (argument, argument, ...), ...    -- by the names the tables have
 desc:    DESCRIPTOR (column [type], ...) | CAST (NULL AS DESCRIPTOR)    -- a list of columns
 tkey:    column [ASC|DESC] [NULLS FIRST|LAST]
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
@@ -483,12 +484,17 @@ SELECT date('2026-01-01', '+' || value || ' days') FROM generate_series(0, 6);
 A function in FROM may take a whole table for an argument, and the columns it gives may depend on
 that table (the standard's B200, SQL:2016). Extensions have such functions
 ([how to write one](extensions.md#polymorphic-table-functions)); PostgreSQL and SQLite have none.
-`unpivot` is the one shown there:
+`unpivot` is the one shown there, `joined` one that joins two tables:
 
 ```sql
 SELECT o.id, u.field, u.value
 FROM TABLE (unpivot(TABLE (orders) AS o PARTITION BY id)) AS u
 WHERE u.field <> 'id';
+
+SELECT s.who, d.title
+FROM TABLE (joined(TABLE (staff) AS s PARTITION BY dept,
+                   TABLE (depts) AS d PARTITION BY id
+                   COPARTITION (s, d)));
 ```
 
 - `TABLE (name)`, `TABLE (SELECT ...)` or `TABLE (f(args))` is the argument: a table, a view, a
@@ -508,6 +514,12 @@ WHERE u.field <> 'id';
   alias. The two aliases must differ.
 - With several tables (B201) the function runs for each combination of their partitions (B207),
   each table's own.
+- `COPARTITION (s, d)` after the last argument (B202) matches the partitions of tables, named as
+  the query names them, by the values of their `PARTITION BY` instead, as a `FULL JOIN` would;
+  `NULL`s match. Where a table lacks a partition the function sees it empty, and its columns are
+  `NULL`; if the table is pruned the function does not run. The tables have as many columns in
+  `PARTITION BY`, whose types can be compared. Several such lists (B203) are combined as tables
+  are; a table is in one of them at most.
 - An empty table: the function runs once, or not at all when it is declared so (`prune`, and row
   semantics always); not run for one table, it is not run at all. `PRUNE WHEN EMPTY` and `KEEP
   WHEN EMPTY` (B204) say it for one call, but not of row semantics.

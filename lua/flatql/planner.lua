@@ -290,6 +290,16 @@ end
 
 M.name_matches = name_matches
 
+-- The scope and the number of the table's column that column cid of a scope is (MATCH_RECOGNIZE's,
+-- a polymorphic function's), { scope, cid }, or nil.
+function M.origin_of(sc, cid)
+  local from = sc.origin and sc.origin[cid]
+  while from and from[1].base and from[2] > #from[1].from.columns do
+    from = { from[1].base, from[2] }
+  end
+  return from
+end
+
 local function qualified(e)
   local parts = {}
   for _, p in ipairs({ e.schema or false, e.table or false, e.name }) do
@@ -489,11 +499,10 @@ function lookup_name(e, cx, env)
   local rn = cnt > 0 and cx.session and cx.session.renaming
   if rn then -- ALTER TABLE ... RENAME notes the names it renames (rename.lua)
     local base = msc.base
-    local from = msc.origin and msc.origin[mcid] -- (MATCH_RECOGNIZE's: rowpattern.lua)
-    while from and from[1].base and from[2] > #from[1].from.columns do
-      from = { from[1].base, from[2] }
-    end
-    if from then
+    local from = M.origin_of(msc, mcid)
+    if from and msc.def.ptf then
+      rn.column(e, from[1], from[2]) -- (its qualifier is that table's name)
+    elseif from then
       rn.column({ kind = "column", name = e.name, tok = e.tok }, from[1], from[2])
     elseif base and mcid > #msc.from.columns then
       -- A column of a table with AS alias (columns) that the list leaves its name: the
@@ -6694,7 +6703,7 @@ end
 function M.ptf_def(cx, f, d, outer, materialized)
   local p = M.match_planner()
   p.rows_of, p.subquery_def, p.typed_def = rows_of, subquery_def, typed_def
-  p.column_list = column_list
+  p.column_list, p.collation = column_list, collation
   function p.input(at, sel, around, name)
     return materialized(name, M.input_plan, at, sel, around)
   end
@@ -7042,7 +7051,9 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         if only or not c.table or not sc.def.ptf and scope_matches(sc, c.schema, c.table) then
           seen = true
           if session.renaming and not c.quiet then -- (MATCH_RECOGNIZE's names what it reads)
-            session.renaming.star(c, sc) -- t.* (RENAME TO), and * (ALTER COLUMN ... TYPE)
+            -- t.* (RENAME TO), and * (ALTER COLUMN ... TYPE)
+            local from = sc.def.ptf and only and M.origin_of(sc, (next(only)))
+            session.renaming.star(c, from and from[1] or sc)
           end
           -- With a RIGHT or FULL JOIN after it, a USING column is the name (coalesce()).
           local right_after, later_using = false, {}

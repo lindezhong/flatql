@@ -13,7 +13,11 @@
 --   DESCRIPTOR (column [type], ...)
 --     { kind = "descriptor", columns = { { name, type?, tytok? } } }
 --
--- (CAST (NULL AS DESCRIPTOR) is read as any CAST.) ptf.lua plans them.
+-- (CAST (NULL AS DESCRIPTOR) is read as any CAST.) After the last one:
+--
+--   COPARTITION (e, d, ...), ...    { { { schema?, name, ntok, stok }, ... }, ... }
+--
+-- in the list of arguments as its copartition. ptf.lua plans them.
 local M = {}
 
 function M.new(p)
@@ -22,6 +26,34 @@ function M.new(p)
 
   local function pruning_next()
     return (is_word("PRUNE") or is_word("KEEP")) and is_kw("WHEN", 1) and is_word("EMPTY", 2)
+  end
+
+  function P.copartition_next()
+    return is_word("COPARTITION") and is_op("(", 1) and (is_op(",", 3) or is_op(".", 3))
+  end
+
+  ---COPARTITION (e, d, ...), ...
+  ---@return table[]
+  function P.copartition()
+    local list = {}
+    p.advance(1)
+    repeat
+      local group = {}
+      p.expect_op("(")
+      repeat
+        local t = peek()
+        local r = {}
+        r.schema, r.name, r.ntok, r.stok = p.qualified()
+        r.line, r.col = t.line, t.col
+        group[#group + 1] = r
+        if #group == 1 and not is_op(",") then
+          p.expect_op(",") -- (two at least)
+        end
+      until not p.accept_op(",")
+      p.expect_op(")")
+      list[#list + 1] = group
+    until not p.accept_op(",")
+    return list
   end
 
   -- Whether one of the clauses of a table argument is next.
@@ -159,7 +191,9 @@ function M.new(p)
       end
     end
     p.expect_op(")")
-    if p.accept_kw("AS") or p.is_name(0, true) and not clause_next() then
+    if
+      p.accept_kw("AS") or p.is_name(0, true) and not clause_next() and not P.copartition_next()
+    then
       item.alias = p.name(true)
       if p.accept_op("(") then
         item.columns = {}

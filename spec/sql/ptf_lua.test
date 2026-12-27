@@ -922,3 +922,219 @@ SELECT x.who, y.who FROM TABLE (joined(TABLE (SELECT * FROM workers WHERE dept =
 'a','a'
 'b','b'
 'b','a'
+
+# COPARTITION (B202): the partitions of the tables that have the same key
+onlyif flatql
+query
+SELECT s.who, d.title FROM TABLE (joined(TABLE (workers) AS s PARTITION BY dept, TABLE (depts) AS d PARTITION BY id COPARTITION (s, d)))
+----
+'e','none'
+'a','one'
+'b','one'
+'c','two'
+'d',NULL
+
+onlyif flatql
+query
+SELECT s.who, d.title FROM workers s LEFT JOIN depts d ON s.dept IS NOT DISTINCT FROM d.id ORDER BY s.dept, s.who
+----
+'e','none'
+'a','one'
+'b','one'
+'c','two'
+'d',NULL
+
+onlyif flatql
+query
+SELECT s.who, d.* FROM TABLE (joined(l => TABLE (workers) AS s PARTITION BY dept, r => TABLE (depts) AS d PARTITION BY id PRUNE WHEN EMPTY COPARTITION (d, s)))
+----
+'e',NULL,'none'
+'a',1,'one'
+'b',1,'one'
+'c',2,'two'
+
+onlyif flatql
+query
+SELECT * FROM TABLE (sizes(TABLE (workers) PARTITION BY dept, TABLE (depts) PARTITION BY id, TABLE (VALUES (1), (2)) COPARTITION (workers, depts)))
+----
+'1-1-2',NULL,NULL
+'2-1-2',1,1
+'1-1-2',2,2
+'0-1-2',NULL,3
+'1-0-2',9,NULL
+
+onlyif flatql
+query
+SELECT * FROM TABLE (sizes(TABLE (SELECT * FROM workers WHERE false) AS s PARTITION BY dept, TABLE (depts) PARTITION BY id, TABLE (VALUES (1)) COPARTITION (s, depts)))
+----
+'0-1-1',NULL,NULL
+'0-1-1',NULL,1
+'0-1-1',NULL,2
+'0-1-1',NULL,3
+
+onlyif flatql
+query
+SELECT * FROM TABLE (sizes(TABLE (SELECT * FROM workers WHERE false) AS s PARTITION BY dept, TABLE (SELECT * FROM depts WHERE false) AS d PARTITION BY id, TABLE (VALUES (1)) COPARTITION (s, d)))
+----
+'0-0-1',NULL,NULL
+
+onlyif flatql
+query
+SELECT * FROM TABLE (sizes(TABLE (SELECT * FROM workers WHERE false) AS s PARTITION BY dept PRUNE WHEN EMPTY, TABLE (SELECT * FROM depts WHERE false) AS d PARTITION BY id, TABLE (VALUES (1)) COPARTITION (s, d)))
+----
+
+onlyif flatql
+query
+SELECT sizes FROM TABLE (sizes(TABLE (VALUES ('a'), ('B')) AS x (k) PARTITION BY k, TABLE (SELECT v COLLATE nocase FROM (VALUES ('A'), ('b')) AS i (v)) AS y (k) PARTITION BY k, TABLE (VALUES (1)) COPARTITION (y, x)))
+----
+'1-1-1'
+'1-1-1'
+
+onlyif flatql
+query
+SELECT sizes FROM TABLE (sizes(TABLE (VALUES (1.0), (2.5)) AS x (k) PARTITION BY k, TABLE (VALUES (1)) AS y (k) PARTITION BY k, TABLE (VALUES (1)) COPARTITION (x, y)))
+----
+'1-1-1'
+'1-0-1'
+
+# more than one (B203)
+onlyif flatql
+query
+SELECT * FROM TABLE (four(TABLE (workers) AS a PARTITION BY dept, TABLE (depts) AS b PARTITION BY id, TABLE (VALUES (1), (2)) AS c (x) PARTITION BY x, TABLE (VALUES (2)) AS d (y) PARTITION BY y COPARTITION (a, b), (d, c))) WHERE dept = 1 OR id = 3
+----
+'2-1-1-0',1,1,1,NULL
+'2-1-1-1',1,1,2,2
+'0-1-1-0',NULL,3,1,NULL
+'0-1-1-1',NULL,3,2,2
+
+onlyif flatql
+query
+SELECT count(*) FROM TABLE (four(TABLE (workers) AS a PARTITION BY dept, TABLE (depts) AS b PARTITION BY id, TABLE (VALUES (1), (2)) AS c (x) PARTITION BY x, TABLE (VALUES (2)) AS d (y) PARTITION BY y COPARTITION (a, d, c)))
+----
+16
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (four(TABLE (workers) AS a PARTITION BY dept, TABLE (depts) AS b PARTITION BY id, TABLE (VALUES (1)) AS c (x) PARTITION BY x, TABLE (VALUES (2)) AS d (y) PARTITION BY y COPARTITION (a, b), (b, c)))
+----
+COPARTITION: b is there twice
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (joined(TABLE (workers) AS s PARTITION BY dept, TABLE (depts) AS d COPARTITION (s, d)))
+----
+COPARTITION: d has no PARTITION BY
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (joined(TABLE (workers) AS s PARTITION BY dept, TABLE (depts) AS d PARTITION BY (id, title) COPARTITION (s, d)))
+----
+COPARTITION: the tables are not partitioned by as many columns
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (joined(TABLE (workers) AS s PARTITION BY dept, TABLE (depts) AS d PARTITION BY title COPARTITION (s, d)))
+----
+COPARTITION: dept and title cannot be compared
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (joined(TABLE (workers) AS s PARTITION BY dept, TABLE (depts) AS d PARTITION BY id COPARTITION (workers, d)))
+----
+COPARTITION: no table argument is named workers
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (joined(TABLE (workers) PARTITION BY dept, TABLE (workers) PARTITION BY dept COPARTITION (workers, workers)))
+----
+COPARTITION: two table arguments are named workers
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (joined(TABLE (workers) AS s PARTITION BY dept, TABLE (depts) AS d PARTITION BY id COPARTITION (s)))
+----
+near "COPARTITION": syntax error
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (joined(TABLE (workers) AS s PARTITION BY dept, TABLE (depts) AS d PARTITION BY id COPARTITION (s, s)))
+----
+COPARTITION: s is there twice
+
+# a view of it follows the names of its tables and columns
+onlyif flatql
+statement ok
+CREATE VIEW both AS SELECT workers.*, depts.title FROM TABLE (joined(TABLE (workers) PARTITION BY workers.dept, TABLE (depts) PARTITION BY id COPARTITION (workers, main.depts))) WHERE workers.dept = 1
+
+onlyif flatql
+statement ok
+ALTER TABLE workers RENAME TO people
+
+onlyif flatql
+statement ok
+ALTER TABLE people RENAME COLUMN dept TO unit
+
+onlyif flatql
+query
+SELECT view_definition FROM information_schema.views WHERE table_name = 'both'
+----
+'SELECT people.*, depts.title FROM TABLE (joined(TABLE (people) PARTITION BY people.unit, TABLE (depts) PARTITION BY id COPARTITION (people, main.depts))) WHERE people.unit = 1'
+
+onlyif flatql
+query
+SELECT * FROM both
+----
+'a',1,'one'
+'b',1,'one'
+
+# the name of an argument's table, renamed
+onlyif flatql
+statement ok
+CREATE TABLE crew (name text, dept integer, pay integer)
+
+onlyif flatql
+statement ok
+INSERT INTO crew VALUES ('a', 1, 10), ('b', 1, 30)
+
+onlyif flatql
+statement ok
+CREATE VIEW v1 AS SELECT crew.dept, padded.place, crew.* FROM TABLE (padded(TABLE (crew) PARTITION BY crew.dept ORDER BY crew.pay)) WHERE crew.pay > 1 ORDER BY crew.name
+
+onlyif flatql
+statement ok
+CREATE VIEW v2 AS SELECT top_n.*, crew.dept FROM TABLE (top_n(TABLE (crew) PARTITION BY crew.dept, 1))
+
+onlyif flatql
+statement ok
+ALTER TABLE crew RENAME TO hands
+
+onlyif flatql
+query
+SELECT view_definition FROM information_schema.views WHERE table_name LIKE 'v_'
+----
+'SELECT hands.dept, padded.place, hands.* FROM TABLE (padded(TABLE (hands) PARTITION BY hands.dept ORDER BY hands.pay)) WHERE hands.pay > 1 ORDER BY hands.name'
+'SELECT top_n.*, hands.dept FROM TABLE (top_n(TABLE (hands) PARTITION BY hands.dept, 1))'
+
+onlyif flatql
+statement ok
+ALTER TABLE hands RENAME COLUMN dept TO section
+
+onlyif flatql
+query
+SELECT view_definition FROM information_schema.views WHERE table_name LIKE 'v_'
+----
+'SELECT hands.section, padded.place, hands.* FROM TABLE (padded(TABLE (hands) PARTITION BY hands.section ORDER BY hands.pay)) WHERE hands.pay > 1 ORDER BY hands.name'
+'SELECT top_n.*, hands.section FROM TABLE (top_n(TABLE (hands) PARTITION BY hands.section, 1))'
+
+onlyif flatql
+query
+SELECT * FROM v1
+----
+1,1,'a',1,10
+1,2,'b',1,30
+
+onlyif flatql
+query
+SELECT * FROM v2
+----
+'a',1
