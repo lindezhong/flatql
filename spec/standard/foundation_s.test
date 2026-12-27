@@ -1059,19 +1059,85 @@ create table t of student under people (primary key (name))
 ----
 42P16
 
-# by hand: 4.15.9, a unique constraint of a supertable holds for its subtables' rows; flatql: only
-# for the table's own
+# by hand: 4.15.9, a unique constraint of a supertable holds for its subtables' rows
 skipif postgresql
 statement ok
 alter table people add constraint one unique (name)
 
 # by hand
 skipif postgresql
-xfail flatql
 statement error
 insert into people (name) values ('Bea')
 ----
 23505
+
+# by hand: 11.9, a CHECK of the supertable
+skipif postgresql
+statement ok
+alter table people add constraint named check (name <> 'nobody')
+
+# by hand
+skipif postgresql
+statement error
+insert into students (name) values ('nobody')
+----
+23514
+
+# by hand: 11.8, the referenced table has the superrow
+skipif postgresql
+statement ok
+create table pets (pet varchar(10), owner varchar(10) references people (name) on delete cascade)
+
+# by hand
+skipif postgresql
+statement ok
+insert into pets values ('Tom', 'Bea')
+
+# by hand: 15.10 GR 2 d, 3: a row inserted is one of the proper supertables too
+skipif postgresql
+statement ok
+create table log (what varchar(20))
+
+# by hand
+skipif postgresql
+statement ok
+create trigger t1 after insert on people referencing new row as n for each row
+  insert into log values ('new ' || n.name)
+
+# by hand: 15.13 GR 2 b, a proper subtable has a state change without a row
+skipif postgresql
+statement ok
+create trigger t2 after update on students for each statement insert into log values ('students')
+
+# by hand
+skipif postgresql
+statement ok
+insert into students (name) values ('Cid')
+
+# by hand
+skipif postgresql
+statement ok
+update people set name = 'x' where name = 'none'
+
+# by hand
+skipif postgresql
+query rowsort
+select what from log
+----
+'new Cid'
+'students'
+
+# by hand: 15.7 GR 3 a, the superrow is deleted, and 15.17 the rows that reference it
+skipif postgresql
+statement ok
+delete from students where name = 'Bea'
+
+# by hand
+skipif postgresql
+query
+select count(*) from pets
+----
+0
 
 feature S090
 statement ok

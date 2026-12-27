@@ -1864,6 +1864,7 @@ local function add_key(session, s)
   }))
   sysversion.check_table(assert(d.catalog:def(sc, def.name)))
   rebuild(session, d, sc, schema, def, st)
+  require("flatql.inherit").added(session, schema, def.name)
   return 0
 end
 
@@ -1910,6 +1911,9 @@ local function add_check(session, s)
   local row = catalog.check_row(sc, def.name, k.name, k.sql, nil, k.enforced)
   session.journal:push(d.catalog:insert_rows({ { "constraints", row } }))
   sysversion.check_table(assert(d.catalog:def(sc, def.name)))
+  if k.enforced ~= false then
+    require("flatql.inherit").added(session, schema, def.name)
+  end
   return 0
 end
 
@@ -1984,6 +1988,7 @@ local function alter_constraint(session, s)
       end
     end
   end
+  require("flatql.inherit").added(session, schema, def.name)
   return 0
 end
 
@@ -2098,7 +2103,7 @@ end
 
 -- ALTER [COLUMN] c SET NOT NULL [ON CONFLICT alg] / DROP NOT NULL.
 local function not_null(session, s)
-  local _, def, st, d, sc = target(session, s)
+  local schema, def, st, d, sc = target(session, s)
   local cid = def.by_name[lower(s.column)]
   if not cid then
     E.raise("ERROR", "no such column: %s", s.column)
@@ -2133,6 +2138,9 @@ local function not_null(session, s)
       return r
     end
   end))
+  if set then
+    require("flatql.inherit").added(session, schema, def.name)
+  end
   return 0
 end
 

@@ -16,6 +16,12 @@
 -- delete or update its child rows a level deeper, as AFTER triggers would (fkey.c
 -- fkActionTrigger), firing again within themselves whatever recursive_triggers says;
 -- RESTRICT fails at once when the row has children.
+--
+-- A row of a subtable is one of its supertables too (9075-2 4.15.9): a foreign key of a table is
+-- one of its subtables' rows, and one that names a table finds its subtables' rows. A link has the
+-- rows as its own two tables have them: a plan for a subtable's rows reads them so (cread, pread),
+-- and looks in the stores of all the tables (csts, psts). MATCH PARTIAL, whose trackers are of one
+-- store, takes the family's (subtable.lua), made again after each row written.
 local M = {}
 
 local E = require("flatql.error")
@@ -140,6 +146,12 @@ function M.parent_of(session, schema, cdef, fk)
   return pdef, pcids, pdef.indexes[i]
 end
 
+local function same_family(session, schema, a, b)
+  local cat = catalog_of(session.dbs, schema)
+  local root = require("flatql.subtable").root
+  return root(cat, a) == root(cat, b)
+end
+
 -- A link: one foreign key of a child table to its parent, resolved: { fk, cschema, cdef,
 -- ccids, pdef, pcids, ixn (the parent index's position), cixn (an index of the child's
 -- that finds its rows of a key, or nil), period (PERIOD p REFERENCES ... PERIOD q: { child,
@@ -157,6 +169,9 @@ local function link_of(session, schema, cdef, fk)
       E.raise("ERROR", "no such table: %s.%s", schema, fk.table)
     end
     l.pdef = pdef
+    -- A row may be its own parent: of one table, or of one family.
+    l.own = pdef == cdef
+      or pdef.of_type and cdef.of_type and same_family(session, schema, pdef, cdef)
     l.pcids, l.ixn = parent_key(cdef, pdef, fk)
     if fk.period then
       require("flatql.period").check_key(cdef, fk)
@@ -199,7 +214,8 @@ end
 -- The links of a table, cached for the session while no definition changes: as a child
 -- (its own foreign keys) and as a parent (the foreign keys of its database's tables that
 -- name it), each false when none.
-local function links(session, schema, def)
+local links
+function links(session, schema, def)
   local gen = session.dbs:generation()
   local cache = session.fkey_cache
   if not cache or cache.gen ~= gen then
@@ -235,6 +251,20 @@ local function links(session, schema, def)
             end
           end
         end
+      end
+    end
+  end
+  -- Those of its supertables: up says how they have its rows.
+  for _, up in ipairs(def.under and require("flatql.inherit").above(def) or {}) do
+    local cs, ps = links(session, schema, up.def)
+    for _, l in ipairs(cs or {}) do
+      if not l.cup then
+        child[#child + 1] = setmetatable({ cup = up }, { __index = l })
+      end
+    end
+    for _, l in ipairs(ps or {}) do
+      if not l.pup then
+        parent[#parent + 1] = setmetatable({ pup = up }, { __index = l })
       end
     end
   end
@@ -299,17 +329,92 @@ local function touches(list, cids)
 end
 
 -- A link bound to the stores of a statement: its parent's and child's (the stores are
--- found again for each statement: a store let go and read again is a new one).
-local function bind(session, l)
-  local _, _, pst = session.dbs:find(l.schema, l.pdef.name)
-  local _, _, cst = session.dbs:find(l.schema, l.cdef.name)
-  return setmetatable({
+-- found again for each statement: a store let go and read again is a new one). of: the table whose
+-- rows it is for (nil: the link's own).
+local function bind(session, l, of)
+  local _, pdef, pst = session.dbs:find(l.schema, l.pdef.name)
+  local _, cdef, cst = session.dbs:find(l.schema, l.cdef.name)
+  local out = setmetatable({
     base = l,
     pst = pst,
     cst = cst,
     ix = pst.idx[l.ixn],
     cix = l.cixn and cst.idx[l.cixn] or nil,
+    cread = l.cup and l.cup.read,
+    pread = l.pup and l.pup.read,
   }, { __index = l })
+  if not pdef.of_type and not cdef.of_type then
+    return out
+  end
+  local inherit, subtable = require("flatql.inherit"), require("flatql.subtable")
+  local pfam = subtable.family(session, l.schema, pdef, pst)
+  local cfam = subtable.family(session, l.schema, cdef, cst)
+  if (pfam or cfam) and partial.is(l) then
+    out.pfam, out.cfam = pfam, cfam
+    out.pst, out.cst = pfam and pfam.store or pst, cfam and cfam.store or cst
+    out.ix = out.pst.idx[l.ixn]
+    local function shown(fam)
+      for _, m in ipairs(fam and fam.members or {}) do
+        if m.def.name == (of or fam.base).name then
+          return function(row)
+            return fam.shown(m, row)
+          end
+        end
+      end
+    end
+    out.pread, out.cread = shown(pfam), shown(cfam)
+    return out
+  end
+  if pfam then
+    out.psts = {}
+    for _, m in ipairs(pfam.members) do
+      if m.st ~= pst then
+        out.psts[#out.psts + 1] = { st = m.st, at = inherit.place(m.st, pdef, l.ixn) }
+      end
+    end
+  end
+  if cfam then
+    out.csts = {}
+    for i, m in ipairs(cfam.members) do
+      out.csts[i] = { st = m.st, m = m, read = i > 1 and subtable.reader(m) or nil }
+    end
+  end
+  return out
+end
+
+-- The rows of a link's families as they are now (MATCH PARTIAL).
+local function anew(l)
+  if l.pfam then
+    l.pfam.rows()
+  end
+  if l.cfam then
+    l.cfam.rows()
+  end
+end
+
+-- Whether a parent row has a key (one of the parent's own, or of a subtable's).
+local function parent_has(l, k)
+  if l.ix.map[k] ~= nil then
+    return true
+  end
+  for _, p in ipairs(l.psts or {}) do
+    if p.st.idx[p.at].map[k] ~= nil then
+      return true
+    end
+  end
+  return false
+end
+
+-- Columns of a table as those of one of its supertables: of them those that it has.
+local function columns_of(up, cids)
+  if not up then
+    return cids
+  end
+  local out = {}
+  for _, cid in ipairs(cids) do
+    out[#out + 1] = up.to[cid]
+  end
+  return out
 end
 
 ---What a statement writing a table (def, found by schema) owes its foreign keys, or nil
@@ -334,20 +439,20 @@ function M.plan(session, schema, def, event, cids, ignore)
   local fp = { session = session, child = {}, parent = {}, marks = {} }
   for _, l in ipairs(child or {}) do
     local needed = event ~= "update"
-      or touches(l.cwatch or l.ccids, cids or {})
-      or (l.pdef and l.pdef == l.cdef)
+      or touches(l.cwatch or l.ccids, columns_of(l.cup, cids or {}))
+      or l.own
     if needed and l.err and not ignore then
       error(l.err, 0)
     elseif needed and not l.err then
-      fp.child[#fp.child + 1] = bind(session, l)
+      fp.child[#fp.child + 1] = bind(session, l, def)
     end
   end
   for _, l in ipairs(parent or {}) do
-    local needed = event ~= "update" or touches(l.pwatch or l.pcids, cids or {})
+    local needed = event ~= "update" or touches(l.pwatch or l.pcids, columns_of(l.pup, cids or {}))
     if needed and l.err and not ignore and event ~= "insert" then
       error(l.err, 0)
     elseif needed and not l.err then
-      fp.parent[#fp.parent + 1] = bind(session, l)
+      fp.parent[#fp.parent + 1] = bind(session, l, def)
     end
   end
   if not fp.child[1] and not fp.parent[1] then
@@ -634,10 +739,11 @@ local function orphan(l, row)
   if k == "null" then
     return false
   end
-  return k == nil or l.ix.map[k] == nil
+  return k == nil or not parent_has(l, k)
 end
 
--- The child rows of a parent row (but skip), in the table's order.
+-- The child rows of a parent row (but skip), in the table's order; those of subtables after them
+-- (of: { [row] = the member of the family it is of }).
 local function children(l, prow, skip)
   local k = index.key(l.ix, prow)
   local out = {}
@@ -657,6 +763,20 @@ local function children(l, prow, skip)
       vals[j] = prow[pcid]
     end
     cand = index.find(l.cst, cix, vals)
+  end
+  if l.csts then
+    out.of = {}
+    for i, c in ipairs(l.csts) do
+      local dead = c.st.dead
+      for _, r in ipairs(i == 1 and cand or c.st.rows) do
+        if r ~= skip and not (dead and dead[r]) then
+          if parent_probe(l, c.read and c.read(r) or r) == k then
+            out[#out + 1], out.of[r] = r, c.m
+          end
+        end
+      end
+    end
+    return out
   end
   local dead = l.cst.dead -- rows of a DELETE still in the list (databases.mark_dead)
   for _, r in ipairs(cand) do
@@ -686,25 +806,49 @@ local function same_child_key(l, a, b)
   return same_values(l.ccids, a, b)
 end
 
+-- A plan's rows as a link's child table, or its parent, has them.
+local function as_child(l, row, other)
+  if l.cfam or l.pfam then
+    anew(l)
+  end
+  if l.cread then
+    return l.cread(row), other and l.cread(other)
+  end
+  return row, other
+end
+
+local function as_parent(l, row, other)
+  if l.cfam or l.pfam then
+    anew(l)
+  end
+  if l.pread then
+    return l.pread(row), other and l.pread(other)
+  end
+  return row, other
+end
+
 ---A row going (deleted, or the old row of an UPDATE: new), while it is still in the table.
 ---@param fp table M.plan's
 ---@param row table
 ---@param new table? an UPDATE's new row
 function M.removing(fp, row, new)
   local session = fp.session ---@type table
+  local own, new_own = row, new
   for _, l in ipairs(fp.child) do
-    local moved = l.period or new and l.pdef ~= l.cdef and same_child_key(l, row, new)
+    row, new = as_child(l, own, new_own)
+    local moved = l.period or new and not l.own and same_child_key(l, row, new)
     if not moved and count(session, l) > 0 and orphan(l, row) then
       bump(session, l, -1)
     end
   end
   for _, l in ipairs(fp.parent) do
+    row, new = as_parent(l, own, new_own)
     if l.period then
       note_period(session, l, nil, row)
     elseif partial.is(l) then
       bump(session, l, partial.only(l, row, new))
     elseif not (new and same_key(l, row, new)) then
-      bump(session, l, #children(l, row, row))
+      bump(session, l, #children(l, row, own))
     end
   end
 end
@@ -715,8 +859,10 @@ end
 ---@param old table? an UPDATE's old row
 function M.added(fp, row, old)
   local session = fp.session
+  local own, old_own = row, old
   for _, l in ipairs(fp.child) do
-    local moved = l.period or old and l.pdef ~= l.cdef and same_child_key(l, old, row)
+    row, old = as_child(l, own, old_own)
+    local moved = l.period or old and not l.own and same_child_key(l, old, row)
     if l.period then
       note_period(session, l, row)
     end
@@ -733,6 +879,7 @@ function M.added(fp, row, old)
     end
   end
   for _, l in ipairs(fp.parent) do
+    row, old = as_parent(l, own, old_own)
     -- (of a PERIOD key one more parent row breaks nothing: an old one's times are removing's)
     if not l.period and partial.is(l) then
       if count(session, l) > 0 then
@@ -742,7 +889,7 @@ function M.added(fp, row, old)
         partial.wrote_parent(fp.marks, l, row, old)
       end
     elseif not l.period and not (old and same_key(l, row, old)) and count(session, l) > 0 then
-      bump(session, l, -#children(l, row, row))
+      bump(session, l, -#children(l, row, own))
     end
   end
 end
@@ -759,9 +906,41 @@ M.DEFAULT = setmetatable({}, {
 -- An action on no row: only the child's triggers FOR EACH STATEMENT fire.
 local function act_on_none(session, l, action, new)
   local trigger = require("flatql.trigger")
-  local list = trigger.of(session, l.schema, l.cdef)
   local event = action == "cascade" and not new and "delete" or "update"
-  trigger.begin(session, list, event, l.cdef, l.ccids)
+  local members = l.cfam and l.cfam.members or l.csts or { { def = l.cdef } }
+  for _, c in ipairs(members) do -- (the child's subtables' too)
+    local def, places = (c.m or c).def, (c.m or c).places
+    local cids = {}
+    for j, cid in ipairs(l.ccids) do
+      cids[j] = places and places[cid] or cid
+    end
+    trigger.begin(session, trigger.of(session, l.schema, def), event, def, cids)
+  end
+end
+
+-- An action on child rows, of a table and its subtables (of: children's): in each table on its own.
+-- M.apply's vals and marks.
+local function act(session, l, kids, of, vals, marks)
+  local nest = require("flatql.trigger").nest
+  if not of then
+    return nest(session, M.apply, session, l, kids, vals, marks)
+  end
+  local by, order = {}, {}
+  for _, row in ipairs(kids) do
+    local m = of[row]
+    if not by[m] then
+      by[m], order[#order + 1] = {}, m
+    end
+    table.insert(by[m], row)
+  end
+  for _, m in ipairs(order) do
+    local ccids = {}
+    for j, cid in ipairs(l.ccids) do
+      ccids[j] = m.places[cid]
+    end
+    local one = setmetatable({ cdef = m.def, ccids = ccids }, { __index = l })
+    nest(session, M.apply, session, one, by[m], vals, marks)
+  end
 end
 
 -- The action of a MATCH PARTIAL key (partial.unique's rows; 9075-2 15.17 GR 9 b, 10 b): an
@@ -817,7 +996,21 @@ local function act_in_part(fp, l, action, old, new)
     end
   end
   local part = setmetatable({ ccids = ccids }, { __index = l })
-  require("flatql.trigger").nest(session, M.apply, session, part, kids, vals, fp.marks)
+  if not l.cfam then
+    return act(session, part, kids, nil, vals, fp.marks)
+  end
+  -- The rows of the family's store: those of its tables.
+  local rows, of, shown = {}, {}, {}
+  for i, r in ipairs(kids) do
+    local at = l.cfam.of[r]
+    rows[i], of[at.row], shown[at.row] = at.row, at.m, r
+  end
+  act_on_none(session, part, action, new)
+  local values = vals
+    and function(row)
+      return vals(shown[row] or l.cfam.shown(of[row], row))
+    end
+  act(session, part, rows, of, values, fp.marks)
 end
 
 -- Whether a child row has a time of a parent row's key that the row no longer has. portion: a
@@ -873,7 +1066,9 @@ end
 ---@param new table?
 function M.actions(fp, old, new)
   local session = fp.session
+  local own, new_own = old, new
   for _, l in ipairs(fp.parent) do
+    old, new = as_parent(l, own, new_own)
     local action = l.fk.on_delete
     if new then
       action = l.fk.on_update -- none: NO ACTION
@@ -908,7 +1103,10 @@ function M.actions(fp, old, new)
               end
             end
           end
-          require("flatql.trigger").nest(session, M.apply, session, l, kids, vals)
+          if kids.of then
+            act_on_none(session, l, action, new)
+          end
+          act(session, l, kids, kids.of, vals)
         else
           act_on_none(session, l, action, new)
         end
@@ -939,6 +1137,12 @@ function M.check(session, stmt, txn)
   end
 end
 
+-- A table's rows, and of its subtables' what it shows.
+local function all_rows(session, schema, def, st)
+  local fam = require("flatql.subtable").family(session, schema, def, st)
+  return fam and fam.rows() or st.rows
+end
+
 ---The foreign key a failed check is about, for its error (constraint.lua): the first, of
 ---those whose violations were counted since the transaction began, with a row without parent.
 ---@param session table
@@ -955,7 +1159,7 @@ function M.violated(session, which)
           and (which == "any" or not deferred(session, now))
         then
           local bound = bind(session, now)
-          for _, row in ipairs(st.rows) do
+          for _, row in ipairs(all_rows(session, l.schema, def, st)) do
             if orphan(bound, row) then
               return { def = def, item = now.fk }
             end
@@ -988,7 +1192,7 @@ function M.check_added(session, schema, def, fk)
       end
       local bound = bind(session, l)
       local _, _, st = session.dbs:find(schema, def.name)
-      for _, row in ipairs(st.rows) do
+      for _, row in ipairs(all_rows(session, schema, def, st)) do
         if orphan(bound, row) then
           constraint.fail({ def = def, item = fk }, "FOREIGN KEY constraint failed")
         end
@@ -1081,25 +1285,29 @@ function M.check_rows(session, schema, defs)
     end
     if next(ls) then
       local _, _, st = session.dbs:find(schema, def.name)
-      for pos, row in ipairs(st.rows) do
-        for i = #fks, 1, -1 do
-          local l = ls[i] -- none of a key NOT ENFORCED
-          local bad
-          if not l then
-            bad = false
-          elseif l.missing then
-            local nulls = 0
-            for _, cid in ipairs(l.ccids) do
-              nulls = nulls + (row[cid] == NULL and 1 or 0)
+      local fam = require("flatql.subtable").family(session, schema, def, st)
+      for _, m in ipairs(fam and fam.members or { { def = def, st = st } }) do
+        for pos, own in ipairs(m.st.rows) do -- (a subtable's rows, as def's)
+          local row = fam and fam.shown(m, own) or own
+          for i = #fks, 1, -1 do
+            local l = ls[i] -- none of a key NOT ENFORCED
+            local bad
+            if not l then
+              bad = false
+            elseif l.missing then
+              local nulls = 0
+              for _, cid in ipairs(l.ccids) do
+                nulls = nulls + (row[cid] == NULL and 1 or 0)
+              end
+              local strict = l.fk.match == "partial" or l.fk.match == "full"
+              bad = nulls == 0 or strict and nulls < #l.ccids
+            else
+              bad = orphan(l, row)
             end
-            local strict = l.fk.match == "partial" or l.fk.match == "full"
-            bad = nulls == 0 or strict and nulls < #l.ccids
-          else
-            bad = orphan(l, row)
-          end
-          if bad then
-            local id = def.without_rowid and NULL or def.rowid and row[def.rowid] or pos
-            rows[#rows + 1] = { def.name, id, l.fk.table, #fks - i }
+            if bad then
+              local id = m.def.without_rowid and NULL or m.def.rowid and own[m.def.rowid] or pos
+              rows[#rows + 1] = { m.def.name, id, l.fk.table, #fks - i }
+            end
           end
         end
       end

@@ -216,12 +216,17 @@ end
 M.apart = apart
 
 -- The first row of a table a CHECK is false for, and the CHECK (of def.checks); only: { n,
--- [row] = true }, the rows to look at; plans: where the CHECKs compiled are kept.
+-- [row] = true }, the rows to look at; plans: where the CHECKs compiled are kept. (Of a table with
+-- subtables their rows too, all of them.)
 local function failing(session, schema, name, only, match, plans)
   local _, def, st = session.dbs:find(schema, name)
   local found, item
   if def.foreign or not st or not st.rows then
     return def
+  end
+  local fam = require("flatql.subtable").family(session, schema, def, st)
+  if fam then
+    st, only = fam.store, nil
   end
   apart(session, function()
     for _, c in ipairs(def.checks or {}) do
@@ -353,6 +358,22 @@ local function reads_any(reads, written)
   return false
 end
 
+-- Whether the table of a CHECK, or a subtable of it, is among the stores written.
+local function own_written(c, written)
+  local st = c.d.stores[c.key]
+  if st and written[st] then
+    return true
+  end
+  local sc = c.row[1]
+  for _, r in ipairs(require("flatql.subtable").proper(c.d.catalog, sc, c.table)) do
+    st = c.d.stores[sc .. "\0" .. lower(r[2])]
+    if st and written[st] then
+      return true
+    end
+  end
+  return false
+end
+
 ---At a statement's end: the conditions that read a table it wrote hold, or it fails.
 ---@param session table
 ---@param all boolean? outside a transaction: the deferred assertions too
@@ -369,7 +390,7 @@ function M.check(session, all)
   end
   local checked = session.checked or {}
   for _, c in ipairs(conditions(session)) do
-    local own = c.key and c.d.stores[c.key]
+    local own = c.key and own_written(c, written)
     local only
     local due = reads_any(c.reads, written)
     if due and c.assertion then
@@ -385,7 +406,7 @@ function M.check(session, all)
       apart(session, function()
         require("flatql.domain").recheck(session, c.d, c.row, c.plans)
       end)
-    elseif not due and own and written[own] then
+    elseif not due and own then
       only = checked[lower(c.table)]
       due = only ~= nil
     end

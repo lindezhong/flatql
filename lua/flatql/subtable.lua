@@ -170,7 +170,7 @@ function M.family(session, schema, def, st)
     -- Its indexes find rows, a key may be there more than once.
     local plain = {}
     for i, ix in ipairs(def.indexes) do
-      plain[i] = setmetatable({ unique = false }, { __index = ix })
+      plain[i] = setmetatable({ unique = false, deferrable = false }, { __index = ix })
     end
     fam = {
       base = def,
@@ -182,7 +182,7 @@ function M.family(session, schema, def, st)
     for _, m in ipairs(members) do
       m.places, m.made = places(def, m.def), setmetatable({}, WEAKER)
     end
-    local idef = setmetatable({ indexes = plain }, { __index = fam.def })
+    local idef = setmetatable({ indexes = plain, under = false }, { __index = fam.def })
     local planner = require("flatql.planner")
     fam.store = { rows = {}, def = fam.def, writes = 0 }
     fam.store.idx = index.build(session.realm, idef, nil, function(text, what)

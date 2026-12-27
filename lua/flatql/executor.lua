@@ -24,6 +24,7 @@ local fkey = require("flatql.fkey")
 local cursor = require("flatql.cursor")
 local distinct = require("flatql.distinct")
 local overload = require("flatql.overload")
+local inherit = require("flatql.inherit")
 
 local NULL = T.NULL
 local truth = T.truth
@@ -282,6 +283,12 @@ local function check_row(session, def, row)
   if checks then
     checks(row)
   end
+  if def.under then -- (its supertables' too)
+    local about, fmt, a, b = inherit.broken(session, def, row)
+    if about then
+      constraint.fail(about, fmt --[[@as string]], a, b)
+    end
+  end
 end
 
 -- For an upgrade's rows (upgrade.lua): the checks every write makes.
@@ -433,6 +440,7 @@ local function writer(session, def, st, alg, upsert)
   w.tb, w.ta, w.rdb, w.rda, w.moving, w.set_cids = nil, nil, nil, nil, nil, nil
   w.refired, w.updating, w.fk, w.skip, w.view_checks = nil, nil, nil, nil, nil
   w.portion, w.top = nil, nil
+  w.peers = nil -- the family's other tables with its keys (inherit.lua), found when first asked
   -- NEXT VALUE FOR's memories (planner's next_row): an INSERT's rows of VALUES, the row
   -- being written, a SET list's.
   w.memos, w.next_row, w.set_row = nil, {}, nil
@@ -471,7 +479,7 @@ local function check_deferrable(session, all, again)
       if ix.fresh then
         index.check_fresh(st, ix)
       elseif mode == "immediate" or (all and ix.deferrable) then
-        index.check_unique(st, ix)
+        inherit.unique(session, st, ix)
       elseif ix.deferrable then
         keep = true
       end
@@ -499,7 +507,7 @@ local function refuse_pending(session, schema, name)
       local key = prefix .. st.def.name:lower()
       if d.stores[key] == st and (not name or st.def.name:lower() == name:lower()) then
         for _, ix in ipairs(st.idx) do
-          if ix.deferrable and not pcall(index.check_unique, st, ix) then
+          if ix.deferrable and not pcall(inherit.unique, session, st, ix) then
             E.raise(
               "ERROR",
               "cannot drop table %s because it has deferred UNIQUE violations",
@@ -596,12 +604,22 @@ local function remove_row(w, row, ipk)
   return pos
 end
 
+-- The other tables of the family that have a writer's keys (inherit.peers), false: none.
+local function peers_of(w)
+  if w.peers == nil then
+    w.peers = inherit.peers(w.session, w.st) or false
+  end
+  return w.peers
+end
+
 -- Whether a row (an INSERT's, or an UPDATE's new values for old) may be stored: NOT NULL,
 -- CHECK, then the UNIQUE indexes, a failure resolved by alg (the statement's), else by
 -- the constraint's ON CONFLICT, else ABORT (insert.c:2019, 2102, 2541; a CHECK's own is
 -- ignored). "ok" (REPLACE having deleted the rows in the way: with the position and the
 -- row that had its INTEGER PRIMARY KEY), "ignore", or "upsert" with the row in the way
 -- and the ON CONFLICT clause for it.
+-- (A subtable's row: also those of its supertables, whose keys are unique over all their
+-- subtables. A row of another table in the way is not REPLACEd or updated: it is an ABORT.)
 local function admit(w, row, old, alg, upsert)
   local def, session = w.def, w.session
   if def.foreign then
@@ -636,6 +654,15 @@ local function admit(w, row, old, alg, upsert)
     local about = { def = def, item = check }
     violated(alg or "abort", about, "CHECK constraint failed: %s", failed) -- REPLACE: as ABORT
   end
+  if def.under then
+    local about, fmt, a, b = inherit.broken(session, def, row)
+    if about and alg == "ignore" then
+      return "ignore"
+    elseif about then
+      violated(alg or "abort", about, fmt, a, b)
+    end
+  end
+  local peers = def.of_type and peers_of(w)
   local at, was
   local keys = w.keys
   for n, ix in ipairs(w.order) do
@@ -657,9 +684,16 @@ local function admit(w, row, old, alg, upsert)
           at = at - 1
         end
       else
-        local about = { def = def, index = ix.name }
+        local about = { def = ix.over and ix.over.def or def, index = ix.name }
         violated(a, about, "UNIQUE constraint failed: %s", ix.label)
       end
+    elseif peers and peers[ix] and k ~= nil and inherit.taken(peers[ix], k) then
+      local clause = upsert and (upsert.by_index[ix] or upsert.any)
+      if clause and clause.nothing or not clause and (alg or ix.on_conflict) == "ignore" then
+        return "ignore"
+      end
+      local about = { def = ix.over and ix.over.def or def, index = ix.name }
+      violated(alg or "abort", about, "UNIQUE constraint failed: %s", ix.label)
     end
   end
   return "ok", at, was
@@ -667,7 +701,8 @@ end
 
 -- A new row's INTEGER PRIMARY KEY when it has none: the next integer, as SQLite's rowid
 -- (AUTOINCREMENT: never one used before).
-local function assign_id(def, st, row)
+local function assign_id(w, row)
+  local def, st = w.def, w.st
   local cid = def.rowid
   if cid and row[cid] == NULL then
     local n = maxid(st)
@@ -678,6 +713,11 @@ local function assign_id(def, st, row)
       E.raise("ERROR", "database or disk is full")
     end
     row[cid] = n + 1
+    local peers = def.of_type and peers_of(w)
+    local list = peers and peers[st.idx[1]]
+    while list and inherit.taken(list, databases.key(st.idx[1], row)) do -- a subtable's row
+      row[cid] = row[cid] + 1
+    end
   end
 end
 
@@ -934,7 +974,14 @@ local function plan_upsert(session, s, def, schema, st, param)
       local function tree_of(text)
         return planner.index_tree(session, def, text)
       end
+      local keys = {}
       for i, dix in ipairs(def.indexes) do
+        keys[i] = dix
+      end
+      for _, dix in ipairs(inherit.indexes(def)) do
+        keys[#keys + 1] = dix -- (its supertables')
+      end
+      for i, dix in ipairs(keys) do
         -- not a deferrable one (PostgreSQL: not an arbiter)
         local fits = dix.unique ~= false and not dix.deferrable and #dix.cols == #terms
         if fits and dix.where_sql then
@@ -1072,7 +1119,7 @@ local function insert_values(w, vals)
   end
   local tb = w.tb
   if def.rowid and row[def.rowid] == NULL and not tb then
-    assign_id(def, st, row)
+    assign_id(w, row)
   end
   for i = 1, ncols do
     row[i] = store_value(def, i, row[i], session)
@@ -1088,7 +1135,7 @@ local function insert_values(w, vals)
       return
     end
     if unset then
-      assign_id(def, st, row)
+      assign_id(w, row)
     end
   end
   local r, a, b = admit(w, row, nil, w.alg, w.upsert)
@@ -1773,6 +1820,13 @@ local function write_family(session, s, param, schema, def, st, fam, run)
   local subtable = require("flatql.subtable")
   local ret, out = returning(session, s, def, schema, st, param)
   local n = 0
+  for _, m in ipairs(fam.members) do -- the triggers FOR EACH STATEMENT of each, rows or none
+    local cids = s.set and {} or nil
+    for i, a in ipairs(s.set or {}) do
+      cids[i] = m.def.by_name[a.column:lower()]
+    end
+    trigger.begin(session, trigger.of(session, schema, m.def), s.kind, m.def, cids)
+  end
   for _, x in ipairs(subtable.split(fam, found)) do
     local one = {}
     for k, v in pairs(s) do
@@ -4003,6 +4057,7 @@ function run_create_index(session, s)
     )
   )
   dbs:find(schema, def.name) -- the store takes the new definition
+  inherit.added(session, schema, def.name)
   return 0
 end
 
@@ -4917,6 +4972,11 @@ local function integrity_check(session, s, name)
               if report(("CHECK constraint failed in %s"):format(def.name)) then
                 return { names = { name }, rows = errors }
               end
+            end
+          end
+          for _, why in ipairs(def.of_type and inherit.faults(session, st) or {}) do
+            if report(why) then
+              return { names = { name }, rows = errors }
             end
           end
           if checks and not assertion.holds(session, sc, def) then

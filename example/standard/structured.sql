@@ -204,6 +204,9 @@ UPDATE players SET since = 2021;
 SELECT * FROM coaches;
 -- oid | name | since | sport
 -- 2   | Bob  | 2021  | chess
+ALTER TABLE players ADD UNIQUE (name);
+INSERT INTO coaches (name) VALUES ('Ann');
+-- error: UNIQUE constraint failed: players.name
 DROP TABLE players;
 -- error: cannot drop table players because other objects depend on it
 DROP TABLE players CASCADE;

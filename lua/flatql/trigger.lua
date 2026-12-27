@@ -262,10 +262,25 @@ local function collect(session, schema, def)
       return lower(s.table) == lname
     end)
   end
+  -- Those of its supertables fire for its rows too, as their rows (9075-2 15.7, 15.10, 15.13):
+  -- above.
+  local above
+  for _, up in ipairs(def.under and require("flatql.inherit").above(def) or {}) do
+    local list = M.of(session, schema, up.def) ---@type table?
+    for _, tr in ipairs(list or {}) do
+      if not (list and list.above and list.above[tr]) then -- (its own)
+        above = above or {}
+        above[tr] = up
+        local to = tr.std and std or out
+        to[#to + 1] = tr
+      end
+    end
+  end
   table.sort(std, M.earlier)
   for _, tr in ipairs(std) do
     out[#out + 1] = tr
   end
+  out.above = above
   return out[1] and out or false
 end
 
@@ -328,7 +343,7 @@ end
 ---OF fires for those). One FOR EACH STATEMENT is among AFTER's when it has transition
 ---tables: it takes the rows; M.begin fires them. rows: none of those (REPLACE's deletes).
 ---@param session table
----@param list table[]? M.of's
+---@param list table? M.of's
 ---@param event string
 ---@param def table
 ---@param cids integer[]?
@@ -359,6 +374,9 @@ function M.select(session, list, event, def, cids, rows)
   for _, l in ipairs({ before or false, after or false, instead or false }) do
     for _, tr in ipairs(l or {}) do
       checked(session, tr)
+    end
+    if l then
+      l.above = list.above
     end
   end
   return before, after, instead
@@ -488,7 +506,7 @@ end
 ---statement's conflict algorithm (SQLite's triggers' statements take it). Whether one
 ---raised IGNORE.
 ---@param session table
----@param list table[]
+---@param list table
 ---@param new table?
 ---@param old table?
 ---@param alg string?
@@ -502,7 +520,15 @@ function M.fire(session, list, new, old, alg, unset)
   end
   local pending, settled = session.pending, false
   local ignored = false
+  local row, was = new, old
   for _, tr in ipairs(list) do
+    if list.above then -- a supertable's trigger has the row as that table's
+      local up = list.above[tr]
+      new, old = row, was
+      if up then
+        new, old = row and up.read(row), was and up.read(was)
+      end
+    end
     if tr.std and tr.timing == "after" then
       local events = events_of(session.trig_rows, tr)
       events[#events + 1] = { new, old }

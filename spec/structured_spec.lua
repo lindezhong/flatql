@@ -395,6 +395,47 @@ describe("structured types", function()
     end
   end)
 
+  it("have a key over a family that two sessions write", function()
+    local dir = helpers.tmpdir()
+    local a = assert(flatql.open(dir))
+    assert(a:exec([[
+      CREATE TYPE p AS (k integer) NOT FINAL;
+      CREATE TYPE q UNDER p AS (c integer);
+      CREATE TABLE tp OF p (REF IS oid SYSTEM GENERATED, UNIQUE (k), CHECK (k < 100));
+      CREATE TABLE tq OF q UNDER tp;
+      CREATE TABLE r (k integer REFERENCES tp (k));
+      INSERT INTO tq (k) VALUES (2);
+    ]]))
+    a:close()
+    a = assert(flatql.open(dir))
+    local b = assert(flatql.open(dir))
+    local function race(one, other)
+      assert(a:exec("BEGIN; " .. one))
+      assert(b:exec("BEGIN; " .. other))
+      assert(a:exec("COMMIT"))
+      local _, e = b:exec("COMMIT")
+      assert.are.equal("BUSY_SNAPSHOT", assert(e).code)
+      _, e = b:exec(other)
+      return assert(e).sqlstate
+    end
+    -- the other table of the family has the key; it had the row referenced
+    local put = "INSERT INTO tq (k) VALUES (5)"
+    assert.are.equal("23505", race("INSERT INTO tp (k) VALUES (5)", put))
+    assert.are.equal("23503", race("DELETE FROM tq WHERE k = 2", "INSERT INTO r VALUES (2)"))
+    a:close()
+    b:close()
+    -- rows written by hand: PRAGMA integrity_check names what they break
+    local f = assert(io.open(dir .. "/tq.json", "wb"))
+    f:write('[{"oid": 8, "k": 5, "c": 1}, {"oid": 9, "k": 500, "c": 1}]')
+    f:close()
+    a = assert(flatql.open(dir))
+    assert.same({
+      "UNIQUE constraint failed: tp.k",
+      "CHECK constraint failed: k < 100 in tq",
+    }, texts(a, "PRAGMA integrity_check"))
+    a:close()
+  end)
+
   it("have a subtable's statement written as CREATE TABLE takes it", function()
     local setup = [[
       CREATE TYPE person AS (name text DEFAULT 'n', boss REF(person)) NOT FINAL;

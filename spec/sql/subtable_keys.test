@@ -1,0 +1,980 @@
+# What holds of the rows of a subtable because they are its supertables' too (9075-2 4.15.9):
+# constraints and triggers. PostgreSQL's INHERITS has CHECK and NOT NULL alone.
+# keys, CHECKs and NOT NULLs of a supertable, and foreign keys to it
+onlyif flatql
+statement ok
+create type person as (name text, age integer) not final
+
+onlyif flatql
+statement ok
+create type student under person as (school text) not final
+
+onlyif flatql
+statement ok
+create type grad under student as (thesis text)
+
+onlyif flatql
+statement ok
+create table people of person (ref is oid system generated, constraint nm unique (name), constraint ag check (age > 0), age with options not null)
+
+onlyif flatql
+statement ok
+create table students of student under people (constraint sc check (school <> 'bad'))
+
+onlyif flatql
+statement ok
+create table grads of grad under students
+
+onlyif flatql
+statement ok
+insert into people (name, age) values ('a', 1)
+
+onlyif flatql
+statement ok
+insert into students (name, age, school) values ('b', 2, 's')
+
+onlyif flatql
+statement ok
+insert into grads (name, age, school, thesis) values ('c', 3, 's', 't')
+
+onlyif flatql
+statement error
+insert into students (name, age) values ('a', 5)
+----
+UNIQUE constraint failed: people.name
+
+onlyif flatql
+statement error
+insert into people (name, age) values ('c', 5)
+----
+UNIQUE constraint failed: people.name
+
+onlyif flatql
+statement error
+insert into grads (name, age) values ('d', 0)
+----
+CHECK constraint failed: ag
+
+onlyif flatql
+statement error
+insert into grads (name, age) values ('d', null)
+----
+NOT NULL constraint failed: people.age
+
+onlyif flatql
+statement error
+insert into grads (name, age, school) values ('d', 1, 'bad')
+----
+CHECK constraint failed: sc
+
+onlyif flatql
+statement error
+update people set name = 'a' where name = 'c'
+----
+UNIQUE constraint failed: people.name
+
+onlyif flatql
+statement error
+update people set age = -1 where name = 'c'
+----
+CHECK constraint failed: ag
+
+onlyif flatql
+statement error
+update people set name = 'x'
+----
+UNIQUE constraint failed: people.name
+
+onlyif flatql
+statement ok
+insert into grads (name, age) values ('a', 7) on conflict do nothing
+
+onlyif flatql
+statement ok
+insert into grads (name, age) values ('c', 7) on conflict (name) do update set age = excluded.age
+
+onlyif flatql
+statement error
+insert into grads (name, age) values ('a', 7) on conflict (name) do update set age = excluded.age
+----
+UNIQUE constraint failed: people.name
+
+onlyif flatql
+statement ok
+insert or ignore into grads (name, age) values ('a', 7), ('e', 9)
+
+onlyif flatql
+statement error
+insert or replace into grads (name, age) values ('a', 7)
+----
+UNIQUE constraint failed: people.name
+
+onlyif flatql
+query
+select * from people
+----
+1,'a',1
+2,'b',2
+3,'c',7
+13,'e',9
+
+onlyif flatql
+statement ok
+create table refs (id int, who text references people (name) on delete cascade on update cascade)
+
+onlyif flatql
+statement ok
+insert into refs values (1, 'a'), (2, 'b'), (3, 'c')
+
+onlyif flatql
+statement error
+insert into refs values (4, 'zz')
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+update people set name = name || '1'
+
+onlyif flatql
+query
+select * from refs
+----
+1,'a1'
+2,'b1'
+3,'c1'
+
+onlyif flatql
+statement ok
+delete from students where name = 'b1'
+
+onlyif flatql
+query
+select * from refs
+----
+1,'a1'
+3,'c1'
+
+onlyif flatql
+statement ok
+delete from people
+
+onlyif flatql
+query
+select * from refs
+----
+
+onlyif flatql
+query
+pragma integrity_check
+----
+'ok'
+
+onlyif flatql
+query
+pragma foreign_key_check
+----
+
+reset
+
+# foreign keys within a family, constraints added, deferred keys, CHECKs with a subquery, MATCH PARTIAL
+onlyif flatql
+statement ok
+create type node as (id int, up int) not final
+
+onlyif flatql
+statement ok
+create type leaf under node as (w text)
+
+onlyif flatql
+statement ok
+create table nodes of node (ref is oid system generated, primary key (id), foreign key (up) references nodes (id) on delete cascade)
+
+onlyif flatql
+statement ok
+create table leaves of leaf under nodes
+
+onlyif flatql
+statement ok
+insert into nodes (id, up) values (1, null), (2, 1)
+
+onlyif flatql
+statement ok
+insert into leaves (id, up, w) values (3, 2, 'l'), (4, 3, 'll'), (5, 5, 'self')
+
+onlyif flatql
+statement error
+insert into leaves (id, up, w) values (6, 9, 'l')
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+insert into nodes (id, up) values (7, 4)
+
+onlyif flatql
+statement error
+insert into nodes (up) values (1), (1)
+----
+NOT NULL constraint failed: nodes.id
+
+onlyif flatql
+query
+select * from nodes
+----
+1,1,NULL
+2,2,1
+7,7,4
+3,3,2
+4,4,3
+5,5,5
+
+onlyif flatql
+statement ok
+delete from nodes where id = 5
+
+onlyif flatql
+statement ok
+delete from nodes where id = 2
+
+onlyif flatql
+query
+select * from nodes
+----
+1,1,NULL
+
+onlyif flatql
+query
+pragma foreign_key_check
+----
+
+onlyif flatql
+statement ok
+create table o (nid int references nodes on delete set null)
+
+onlyif flatql
+statement ok
+insert into leaves (id, w) values (30, 'l')
+
+onlyif flatql
+statement ok
+insert into o values (30), (1)
+
+onlyif flatql
+statement ok
+delete from only (nodes) where id = 1
+
+onlyif flatql
+statement ok
+delete from leaves
+
+onlyif flatql
+query
+select * from o
+----
+NULL
+NULL
+
+onlyif flatql
+query
+pragma foreign_keys = off
+----
+
+onlyif flatql
+statement ok
+insert into leaves (id, up, w) values (31, 77, 'l')
+
+onlyif flatql
+query
+pragma foreign_keys = on
+----
+
+onlyif flatql
+query
+pragma foreign_key_check
+----
+'leaves',1,'nodes',0
+
+onlyif flatql
+statement ok
+delete from leaves
+
+onlyif flatql
+statement ok
+alter table nodes add constraint pos check (id > 0)
+
+onlyif flatql
+statement error
+insert into leaves (id) values (0)
+----
+CHECK constraint failed: pos
+
+onlyif flatql
+statement ok
+insert into leaves (id, w) values (50, 'q')
+
+onlyif flatql
+statement error
+alter table nodes add constraint big check (id > 50)
+----
+CHECK constraint failed: big
+
+onlyif flatql
+statement ok
+alter table nodes add constraint wup unique (up)
+
+onlyif flatql
+statement ok
+insert into leaves (id, up) values (51, 50)
+
+onlyif flatql
+statement error
+insert into nodes (id, up) values (52, 50)
+----
+UNIQUE constraint failed: nodes.up
+
+onlyif flatql
+statement ok
+alter table nodes drop constraint wup
+
+onlyif flatql
+statement ok
+insert into nodes (id, up) values (52, 50)
+
+onlyif flatql
+statement error
+alter table nodes add constraint wup unique (up)
+----
+UNIQUE constraint failed: nodes.up
+
+onlyif flatql
+statement error
+alter table nodes alter column up set not null
+----
+NOT NULL constraint failed: nodes.up
+
+onlyif flatql
+statement error
+create unique index nu on nodes (up)
+----
+UNIQUE constraint failed: nodes.up
+
+onlyif flatql
+statement ok
+create type k as (a int) not final
+
+onlyif flatql
+statement ok
+create type l under k as (b int)
+
+onlyif flatql
+statement ok
+create table lim (m int)
+
+onlyif flatql
+statement ok
+insert into lim values (10)
+
+onlyif flatql
+statement ok
+create table tk of k (ref is oid system generated, constraint defu unique (a) deferrable initially deferred, constraint sub check (a <= (select max(m) from lim)))
+
+onlyif flatql
+statement ok
+create table tl of l under tk
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into tk (a) values (1)
+
+onlyif flatql
+statement ok
+insert into tl (a) values (1)
+
+onlyif flatql
+statement error
+set constraints all immediate
+----
+UNIQUE constraint failed: tk.a
+
+onlyif flatql
+statement ok
+update tl set a = 2
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into tl (a) values (2)
+
+onlyif flatql
+statement error
+commit
+----
+UNIQUE constraint failed: tk.a
+
+onlyif flatql
+statement error
+insert into tl (a) values (11)
+----
+CHECK constraint failed: sub
+
+onlyif flatql
+statement ok
+insert into tl (a) values (9)
+
+onlyif flatql
+statement error
+update lim set m = 5
+----
+CHECK constraint failed: sub
+
+onlyif flatql
+statement ok
+delete from tl where a = 9
+
+onlyif flatql
+statement ok
+update lim set m = 5
+
+onlyif flatql
+statement ok
+create type p as (a int, b int) not final
+
+onlyif flatql
+statement ok
+create type q under p as (c int)
+
+onlyif flatql
+statement ok
+create table tp of p (ref is oid system generated, primary key (a, b))
+
+onlyif flatql
+statement ok
+create table tq of q under tp
+
+onlyif flatql
+statement ok
+create table mp (i int, a int, b int, foreign key (a, b) references tp match partial on delete cascade on update cascade)
+
+onlyif flatql
+statement ok
+insert into tp (a, b) values (1, 1)
+
+onlyif flatql
+statement ok
+insert into tq (a, b) values (1, 2), (2, 2)
+
+onlyif flatql
+statement ok
+insert into mp values (1, 1, null), (2, null, 2), (3, 2, 2), (4, 1, 2)
+
+onlyif flatql
+statement error
+insert into mp values (5, 3, null)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+delete from tq where a = 1
+
+onlyif flatql
+query
+select * from mp
+----
+1,1,NULL
+2,NULL,2
+3,2,2
+
+onlyif flatql
+statement ok
+update tp set a = 7 where a = 2
+
+onlyif flatql
+query
+select * from mp
+----
+1,1,NULL
+2,NULL,2
+3,7,2
+
+onlyif flatql
+statement ok
+delete from tp
+
+onlyif flatql
+query
+select * from mp
+----
+
+reset
+
+# triggers (9075-2 15.7, 15.10, 15.13): of each row those of its table and of the supertables; FOR EACH STATEMENT also those of the subtables without a row
+onlyif flatql
+statement ok
+create type a as (n int, s text) not final
+
+onlyif flatql
+statement ok
+create type b under a as (x int) not final
+
+onlyif flatql
+statement ok
+create type c under b as (y int)
+
+onlyif flatql
+statement ok
+create type d under a as (z int)
+
+onlyif flatql
+statement ok
+create table ta of a (ref is oid system generated)
+
+onlyif flatql
+statement ok
+create table tb of b under ta
+
+onlyif flatql
+statement ok
+create table tc of c under tb
+
+onlyif flatql
+statement ok
+create table td of d under ta
+
+onlyif flatql
+statement ok
+create table log (i integer primary key, w text)
+
+onlyif flatql
+statement ok
+create trigger ra after insert on ta referencing new row as r for each row insert into log (w) values ('ta row ' || r.n)
+
+onlyif flatql
+statement ok
+create trigger rb after update of n on tb referencing old row as o new row as r for each row insert into log (w) values ('tb upd ' || o.n || '>' || r.n || ' ' || coalesce(r.x, -1))
+
+onlyif flatql
+statement ok
+create trigger sa after update on ta referencing new table as nt for each statement insert into log (w) select 'ta stmt ' || count(*) from nt
+
+onlyif flatql
+statement ok
+create trigger sc after update on tc for each statement insert into log (w) values ('tc stmt')
+
+onlyif flatql
+statement ok
+create trigger sd before delete on td for each statement insert into log (w) values ('td before del')
+
+onlyif flatql
+statement ok
+create trigger sx after update of x on tb for each statement insert into log (w) values ('tb x')
+
+onlyif flatql
+statement ok
+create trigger lite after delete on ta begin insert into log (w) values ('lite ' || old.n); end
+
+onlyif flatql
+statement ok
+insert into ta (n) values (1)
+
+onlyif flatql
+statement ok
+insert into tc (n, x, y) values (2, 20, 200)
+
+onlyif flatql
+statement ok
+insert into td (n, z) values (3, 30)
+
+onlyif flatql
+query
+select w from log
+----
+'ta row 1'
+'ta row 2'
+'ta row 3'
+
+onlyif flatql
+statement ok
+delete from log
+
+onlyif flatql
+statement ok
+update ta set n = n + 10
+
+onlyif flatql
+query
+select w from log
+----
+'tb upd 2>12 20'
+'ta stmt 3'
+'tc stmt'
+
+onlyif flatql
+statement ok
+delete from log
+
+onlyif flatql
+statement ok
+update tc set y = 1
+
+onlyif flatql
+query
+select w from log
+----
+'ta stmt 1'
+'tc stmt'
+
+onlyif flatql
+statement ok
+delete from log
+
+onlyif flatql
+statement ok
+update only (ta) set s = 'q'
+
+onlyif flatql
+query
+select w from log
+----
+'ta stmt 1'
+
+onlyif flatql
+statement ok
+delete from log
+
+onlyif flatql
+statement ok
+update tb set x = 5
+
+onlyif flatql
+query
+select w from log
+----
+'ta stmt 1'
+'tc stmt'
+'tb x'
+
+onlyif flatql
+statement ok
+delete from log
+
+onlyif flatql
+statement ok
+merge into ta using (values (11), (13)) as v (k) on n = k when matched and n = 13 then delete when matched then update set s = 'm'
+
+onlyif flatql
+query
+select w from log
+----
+'td before del'
+'lite 13'
+'ta stmt 1'
+'tc stmt'
+
+onlyif flatql
+statement ok
+delete from log
+
+onlyif flatql
+statement ok
+delete from ta
+
+onlyif flatql
+query
+select w from log
+----
+'td before del'
+'lite 11'
+'lite 12'
+
+onlyif flatql
+statement ok
+delete from log
+
+onlyif flatql
+statement ok
+drop table ta cascade
+
+# a key's next integer is one that no table of the family has
+onlyif flatql
+statement ok
+create type m as (id integer, s text) not final
+
+onlyif flatql
+statement ok
+create type mm under m as (z int)
+
+onlyif flatql
+statement ok
+create table tm of m (ref is oid system generated, id with options primary key)
+
+onlyif flatql
+statement ok
+create table tmm of mm under tm
+
+onlyif flatql
+statement ok
+insert into tm (s) values ('a')
+
+onlyif flatql
+statement ok
+insert into tmm (id, s) values (2, 'b'), (3, 'c')
+
+onlyif flatql
+statement ok
+insert into tm (s) values ('d'), ('e')
+
+onlyif flatql
+statement error
+insert into tmm (s) values ('f')
+----
+NOT NULL constraint failed: tm.id
+
+onlyif flatql
+query
+select * from tm
+----
+1,1,'a'
+4,4,'d'
+5,5,'e'
+2,2,'b'
+3,3,'c'
+
+reset
+
+# DROP, TRUNCATE, ALTER
+onlyif flatql
+statement ok
+create type p as (k int, s text) not final
+
+onlyif flatql
+statement ok
+create type q under p as (c int)
+
+onlyif flatql
+statement ok
+create table tp of p (ref is oid system generated, unique (k), check (s <> 'no'))
+
+onlyif flatql
+statement ok
+create table tq of q under tp
+
+onlyif flatql
+statement ok
+create table c (k int references tp (k))
+
+onlyif flatql
+statement ok
+insert into tp (k) values (1)
+
+onlyif flatql
+statement ok
+insert into tq (k) values (2)
+
+onlyif flatql
+statement ok
+insert into c values (2)
+
+onlyif flatql
+statement error
+drop table tq
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+truncate tq
+----
+cannot truncate a table referenced in a foreign key constraint
+
+onlyif flatql
+statement error
+truncate only (tp)
+----
+cannot truncate a table referenced in a foreign key constraint
+
+onlyif flatql
+statement ok
+delete from c
+
+onlyif flatql
+statement ok
+drop table tq
+
+onlyif flatql
+statement ok
+create table tq of q under tp
+
+onlyif flatql
+statement ok
+insert into tq (k, s) values (2, 'a')
+
+onlyif flatql
+statement ok
+alter type p add attribute z int cascade
+
+onlyif flatql
+statement error
+insert into tq (k) values (1)
+----
+UNIQUE constraint failed: tp.k
+
+onlyif flatql
+statement error
+insert into tq (k, s) values (3, 'no')
+----
+CHECK constraint failed: s <> 'no'
+
+onlyif flatql
+statement ok
+alter type p rename attribute k to kk cascade
+
+onlyif flatql
+statement error
+insert into tq (kk) values (1)
+----
+UNIQUE constraint failed: tp.kk
+
+onlyif flatql
+statement ok
+insert into c values (2)
+
+onlyif flatql
+statement error
+insert into c values (3)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+alter type p rename attribute s to t cascade
+
+onlyif flatql
+statement error
+insert into tq (kk, t) values (3, 'no')
+----
+CHECK constraint failed: t <> 'no'
+
+onlyif flatql
+statement ok
+create table cc (t text)
+
+onlyif flatql
+statement ok
+insert into cc values ('a')
+
+onlyif flatql
+statement ok
+alter table tp add constraint tu unique (t)
+
+onlyif flatql
+statement ok
+alter table cc add foreign key (t) references tp (t)
+
+onlyif flatql
+statement error
+update tq set t = 'b'
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+alter table tp drop constraint tu
+----
+cannot drop constraint tu on table tp because other objects depend on it
+
+onlyif flatql
+statement ok
+alter table tp drop constraint tu cascade
+
+onlyif flatql
+statement ok
+update tq set t = 'b'
+
+onlyif flatql
+statement ok
+alter table tp add foreign key (z) references tp (kk)
+
+onlyif flatql
+statement error
+update tq set z = 9
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+update tq set z = 1
+
+onlyif flatql
+statement error
+alter table tq add foreign key (c) references c (k)
+----
+foreign key mismatch - "tq" referencing "c"
+
+onlyif flatql
+statement error
+delete from tp where kk = 1
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+query
+explain query plan select * from tq where kk = 2
+----
+1,0,0,'SEARCH tq USING INDEX flatql_autoindex_tp_2 (kk=?)'
+
+onlyif flatql
+query
+select oid, kk from tq where kk = 2
+----
+3,2
+
+onlyif flatql
+statement ok
+create temp trigger tt after insert on tp begin select raise(ignore); end
+
+onlyif flatql
+statement ok
+insert into tq (kk) values (77)
+
+onlyif flatql
+statement ok
+create table keyless (x int references tq (kk))
+
+onlyif flatql
+statement error
+insert into keyless values (1)
+----
+foreign key mismatch - "keyless" referencing "tq"
+
+onlyif flatql
+query
+select * from tp
+----
+1,1,NULL,NULL
+3,2,'b',1
+8,77,NULL,NULL
+
+onlyif flatql
+query
+insert into tq (kk) values (78) returning *
+----
+9,78,NULL,NULL,NULL
+
+onlyif flatql
+query
+select * from final table (insert into tq (kk) values (79))
+----
+10,79,NULL,NULL,NULL

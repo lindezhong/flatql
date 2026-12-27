@@ -3345,7 +3345,7 @@ SELECT * FROM coaches;                                -- 2 | Bob | 2021 | chess
 DROP TABLE players;                                   -- error: other objects depend on it
 ```
 
-The standard's S081, in part. `CREATE TABLE t OF type UNDER s` makes a subtable: its rows are rows
+The standard's S081. `CREATE TABLE t OF type UNDER s` makes a subtable: its rows are rows
 of the supertable `s` too, which shows them with its own columns. PostgreSQL's `INHERITS` is alike
 in reading and writing, but has no types or references; SQLite has neither.
 
@@ -3368,9 +3368,19 @@ in reading and writing, but has no types or references; SQLite has neither.
 - **`DROP TABLE`** is refused while there are subtables; `CASCADE` drops them. `ADD SCOPE` and
   `DROP SCOPE` for a column of the supertable change the subtables' columns.
 - `flatql.tables` has the supertable's name in `under`.
-- Not there yet: a `UNIQUE` or `PRIMARY KEY`, a `CHECK` and a `NOT NULL` of a table hold for its own
-  rows only, a `FOREIGN KEY` to it finds those only, and its triggers fire for them only. (A
-  subtable's own hold for its rows.)
+- **Constraints** of a table hold for the rows of its subtables too: a `CHECK`, a `NOT NULL` and a
+  `FOREIGN KEY` for each, a `PRIMARY KEY` or `UNIQUE` over all of them together. A `FOREIGN KEY` to
+  the table finds the rows of its subtables, and its actions follow them. (In PostgreSQL's
+  `INHERITS` a key and a foreign key see one table.) A subtable may have constraints of its own.
+  - A foreign key to a subtable needs a key declared there, not one of the supertable.
+  - `ON CONFLICT` and `INSERT OR IGNORE` leave a row whose key another table of the family has;
+    `DO UPDATE` and `OR REPLACE` do not change that table's row: it is an error.
+  - An `INTEGER PRIMARY KEY` of the supertable numbers its own rows only; a row of a subtable gives
+    its number.
+- **Triggers** of a table fire for the rows of its subtables too, `NEW` and `OLD` being rows of the
+  table the trigger is of. One `FOR EACH STATEMENT` fires when a statement names its table, a
+  subtable of it, or, for `UPDATE` and `DELETE`, a supertable without `ONLY`, whether or not the
+  table has a row of them.
 
 #### References
 

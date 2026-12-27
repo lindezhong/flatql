@@ -611,12 +611,7 @@ local M = {
   { "S043", "Enhanced reference types", "partial", "no referenceable views" },
   { "S051", "Create table of type", "yes" },
   { "S071", "SQL paths in function and type name resolution", "yes" },
-  {
-    "S081",
-    "Subtables",
-    "partial",
-    "keys, checks and triggers of a table do not see the rows of its subtables",
-  },
+  { "S081", "Subtables", "yes" },
   { "S090", "Minimal array support", "yes" },
   { "S091", "Basic array support", "yes" },
   { "S092", "Arrays of user-defined types", "yes" },

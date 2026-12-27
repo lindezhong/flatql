@@ -306,6 +306,7 @@ local function signature(d)
     d.deferrable or "",
     tostring(d.nulls_not_distinct),
     d.period and d.period.from .. "-" .. d.period.to or "",
+    d.over and d.over.def.name .. "\0" .. d.over.n or "", -- (a supertable's key: inherit.lua)
   }
   for n, cid in ipairs(d.cols) do
     parts[#parts + 1] = tostring(cid)
@@ -362,7 +363,17 @@ function M.build(realm, def, old, compile)
     by_sig[ix.sig] = ix
   end
   local idx, reused = {}, {}
-  for i, d in ipairs(def.indexes) do
+  local list = def.indexes
+  if def.under then -- and its supertables' keys
+    list = {}
+    for i, d in ipairs(def.indexes) do
+      list[i] = d
+    end
+    for _, d in ipairs(require("flatql.inherit").indexes(def)) do
+      list[#list + 1] = d
+    end
+  end
+  for i, d in ipairs(list) do
     local sig = signature(d)
     local ix = by_sig[sig]
     if ix then
@@ -400,7 +411,7 @@ function M.build(realm, def, old, compile)
           keyfns[n], cmps[n] = c.key, c.compare
         end
         if cid then
-          labels[n] = def.name .. "." .. def.columns[cid].name
+          labels[n] = (d.over and d.over.def or def).name .. "." .. def.columns[cid].name
         else
           get = get or {}
           get[n] = assert(compile)(d.exprs[n], "expr")
@@ -449,6 +460,7 @@ function M.build(realm, def, old, compile)
       ix.ctx.map = ix.map
     end
     ix.on_conflict = d.on_conflict -- a policy, not a structure: kept or not, it is this
+    ix.over = d.over
     idx[i] = ix
   end
   return idx, reused
@@ -499,9 +511,10 @@ end
 
 -- Two rows of a store with one key of a UNIQUE index.
 local function duplicate(st, ix)
-  local about = { def = st.def, index = ix.name }
+  local about = { def = ix.over and ix.over.def or st.def, index = ix.name }
   require("flatql.constraint").fail(about, "UNIQUE constraint failed: %s", ix.label)
 end
+M.duplicate = duplicate
 
 ---Check that a row fits every UNIQUE index of a store (raises CONSTRAINT), then add it to
 ---every index. A row of an UPDATE takes the old row's number first (carry).
