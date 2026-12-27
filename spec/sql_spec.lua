@@ -83,6 +83,7 @@ describe("SQL", function()
             return 1700000000123
           end,
           foreign_keys = not imported,
+          extension_path = { "spec/fixtures/extensions" },
         }))
       end
       local db = fresh()

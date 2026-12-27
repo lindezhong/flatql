@@ -1,0 +1,389 @@
+-- Polymorphic table functions (the standard's B200; SQL:2016 4.33, 7.6, 10.4): functions of FROM
+-- with whole tables for arguments, the columns of whose result may depend on them. One is a
+-- table-valued function of the realm (table_functions/<name>.lua, an extension's) with a table
+-- among its params, or a function for its columns.
+--
+-- A call is a FROM item whose def has the function's own columns, then those of each table argument
+-- that go with a row: the ones it is partitioned by. They keep the name of the argument's table
+-- (qual), as the columns of joins in parentheses do: the call's alias and its list of columns are
+-- for the function's own only (7.6).
+--
+-- Each table argument is computed, split by PARTITION BY and ordered; the function runs once for
+-- each partition (the standard's virtual processors), one after another. A table with row
+-- semantics is one partition, as is one without PARTITION BY.
+--
+-- The rules are from the grammar of SQL:2016 and the paper of its authors (SIGMOD Record 47(2)):
+-- the text of the standard was not at hand. PostgreSQL and SQLite have no such functions.
+local E = require("flatql.error")
+local T = require("flatql.types")
+local overload = require("flatql.overload")
+local sort = require("flatql.sort")
+
+local NULL = T.NULL
+local lower = string.lower
+local M = {}
+
+---Check a module of table_functions as a polymorphic one, into d.parameters: { name, table?,
+---semantics?, default? }...; false when it is none: its columns and its params are names.
+---@param d table
+---@param ext string the extension's name
+---@param name string
+---@return boolean
+function M.declared(d, ext, name)
+  local params, polymorphic = {}, type(d.columns) == "function"
+  local function bad(message, ...)
+    E.raise("ERROR", "extension %s: table function %s: " .. message, ext, name, ...)
+  end
+  for _, p in ipairs(type(d.params) == "table" and d.params or {}) do
+    polymorphic = polymorphic or type(p) == "table"
+  end
+  if not polymorphic then
+    return false
+  elseif type(d.columns) ~= "function" and type(d.columns) ~= "table" then
+    bad("columns is a list or a function")
+  end
+  local seen, rowwise = {}, false
+  for i, p in ipairs(d.params or {}) do
+    p = type(p) == "table" and p or { name = p }
+    if type(p.name) ~= "string" then
+      bad("a parameter has a name")
+    elseif seen[lower(p.name)] then
+      bad("two parameters are named %s", p.name)
+    elseif p.table and p.default ~= nil then
+      bad("%s: a table has no default", p.name)
+    end
+    seen[lower(p.name)] = true
+    local semantics = p.semantics or "set"
+    if semantics ~= "set" and semantics ~= "row" then
+      bad('%s: semantics is "set" or "row"', p.name)
+    elseif p.table and semantics == "row" and rowwise then
+      bad("one table may have row semantics")
+    end
+    rowwise = rowwise or p.table and semantics == "row"
+    params[i] = { name = p.name, table = p.table or nil, semantics = semantics }
+    params[i].default = p.default
+  end
+  d.parameters = params
+  return true
+end
+
+-- The arguments of a call by the parameters they are for; the first by place, or all named.
+local function matched(f, params)
+  local given, names = {}, f.arg_names
+  for i, a in ipairs(f.args) do
+    local k = i ---@type integer?
+    local n = names and names[i]
+    if n then
+      k = nil
+      for j, p in ipairs(params) do
+        if lower(p.name) == lower(n) then
+          k = j
+        end
+      end
+      if not k then
+        E.raise("ERROR", "%s() has no parameter named %s", f.name, n)
+      end
+    elseif names then
+      E.raise("ERROR", "%s(): arguments are given all by name or all by place", f.name)
+    elseif i > #params then
+      E.raise("ERROR", "too many arguments on %s() - max %d", f.name, #params)
+    end
+    given[
+      k --[[@as integer]]
+    ] = a
+  end
+  return given
+end
+
+-- A table argument's node: one of the parser's, or a call of a table function.
+local function table_node(f, p, a)
+  a = a and a.table_arg or a
+  if a and a.kind == "table_arg" then
+    return a
+  elseif a and a.kind == "call" then
+    local item = { schema = a.schema, name = a.name, ntok = a.tok, stok = a.schema_tok }
+    item.args, item.arg_names, item.home = a.args, a.arg_names, a.home
+    local star = { { star = true } }
+    return {
+      kind = "table_arg",
+      select = { kind = "select", distinct = false, columns = star, from = { item } },
+    }
+  end
+  E.raise("ERROR", "%s(): the argument for %s is a table: TABLE (name or query)", f.name, p.name)
+end
+
+-- A column's type by its name, or nil.
+local function type_name(session, col)
+  local t = overload.of_column(session, col)
+  return t and overload.name(t) or nil
+end
+
+-- A table argument planned: { plan, rows (gives its rows), names, types, partition, order (lists of
+-- columns' numbers), compare_keys, compare, qual }.
+local function table_input(cx, f, p, node, outer, planner)
+  local session = cx.session
+  local item = node.select.from[1]
+  local visible = item.alias or item.name
+  local plan, inner = planner.input(cx, node.select, outer, visible or p.name)
+  local x = { plan = plan, rows = planner.rows_of(cx, plan), names = {}, types = {} }
+  for i, c in ipairs(inner.def.columns) do
+    x.names[i], x.types[i] = c.name, type_name(session, plan.cols[i])
+  end
+  if (node.partition or node.order) and p.semantics == "row" then
+    local what = node.partition and "PARTITION BY" or "ORDER BY"
+    E.raise("ERROR", "%s(): %s has row semantics: no %s", f.name, p.name, what)
+  end
+  x.qual = visible and { schema = not item.alias and item.schema or nil, table = visible } or nil
+  -- PARTITION BY and ORDER BY: its columns, by its name too.
+  local pcx = planner.context(session, nil, cx.param)
+  pcx.scopes[1] = inner
+  inner.realm, inner.index, inner.offset, inner.alias = session.realm, 1, 0, item.alias
+  x.inner = inner
+  local function column(e, what)
+    local c = planner.lookup_name(e, pcx)
+    if not c then
+      E.raise("ERROR", "no such column: %s", e.table and e.table .. "." .. e.name or e.name)
+    end
+    planner.groupable(e, c, pcx, what)
+    return c
+  end
+  local pterms, oterms = {}, {}
+  x.partition, x.order = {}, {}
+  local seen = {}
+  for i, e in ipairs(node.partition or {}) do
+    local c = column(e, "PARTITION BY")
+    if seen[c.cid] then
+      E.raise("ERROR", "duplicate column name in PARTITION BY: %s", e.name)
+    end
+    seen[c.cid] = true
+    x.partition[i] = c.cid
+    pterms[i] = { cmp = planner.cmpfn(c.coll), nulls_first = true }
+  end
+  for i, o in ipairs(node.order or {}) do
+    local c = column(o.expr, "ORDER BY")
+    local desc = o.desc == true
+    local nulls_first = not desc
+    if o.nulls then
+      nulls_first = o.nulls == "first"
+    end
+    x.order[i] = { cid = c.cid, desc = desc, nulls_first = nulls_first }
+    oterms[i] = { cmp = planner.cmpfn(c.coll), desc = desc, nulls_first = nulls_first }
+  end
+  x.compare_keys, x.compare = planner.order_compare(pterms), planner.order_compare(oterms)
+  return x
+end
+
+-- What the function is told of a table argument: its columns, what it is partitioned by and
+-- ordered by.
+local function described(x)
+  local out = { columns = {}, partition = {}, order = {} }
+  for i, n in ipairs(x.names) do
+    out.columns[i] = { name = n, type = x.types[i] }
+  end
+  for i, cid in ipairs(x.partition) do
+    out.partition[i] = x.names[cid]
+  end
+  for i, o in ipairs(x.order) do
+    out.order[i] = { name = x.names[o.cid], desc = o.desc, nulls_first = o.nulls_first }
+  end
+  return out
+end
+
+-- The partitions of a table argument, in the order of their keys: { key, rows }...
+local function partitions(x)
+  local rows, np, no = x.rows(), #x.partition, #x.order
+  if np + no == 0 then
+    return { { key = {}, rows = rows } }
+  end
+  local list = {}
+  for i, row in ipairs(rows) do
+    local pv, ov = {}, {}
+    for k, cid in ipairs(x.partition) do
+      pv[k] = row[cid]
+    end
+    for k, o in ipairs(x.order) do
+      ov[k] = row[o.cid]
+    end
+    list[i] = { row = row, pv = pv, ov = ov }
+  end
+  sort.sort(list, function(a, b)
+    local c = x.compare_keys(a.pv, b.pv)
+    return c ~= 0 and c or x.compare(a.ov, b.ov)
+  end)
+  local out, part = {}, nil
+  for _, r in ipairs(list) do
+    if not part or x.compare_keys(part.key, r.pv) ~= 0 then
+      part = { key = r.pv, rows = {} }
+      out[#out + 1] = part
+    end
+    part.rows[#part.rows + 1] = r.row
+  end
+  if not part then -- (an empty table: one partition, without rows)
+    local key = {}
+    for k = 1, np do
+      key[k] = NULL
+    end
+    out[1] = { key = key, rows = {} }
+  end
+  return out
+end
+
+-- A row as the function gets it: its own to change.
+local function copy(row, n)
+  local out = {}
+  for i = 1, n do
+    out[i] = row[i]
+  end
+  return out
+end
+
+---The def of a FROM item that calls a polymorphic function d of the realm.
+---@param cx table the query's context
+---@param f table the FROM item
+---@param d table
+---@param outer table? the context of the query around it
+---@param planner table planner.lua's functions (ptf_planner)
+---@return table def
+---@return table origin the columns of tables its columns are, by number (for RENAME)
+function M.def(cx, f, d, outer, planner)
+  local session, realm = cx.session, require("flatql.realm")
+  if not f.args then
+    E.raise("ERROR", "%s takes a table: call it in FROM with its arguments", f.name)
+  elseif f.ordinality then
+    E.raise("ERROR", "WITH ORDINALITY cannot be used with %s(), a polymorphic function", f.name)
+  end
+  local params = d.parameters
+  local given = matched(f, params)
+  local ctx = { types = T, name = d.name, _session = session }
+  local told, inputs, args = {}, {}, {} -- args: the values, but tables' and what is not constant
+  for k in ipairs(params) do
+    told[k] = given[k] ~= nil
+  end
+  realm.table_check(d, ctx, told)
+  for k, p in ipairs(params) do
+    local a = given[k]
+    if p.table then
+      if not a then
+        E.raise("ERROR", "%s() needs a table for %s", f.name, p.name)
+      end
+      inputs[k] = table_input(cx, f, p, table_node(f, p, a), outer, planner)
+      args[k] = described(inputs[k])
+    elseif a and a.kind == "table_arg" then
+      E.raise("ERROR", "%s(): the parameter %s takes no table", f.name, p.name)
+    elseif a and planner.is_constant(a) then
+      args[k] = planner.compile(a, planner.context(session, nil, cx.param)).f(nil)
+    elseif not a and p.default ~= nil then
+      args[k] = T.fromlua(p.default)
+    elseif not a then
+      E.raise("ERROR", "%s() needs an argument for %s", f.name, p.name)
+    end
+  end
+
+  -- The function's own columns, then the tables'.
+  local own = realm.table_columns(d, ctx, args)
+  local def = planner.typed_def(f, own, cx)
+  local convs = def.tvf.convs
+  planner.column_list(f.columns, #own, f.alias) -- (checked)
+  def.by_name = {}
+  for i, c in ipairs(def.columns) do
+    c.name = f.columns and f.columns[i] or c.name
+    c.qual = { table = f.alias or f.name }
+    if def.by_name[lower(c.name)] then
+      E.raise("ERROR", "%s() gives two columns named %s", f.name, c.name)
+    end
+    def.by_name[lower(c.name)] = i
+  end
+  for _, x in pairs(inputs) do
+    if f.alias and x.qual and lower(x.qual.table) == lower(f.alias) then
+      E.raise("ERROR", 'table name "%s" specified more than once', f.alias)
+    end
+  end
+  local names, cols, quals, from, origin = {}, {}, {}, {}, {}
+  for k = 1, #params do
+    local x = inputs[k]
+    for i, cid in ipairs(x and x.partition or {}) do
+      local n = #names + 1
+      names[n], cols[n], quals[n] = x.names[cid], x.plan.cols[cid], x.qual or false
+      from[n] = { input = k, key = i }
+      origin[#own + n] = { x.inner, cid }
+    end
+  end
+  local added = planner.subquery_def({ names = names, cols = cols }, nil, 1, nil, quals)
+  for _, c in ipairs(added.columns) do
+    def.columns[#def.columns + 1] = c
+    def.by_name[lower(c.name)] = def.by_name[lower(c.name)] or #def.columns
+  end
+  if #def.columns == 0 then
+    E.raise("ERROR", "%s() gives no columns", f.name)
+  end
+  def.nested, def.ptf = true, true
+
+  -- Its arguments that are values, computed for a row of the FROM (planner table_functions).
+  def.tvf.arguments = function(_, at, compile)
+    local fs = {}
+    for k, p in ipairs(params) do
+      local a = given[k]
+      if a and not p.table then
+        fs[k] = compile(a, at).f
+      end
+    end
+    return fs
+  end
+  local called = { name = d.name, columns = own, params = {}, rows = d.rows, trusted = d.trusted }
+  def.tvf.open = function(fs)
+    return function(row)
+      local values = {}
+      for k, p in ipairs(params) do
+        if fs[k] then
+          values[k] = fs[k](row)
+        elseif not p.table then
+          values[k] = args[k]
+        end
+      end
+      local out = {}
+      local function processor(parts)
+        local now = {}
+        for k = 1, #params do
+          local x = inputs[k]
+          if x then
+            now[k] = described(x)
+            now[k].rows = {}
+            for i, r in ipairs(parts[k].rows) do
+              now[k].rows[i] = copy(r, #x.names)
+            end
+          else
+            now[k] = values[k]
+          end
+        end
+        for r in realm.table_rows(called, ctx, now) do
+          for i, conv in ipairs(convs) do
+            if own[i].type then
+              r[i] = conv.finish(r[i])
+            end
+          end
+          for i, c in ipairs(from) do
+            r[#own + i] = parts[c.input].key[c.key]
+          end
+          out[#out + 1] = r
+        end
+      end
+      local only
+      for k in pairs(inputs) do
+        only = k
+      end
+      if not only then
+        processor({})
+        return out
+      end
+      for _, part in ipairs(partitions(inputs[only])) do
+        if #part.rows > 0 or params[only].semantics ~= "row" then
+          processor({ [only] = part })
+        end
+      end
+      return out
+    end
+  end
+  return def, origin
+end
+
+return M

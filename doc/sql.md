@@ -270,9 +270,13 @@ parts:   PARTITION BY (columns)    -- beside an outer join
 table:   [db.]name [[AS] alias] | [LATERAL] (SELECT ...) [[AS] alias]
          | [LATERAL] (VALUES ...) [[AS] alias] | (tables) [[AS] alias]
          | [LATERAL] f(args) [WITH ORDINALITY] [[AS] alias]
+         | [TABLE (] f([name =>] targ | expr, ...) [)] [[AS] alias]
          | [LATERAL] JSON_TABLE(...) [[AS] alias] | [LATERAL] XMLTABLE(...) [[AS] alias]
          | FINAL | NEW | OLD TABLE (INSERT | UPDATE | DELETE | MERGE ...) [[AS] alias]
          -- each alias may name the columns too: [AS] alias (columns)
+targ:    TABLE (table | SELECT ... | f(args)) [[AS] alias [(columns)]]    -- a whole table
+         [PARTITION BY column | (columns)] [ORDER BY tkey | (tkey, ...)]
+tkey:    column [ASC|DESC] [NULLS FIRST|LAST]
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
 group:   expr | () | ROLLUP (unit, ...) | CUBE (unit, ...) | GROUPING SETS (group | unit, ...)
 unit:    expr | (expr, ...) | ()
@@ -471,6 +475,38 @@ SELECT date('2026-01-01', '+' || value || ' days') FROM generate_series(0, 6);
   `schema` (a database), hidden. `SELECT name FROM pragma_table_info('t') WHERE pk = 0`;
   `FROM pragma_index_list('t') AS l, pragma_index_info(l.name)`. It only reads: no
   `PRAGMA` value is set through one.
+
+### Polymorphic table functions
+
+A function in FROM may take a whole table for an argument, and the columns it gives may depend on
+that table (the standard's B200, SQL:2016). Extensions have such functions
+([how to write one](extensions.md#polymorphic-table-functions)); PostgreSQL and SQLite have none.
+`unpivot` is the one shown there:
+
+```sql
+SELECT o.id, u.field, u.value
+FROM TABLE (unpivot(TABLE (orders) AS o PARTITION BY id)) AS u
+WHERE u.field <> 'id';
+```
+
+- `TABLE (name)`, `TABLE (SELECT ...)` or `TABLE (f(args))` is the argument: a table, a view, a
+  CTE, a query or another table function, whose `TABLE ( )` may be left out. The query sees the
+  queries around this one, not the FROM terms beside the function.
+- `PARTITION BY` splits it by columns of its own: the function runs once for each partition, and
+  sees that one only. `ORDER BY` is the order it gets the rows in. Several columns are in
+  parentheses, `PARTITION BY (a, b)`, as a comma starts the next argument. Without `PARTITION
+  BY` the table is one partition, an empty one too. A function may work row by row instead
+  (*row semantics*): its table takes neither clause, and an empty one gives no rows.
+- `NULL`s are one partition. The partitions come in the order of their columns, which is no
+  promise: `ORDER BY` of the query orders its result.
+- The result has the function's own columns, then the columns of `PARTITION BY`. The alias after
+  the call, `AS u (names)`, is of its own columns only; the others keep the name of the
+  argument, `o.id`, or that of its table when it has no alias. The two aliases must differ.
+- Arguments are given all by place or all by name, `f(t => TABLE (orders), n => 2)`; those with a
+  default may be left out. One that is a value may read the FROM terms before the function.
+- `WITH ORDINALITY`, `TABLESAMPLE` and `MATCH_RECOGNIZE` do not go with such a function. The
+  standard wants an alias after the call when the function has columns of its own; flatql does not
+  ask for it.
 
 ### JSON_TABLE
 

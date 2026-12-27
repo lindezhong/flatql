@@ -431,7 +431,9 @@ function M.check_object(pkg, kind, name, d)
       name
     )
   end
-  if kind == "table_functions" then
+  if kind == "table_functions" and require("flatql.ptf").declared(d, pkg.name, name) then
+    d.polymorphic = true
+  elseif kind == "table_functions" then
     local function names(f)
       local l = d[f]
       if f == "params" and l == nil then
@@ -449,6 +451,8 @@ function M.check_object(pkg, kind, name, d)
     end
     names("columns")
     names("params")
+  end
+  if kind == "table_functions" then
     if d.check ~= nil and type(d.check) ~= "function" then
       E.raise("ERROR", "extension %s: table function %s: check is a function", pkg.name, name)
     end

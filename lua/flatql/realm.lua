@@ -841,6 +841,34 @@ function M.table_rows(d, ctx, args)
   end
 end
 
+---The columns of a polymorphic table function's own for a call (ptf.lua): { name, type? }...
+---@param d table
+---@param ctx table
+---@param args table what is known of them when the call is planned
+---@return table[]
+function M.table_columns(d, ctx, args)
+  local list = d.columns
+  if type(list) == "function" then
+    local ok, r = pcall(list, ctx, args)
+    if not ok then
+      rethrow(d, r)
+    end
+    list = r
+  end
+  if type(list) ~= "table" then
+    E.raise("ERROR", "%s: columns gives a list of columns", d.name)
+  end
+  local out = {}
+  for i, c in ipairs(list) do
+    out[i] = type(c) == "table" and { name = c.name, type = c.type } or { name = c }
+    local ty = out[i].type
+    if type(out[i].name) ~= "string" or ty ~= nil and type(ty) ~= "string" then
+      E.raise("ERROR", "%s: a column is a name, or { name =, type = }", d.name)
+    end
+  end
+  return out
+end
+
 ---Check the parameters a call of a table-valued function gives (given[i]: the i-th is).
 function M.table_check(d, ctx, given)
   if d.check then

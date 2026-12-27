@@ -722,7 +722,8 @@ function M.parse(sql, file, dynamic)
   -- The arguments of a routine's call: expr, ..., then the named ones (the standard's
   -- T521, T524), name => expr, ...; and their names, { [place] = name }, or nil. One may be
   -- x AS t, x as a value of the structured type t (S023, 10.4).
-  local function arguments()
+  -- tables: a function's in FROM, which may be tables (parseptf.lua).
+  local function arguments(tables)
     local list, names, seen = {}, nil, {}
     if is_op(")") then
       return list, nil
@@ -740,7 +741,10 @@ function M.parse(sql, file, dynamic)
       elseif names then
         fail_at(t, "ERROR", "positional argument cannot follow named argument")
       end
-      local x = parse_expr()
+      local x = tables and is_kw("TABLE") and later_parsers("ptf").argument() or parse_expr()
+      if tables and x.kind == "call" and (is_kw("PARTITION") or is_kw("ORDER")) then
+        x = later_parsers("ptf").after(x, t)
+      end
       list[#list + 1] = is_kw("AS") and later_parsers("type").as_type(x, t) or x
     until not accept_op(",")
     return list, names
@@ -2206,7 +2210,7 @@ function M.parse(sql, file, dynamic)
         i = i + 2
         schema, tname, ntok, stok = qualified()
         expect_op("(")
-        args, arg_names = arguments()
+        args, arg_names = arguments(true)
         expect_op(")")
         expect_op(")")
       elseif is_word("JSON_TABLE") and is_op("(", 1) then
@@ -2225,7 +2229,7 @@ function M.parse(sql, file, dynamic)
         end
         if not only and accept_op("(") then
           -- A table-valued function (parse.y seltablist's nm dbnm LP exprlist RP).
-          args, arg_names = arguments()
+          args, arg_names = arguments(true)
           expect_op(")")
           -- WITH ORDINALITY: a last column numbering its rows (gram.y opt_ordinality).
           if is_kw("WITH") and is_word("ORDINALITY", 1) then
@@ -4917,6 +4921,34 @@ function M.parse(sql, file, dynamic)
           end,
         })
       return built.pattern
+    end
+    if kind == "ptf" then
+      built.ptf = built.ptf
+        or require("flatql.parseptf").new({
+          peek = peek,
+          is_kw = is_kw,
+          is_word = is_word,
+          is_op = is_op,
+          is_name = is_name,
+          accept_kw = accept_kw,
+          accept_word = accept_word,
+          accept_op = accept_op,
+          expect_word = expect_word,
+          expect_op = expect_op,
+          fail_at = fail_at,
+          name = name,
+          qualified = qualified,
+          query_start = query_start,
+          parse_expr = parse_expr,
+          parse_select = parse_select,
+          from_arguments = function()
+            return arguments(true)
+          end,
+          advance = function(n)
+            i = i + n
+          end,
+        })
+      return built.ptf
     end
     if kind == "json" or kind == "xml" then
       built[kind] = built[kind]
@@ -8266,6 +8298,17 @@ function dump_expr(e)
     return ("(param %s %d)"):format(e.name, e.index)
   elseif k == "routine_param" then
     return ("$%d"):format(e.n)
+  elseif k == "table_arg" then
+    local out = { "(table-argument " .. M.dump_inline(e.select) }
+    out[2] = e.partition and "(partition " .. dump_list(e.partition) .. ")"
+    for _, o in ipairs(e.order or {}) do
+      out[#out + 1] = ("(order-by %s%s%s)"):format(
+        dump_expr(o.expr),
+        o.desc and " desc" or "",
+        o.nulls and " nulls-" .. o.nulls or ""
+      )
+    end
+    return table.concat(out, " ") .. ")"
   elseif k == "current_of" then
     return ("(current-of %s)"):format(e.name or dump_name(e.ext))
   elseif k == "column" then
@@ -8426,6 +8469,12 @@ local function dump_from(s, add)
       parts[#parts + 1] = ("(%s-table %s)"):format(f.delta.delta, M.dump_inline(f.delta))
     else
       parts[#parts + 1] = f.select and M.dump_inline(f.select) or q(f.schema, f.name)
+    end
+    for _, a in ipairs(f.args or {}) do
+      if a.kind == "table_arg" then
+        parts[#parts + 1] = "(args " .. dump_args(f) .. ")"
+        break
+      end
     end
     if f.match then
       parts[#parts + 1] = require("flatql.parsepattern").dump(f.match, dump_expr)

@@ -335,6 +335,51 @@ and reads no table, and one with a `LATERAL` subquery's column that reads a tabl
 (two joined on their columns would otherwise wait for each other). Its
 rows are made again for each row of the tables its arguments read.
 
+### Polymorphic table functions
+
+A table-valued function becomes
+[polymorphic](sql.md#polymorphic-table-functions) when one of its `params` is a table, or its
+`columns` a function:
+
+```lua
+-- SELECT * FROM TABLE (unpivot(TABLE (orders) PARTITION BY id))
+return {
+  columns = { { name = "field", type = "text" }, { name = "value", type = "text" } },
+  params = { { name = "t", table = true } },
+  rows = function(ctx, args)     -- once for each partition
+    local t, out = args[1], {}
+    for _, row in ipairs(t.rows) do
+      for i, c in ipairs(t.columns) do
+        if row[i] ~= ctx.types.NULL then
+          out[#out + 1] = { c.name, ctx.types.totext(row[i]) }
+        end
+      end
+    end
+    return out
+  end,
+}
+```
+
+- **`params`**: a name, or a table with `name` and
+
+  | Field | |
+  |---|---|
+  | `table = true` | the argument is a table |
+  | `semantics` | of a table: `"set"` (the default), its partitions one by one; `"row"`, the rows one by one: no `PARTITION BY` or `ORDER BY`, and no call when there are none. One table at most |
+  | `default` | of a value: what it is when left out. Without one it must be given |
+
+- **`columns`**: names, or `{ name =, type = }`, whose values are converted to the type. As a
+  function, `columns(ctx, args)` gives that list when a query is planned. There `args[i]` is a
+  value only if the argument is a constant (`nil` otherwise), and a table has no `rows` yet. It
+  raises to refuse the call; it may run again for the same query, after a `CREATE` or `ALTER`.
+- **A table argument** is `{ columns = { { name, type } }, partition = { names }, order = { { name,
+  desc, nulls_first } }, rows = { { values } } }`: the values of a row in the order of `columns`, an
+  SQL NULL as `ctx.types.NULL`. A column of a query may have no `type`. The rows are copies.
+- **`rows(ctx, args)`** gives the function's own columns, as a list or an iterator. The columns of
+  `PARTITION BY` are added to each row.
+- Such a function has no hidden columns: WHERE gives it no arguments, and there is no
+  `ctx.constraints`. `check(ctx, given)` is as above.
+
 ### Foreign-data wrappers
 
 A [foreign-data wrapper](sql.md#foreign-data-sqlmed) names Lua modules of the kind `fdw`

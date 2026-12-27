@@ -3819,6 +3819,15 @@ function compile(e, cx)
 end
 M.compile = compile
 
+-- The arguments of a table function that is not polymorphic (ptf.lua).
+function M.no_tables(f)
+  for _, a in ipairs(f.args or {}) do
+    if a.kind == "table_arg" then
+      E.raise("ERROR", "%s() takes no table for an argument", f.name)
+    end
+  end
+end
+
 ---A built-in function's arguments have no names (name => value: a routine's, T524).
 ---@param e table a call
 function M.positional(e)
@@ -6307,7 +6316,7 @@ local function table_functions(cx, subs, where)
       end
       cx.used, cx.scopes = {}, before
       if d.open then
-        fs = require("flatql.routine").arguments(sc.from, cx, compile)
+        fs = (d.arguments or require("flatql.routine").arguments)(sc.from, cx, compile)
       else
         for i, a in ipairs(sc.from.args) do
           fs[i] = compile(a, cx).f
@@ -6648,21 +6657,43 @@ end
 -- query's (outer_aggregate), { list = { node... } }; at.cx is set to its context.
 -- t MATCH_RECOGNIZE (...), f of FROM: the plan of its query of t, then of the matches in it.
 function M.match_plan(cx, f, outer)
-  local session, param = cx.session, cx.param
-  local plan = M.select(session, f.select, param, outer)
+  local session = cx.session
+  local plan, inner = M.input_plan(cx, f.select, outer)
+  if plan.cx.scopes[1].def.ptf then -- (SQL:2016 7.6)
+    E.raise("ERROR", "MATCH_RECOGNIZE of %s(), a polymorphic function", f.select.from[1].name)
+  end
+  eqp.add(session, "MATCH_RECOGNIZE", f, "match")
+  local rows = rows_of(cx, plan)
+  return require("flatql.rowpattern").plan(cx, f.match, inner, rows, M.match_planner())
+end
+
+-- The plan of SELECT * FROM term, whose columns something else than a query names (a row
+-- pattern's, a table argument's), and the term's scope with the plan's columns.
+function M.input_plan(cx, sel, outer)
+  local plan = M.select(cx.session, sel, cx.param, outer)
   if plan.correlated then
     cx.correlated = true
   end
-  local input, inner = f.select.from[1], plan.cx.scopes[1]
+  local input, inner = sel.from[1], plan.cx.scopes[1]
   if inner.base then -- (t AS a (columns))
     inner = { def = inner.def, base = inner.base, from = input }
   else
     inner = { def = inner.def, base = inner, from = { columns = {} } }
   end
   inner.def = subquery_def(plan, input.alias or input.name, 1)
-  eqp.add(session, "MATCH_RECOGNIZE", f, "match")
-  local rows = rows_of(cx, plan)
-  return require("flatql.rowpattern").plan(cx, f.match, inner, rows, M.match_planner())
+  return plan, inner
+end
+
+-- A call of a polymorphic table function in FROM (ptf.lua): its def, and the origin of its columns.
+-- materialized: plans a table argument under its line of EXPLAIN QUERY PLAN.
+function M.ptf_def(cx, f, d, outer, materialized)
+  local p = M.match_planner()
+  p.rows_of, p.subquery_def, p.typed_def = rows_of, subquery_def, typed_def
+  p.column_list = column_list
+  function p.input(at, sel, around, name)
+    return materialized(name, M.input_plan, at, sel, around)
+  end
+  return require("flatql.ptf").def(cx, f, d, outer, p)
 end
 
 local function select_once(session, s, param, outer, whole, oaggs, at)
@@ -6796,10 +6827,17 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     elseif f.args or table_function(session, f) then
       def, store = unnest_def(f, cx) or routine_def(f, cx), { idx = {}, rows = {} }
       if not def then
-        def = tvf_def(table_function(session, f), f)
-        M.positional(f)
+        local d = table_function(session, f)
+        if d and d.polymorphic then
+          def, origin = M.ptf_def(cx, f, d, outer, materialized)
+          alias = nil -- (its own columns': ptf.lua)
+        else
+          M.no_tables(f)
+          def = tvf_def(d, f)
+          M.positional(f)
+        end
       end
-      if f.columns then
+      if f.columns and not def.ptf then
         def = renamed(def, f.columns, f.alias)
       end
     else
@@ -6996,7 +7034,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
             end
           end
         end
-        if only or not c.table or scope_matches(sc, c.schema, c.table) then
+        if only or not c.table or not sc.def.ptf and scope_matches(sc, c.schema, c.table) then
           seen = true
           if session.renaming and not c.quiet then -- (MATCH_RECOGNIZE's names what it reads)
             session.renaming.star(c, sc) -- t.* (RENAME TO), and * (ALTER COLUMN ... TYPE)

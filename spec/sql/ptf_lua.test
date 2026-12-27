@@ -1,0 +1,508 @@
+# Polymorphic table functions (B200) written in Lua: the extension spec/fixtures/extensions/ptfkit.
+# PostgreSQL and SQLite have none. The rules are SQL:2016 7.6's and 10.4's, as far as its grammar
+# and the paper of its authors (SIGMOD Record 47(2)) tell them.
+onlyif flatql
+statement ok
+CREATE EXTENSION ptfkit
+
+onlyif flatql
+statement ok
+CREATE TABLE emp (name text, dept integer, pay integer)
+
+onlyif flatql
+statement ok
+INSERT INTO emp VALUES ('a',1,10),('b',1,30),('c',2,20),('d',2,5),('e',NULL,7)
+
+# one table argument: PARTITION BY, ORDER BY, arguments by name and by place
+onlyif flatql
+query
+SELECT * FROM TABLE (top_n(TABLE (emp) PARTITION BY dept ORDER BY pay DESC, 1))
+----
+'e',NULL
+'b',1
+'c',2
+
+onlyif flatql
+query
+SELECT e.dept, x.v FROM TABLE (top_n(t => TABLE (emp) AS e PARTITION BY dept ORDER BY pay DESC, n => 1)) AS x
+----
+NULL,'e'
+1,'b'
+2,'c'
+
+onlyif flatql
+query
+SELECT x.* FROM TABLE (top_n(TABLE (emp) AS e PARTITION BY dept, 1)) AS x
+----
+'e'
+'a'
+'c'
+
+onlyif flatql
+query
+SELECT e.* FROM TABLE (top_n(TABLE (emp) AS e PARTITION BY dept, 1)) AS x
+----
+NULL
+1
+2
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (numbered(TABLE (SELECT name, pay FROM emp WHERE dept = 1) ORDER BY pay, first => 5))
+----
+numbered(): arguments are given all by name or all by place
+
+onlyif flatql
+query
+SELECT * FROM TABLE (numbered(t => TABLE (SELECT name, pay FROM emp WHERE dept = 1) ORDER BY pay, first => 5))
+----
+5,'a','10'
+6,'b','30'
+
+onlyif flatql
+query
+SELECT * FROM numbered(TABLE (emp) AS z (p, q, r) PARTITION BY q)
+----
+1,'e',NULL,'7',NULL
+1,'a','1','10',1
+2,'b','1','30',1
+1,'c','2','20',2
+2,'d','2','5',2
+
+onlyif flatql
+query
+SELECT * FROM TABLE (shape(TABLE (emp) PARTITION BY (dept, name) ORDER BY (pay DESC NULLS LAST)))
+----
+'name text, dept integer, pay integer','dept, name','pay desc',1,NULL,'e'
+'name text, dept integer, pay integer','dept, name','pay desc',1,1,'a'
+'name text, dept integer, pay integer','dept, name','pay desc',1,1,'b'
+'name text, dept integer, pay integer','dept, name','pay desc',1,2,'c'
+'name text, dept integer, pay integer','dept, name','pay desc',1,2,'d'
+
+onlyif flatql
+query
+SELECT * FROM TABLE (shape(TABLE (SELECT * FROM emp WHERE false)))
+----
+'name text, dept integer, pay integer','','',0
+
+onlyif flatql
+query
+SELECT * FROM TABLE (shape(TABLE (SELECT * FROM emp WHERE false) PARTITION BY dept))
+----
+'name text, dept integer, pay integer','dept','',0,NULL
+
+onlyif flatql
+query
+SELECT * FROM TABLE (shape(TABLE (generate_series(1, 3))))
+----
+'value nil','','',3
+
+onlyif flatql
+query
+SELECT * FROM TABLE (shape(generate_series(1, 3) ORDER BY value))
+----
+'value nil','','value nulls first',3
+
+onlyif flatql
+query
+SELECT * FROM TABLE (shape(generate_series(1, 3)))
+----
+'value nil','','',3
+
+onlyif flatql
+query
+SELECT * FROM TABLE (top_n(TABLE (numbered(TABLE (emp) PARTITION BY dept)) ORDER BY n DESC, 2))
+----
+2
+2
+
+onlyif flatql
+query
+SELECT k FROM TABLE (firsts(TABLE (emp)))
+----
+'a'
+'b'
+'c'
+'d'
+'e'
+
+onlyif flatql
+statement error
+SELECT k FROM TABLE (firsts(TABLE (emp) PARTITION BY dept))
+----
+firsts(): t has row semantics: no PARTITION BY
+
+onlyif flatql
+query
+SELECT name FROM emp
+----
+'a'
+'b'
+'c'
+'d'
+'e'
+
+onlyif flatql
+query
+SELECT n.value, x.v FROM generate_series(1, 2) n, TABLE (top_n(TABLE (emp) ORDER BY pay, n.value)) x
+----
+1,'d'
+2,'d'
+2,'e'
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(emp, 1))
+----
+top_n(): the argument for t is a table: TABLE (name or query)
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(1, 1))
+----
+top_n(): the argument for t is a table: TABLE (name or query)
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp), TABLE (emp)))
+----
+top_n(): the parameter n takes no table
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp)))
+----
+top_n() needs an argument for n
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(n => 1))
+----
+top_n() needs a table for t
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp), m => 1))
+----
+top_n(): arguments are given all by name or all by place
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp), 1, 2))
+----
+too many arguments on top_n() - max 2
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp) PARTITION BY nope, 1))
+----
+no such column: nope
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp) PARTITION BY dept, dept, 1))
+----
+too many arguments on top_n() - max 2
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp) PARTITION BY (dept, dept), 1))
+----
+duplicate column name in PARTITION BY: dept
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp) PARTITION BY dept + 1, 1))
+----
+PARTITION BY and ORDER BY of a table argument take its columns
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp) PARTITION BY e.dept, 1))
+----
+no such column: e.dept
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (nope), 1))
+----
+no such table: nope
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp), 1)) WITH ORDINALITY
+----
+near "ORDINALITY": syntax error
+
+onlyif flatql
+statement error
+SELECT * FROM top_n
+----
+top_n takes a table: call it in FROM with its arguments
+
+onlyif flatql
+statement error
+SELECT * FROM generate_series(TABLE (emp), 3)
+----
+generate_series() takes no table for an argument
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp) PARTITION BY dept, 1)) AS x (a, b)
+----
+table "x" has 1 columns available but 2 columns specified
+
+onlyif flatql
+statement error
+SELECT a, b FROM TABLE (top_n(TABLE (emp) AS e PARTITION BY dept, 1)) AS x (a, b) WHERE b = 2
+----
+table "x" has 1 columns available but 2 columns specified
+
+onlyif flatql
+query
+SELECT (SELECT count(*) FROM TABLE (top_n(TABLE (SELECT name FROM emp i WHERE i.dept = o.dept), 5))) FROM emp o
+----
+2
+2
+2
+2
+0
+
+onlyif flatql
+query
+WITH c AS (SELECT pay FROM emp) SELECT sum(v) FROM TABLE (top_n(TABLE (c) ORDER BY pay, 3))
+----
+22
+
+onlyif flatql
+query
+SELECT x.dept, d.v FROM TABLE (top_n(TABLE (emp) AS x PARTITION BY dept, 1)) d JOIN emp ON emp.name = d.v
+----
+NULL,'e'
+1,'a'
+2,'c'
+
+# types and texts of its own columns
+onlyif flatql
+query
+SELECT * FROM TABLE (unpivot(TABLE (emp) PARTITION BY name))
+----
+'name','a','a'
+'dept','1','a'
+'pay','10','a'
+'name','b','b'
+'dept','1','b'
+'pay','30','b'
+'name','c','c'
+'dept','2','c'
+'pay','20','c'
+'name','d','d'
+'dept','2','d'
+'pay','5','d'
+'name','e','e'
+'pay','7','e'
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (misnamed(TABLE (emp)))
+----
+misnamed() gives two columns named A
+
+onlyif flatql
+query
+SELECT typeof(n), typeof(name_text) FROM TABLE (numbered(TABLE (emp))) LIMIT 1
+----
+'integer','text'
+
+onlyif flatql
+query
+SELECT * FROM TABLE (firsts(TABLE (SELECT * FROM emp WHERE false)))
+----
+
+# the call's alias is of its own columns, an argument's of the columns it is partitioned by
+onlyif flatql
+query
+SELECT x.* FROM TABLE (top_n(TABLE (emp) AS e PARTITION BY dept, 1)) AS x
+----
+'e'
+'a'
+'c'
+
+onlyif flatql
+query
+SELECT e.*, x.v FROM TABLE (top_n(TABLE (emp) AS e PARTITION BY dept, 1)) AS x
+----
+NULL,'e'
+1,'a'
+2,'c'
+
+onlyif flatql
+query
+SELECT top_n.*, emp.dept FROM TABLE (top_n(TABLE (emp) PARTITION BY dept, 1))
+----
+'e',NULL
+'a',1
+'c',2
+
+onlyif flatql
+statement error
+SELECT top_n.* FROM TABLE (top_n(TABLE (emp) PARTITION BY dept, 1)) AS x
+----
+no such table: top_n
+
+onlyif flatql
+statement error
+SELECT top_n.v FROM TABLE (top_n(TABLE (emp) PARTITION BY dept, 1)) AS x
+----
+no such column: top_n.v
+
+onlyif flatql
+statement error
+SELECT x.dept FROM TABLE (top_n(TABLE (emp) PARTITION BY dept, 1)) AS x
+----
+no such column: x.dept
+
+onlyif flatql
+query
+SELECT a, dept FROM TABLE (top_n(TABLE (emp) AS e PARTITION BY dept, 1)) AS x (a) WHERE x.a = 'c'
+----
+'c',2
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp) AS e PARTITION BY dept, 1)) AS x (a, b)
+----
+table "x" has 1 columns available but 2 columns specified
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp) AS x PARTITION BY dept, 1)) AS x
+----
+table name "x" specified more than once
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp)))
+----
+top_n() needs an argument for n
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp), 1)) TABLESAMPLE BERNOULLI (50)
+----
+near "TABLESAMPLE": syntax error
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_n(TABLE (emp), 1)) MATCH_RECOGNIZE (MEASURES a.v AS w PATTERN (a) DEFINE a AS true)
+----
+MATCH_RECOGNIZE of top_n(), a polymorphic function
+
+onlyif flatql
+statement error
+SELECT * FROM top_n(TABLE (emp), 1) WITH ORDINALITY
+----
+WITH ORDINALITY cannot be used with top_n(), a polymorphic function
+
+onlyif flatql
+statement error
+SELECT emp.dept FROM TABLE (top_n(TABLE (emp) PARTITION BY dept, 1)) AS x, emp
+----
+ambiguous column name: emp.dept
+
+onlyif flatql
+query
+SELECT count(*) FROM (TABLE (top_n(TABLE (emp) AS q PARTITION BY dept, 1)) AS x JOIN emp ON q.dept = emp.dept)
+----
+4
+
+onlyif flatql
+query
+SELECT q.dept, x.v, name FROM TABLE (top_n(TABLE (emp) AS q PARTITION BY dept, 1)) AS x LEFT JOIN emp USING (dept)
+----
+NULL,'e',NULL
+1,'a','a'
+1,'a','b'
+2,'c','c'
+2,'c','d'
+
+onlyif flatql
+query
+SELECT dept, max(v) FROM TABLE (top_n(TABLE (emp) PARTITION BY dept, 2)) GROUP BY dept HAVING count(*) > 1 ORDER BY dept DESC
+----
+2,'d'
+1,'b'
+
+onlyif flatql
+statement ok
+CREATE TABLE made AS SELECT * FROM TABLE (numbered(TABLE (emp) PARTITION BY dept))
+
+onlyif flatql
+query
+SELECT * FROM made LIMIT 1
+----
+1,'e',NULL,'7',NULL
+
+onlyif flatql
+statement ok
+CREATE VIEW w AS SELECT x.k, e.dept FROM TABLE (top_n(TABLE (emp) AS e PARTITION BY dept ORDER BY e.pay, 1)) AS x (k)
+
+onlyif flatql
+statement ok
+ALTER TABLE emp RENAME COLUMN dept TO section
+
+onlyif flatql
+statement ok
+ALTER TABLE emp RENAME COLUMN pay TO wage
+
+onlyif flatql
+query
+SELECT * FROM w
+----
+'e',NULL
+'a',1
+'d',2
+
+onlyif flatql
+query
+SELECT view_definition FROM information_schema.views WHERE table_name = 'w'
+----
+'SELECT x.k, e.section FROM TABLE (top_n(TABLE (emp) AS e PARTITION BY section ORDER BY e.wage, 1)) AS x (k)'
+
+onlyif flatql
+statement ok
+ALTER TABLE emp RENAME TO staff
+
+onlyif flatql
+query
+SELECT view_definition FROM information_schema.views WHERE table_name = 'w'
+----
+'SELECT x.k, e.section FROM TABLE (top_n(TABLE (staff) AS e PARTITION BY section ORDER BY e.wage, 1)) AS x (k)'
+
+onlyif flatql
+statement error
+ALTER TABLE staff DROP COLUMN wage
+----
+error in view w after drop column: no such column: e.wage
+
+onlyif flatql
+statement error
+DROP TABLE staff
+----
+cannot drop table staff because other objects depend on it
+
+onlyif flatql
+query
+SELECT * FROM w
+----
+'e',NULL
+'a',1
+'d',2
+
+onlyif flatql
+statement ok
+CREATE TABLE emp (name text, dept integer)
+
+onlyif flatql
+statement ok
+EXPLAIN QUERY PLAN SELECT * FROM TABLE (top_n(TABLE (emp) PARTITION BY dept, 1))
