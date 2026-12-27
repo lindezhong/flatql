@@ -212,6 +212,7 @@ function builtin(name)
     end
     return T.make_row_type(row.names, types).name
   end
+  name = require("flatql.charset").split(name) -- (no part of a signature)
   local u = name:upper():gsub("%s+", " ")
   local kind = T.datetime_type(name)
   if kind == "INTERVAL" then

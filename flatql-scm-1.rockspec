@@ -96,6 +96,7 @@ build = {
     ["flatql.collations.ucs_basic"] = "lua/flatql/collations/ucs_basic.lua",
     ["flatql.comment"] = "lua/flatql/comment.lua",
     ["flatql.constraint"] = "lua/flatql/constraint.lua",
+    ["flatql.charset"] = "lua/flatql/charset.lua",
     ["flatql.collation"] = "lua/flatql/collation.lua",
     ["flatql.commit"] = "lua/flatql/commit.lua",
     ["flatql.compileoptions"] = "lua/flatql/compileoptions.lua",

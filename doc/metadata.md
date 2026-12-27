@@ -396,6 +396,9 @@ is dropped, one with a number can get another.
   column without a type is NULL. The lengths and precisions are those the declaration
   says; flatql enforces the [lengths, `SMALLINT`'s range and a `DECIMAL`'s
   precision](sql.md#types), not the 32 bits of an `INTEGER`.
+- `character_set_name` is the [character set](sql.md#character-sets) a type names, its synonym
+  said as the name it is for, in the schema `flatql`; NULL when it names none. The
+  `character_octet_length` is 4 for each character, 1 with a character set of single octets.
 - `declared_data_type` is the type by the name it was declared with, `INT` and `DEC` in full:
   `DEC(7)` is `decimal`, where `data_type` is `numeric`; `FLOAT(10)` is `float`, where it is
   `real`. `declared_numeric_precision` and `declared_numeric_scale` are a number's as written,

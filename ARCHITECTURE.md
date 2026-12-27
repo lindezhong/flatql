@@ -190,6 +190,7 @@ unless the [Status](#status) table says so.
 | Collations of the two sides of a comparison, conflicts an error (9075-2 9.15): collation.lua, as PostgreSQL's parse_collate.c | 0.13.0 | done |
 | `UCS_BASIC`, `COLLATION FOR`, `SET COLLATION` (F692, F693): collation.lua `mark` gives a direct statement's nodes the session's collation (`session_coll`), planner.lua `compile` their operands | 0.13.0 | done |
 | `CREATE` / `DROP COLLATION` (F690), `flatql.collations`: `Catalog:order` turns a name into its order (`nocase`, `pad:nocase`) when a definition is read, so indexes and comparisons know orders only, and the row stays beside it for its name; collation.lua finds, makes and releases them | 0.13.0 | done |
+| Character sets (F461): charset.lua has the standard's (9075-2 4.2.7) with what each character of a text is looked at for. A type has its own in its name (`varchar(5) CHARACTER SET latin1`, parser.lua `type_name`), which `charset.split` takes apart; `T.affinity`, signatures and the like see the name without it. The check is part of `limit_of` (types.lua), so of storing and `CAST`, and not of reading a file | 0.13.0 | done |
 | User-defined casts (S211): `CREATE` / `DROP CAST`, `flatql.casts`: usercast.lua `pick` finds the cast between two types by their designators and precedence lists, a distinct type's own two among them; the planner compiles a `CAST` by one as a call of its function (`compile`); `distinct.assign` gives what converts a stored value by one `AS ASSIGNMENT` (`stored`, `converter`), which each place that stores applies; the cast a node used is noted, so that `DROP CAST` finds what depends on it by planning the objects' texts | 0.13.0 | done |
 | `NORMALIZE`, `IS NORMALIZED` (T061, F394): parser.lua `normal_form`, calls with `std`; normalize.lua is UAX #15's algorithm and its data | 0.13.0 | done |
 | `SUBSTRING(s SIMILAR p ESCAPE c)` (T581): `pattern.similar_substring` | 0.13.0 | done |
@@ -1666,6 +1667,7 @@ lua/flatql/
   compileoptions.lua  the SQLite build options flatql reports it behaves as (0.9.0)
   version.lua         the version: flatql._VERSION, sqlite_version() (0.8.0)
   realm.lua           functions, aggregates, collations, wrappers' modules (fdw) by name (P1)
+  charset.lua         character sets: their names, what characters each has (0.13.0)
   collation.lua       which collation compares two operands; SET, CREATE and DROP COLLATION (0.13.0)
   xtype.lua           extensions' data types on columns: input, ordering, params (P3c)
   databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)

@@ -3520,6 +3520,7 @@ function M.parse(sql, file, dynamic)
           t.quoted == "[" and t.value:match("^%s*%d*%s*$")
           or is_word("ARRAY")
           or is_word("MULTISET")
+          or is_word("CHARACTER") and is_kw("SET", 1)
         )
       then
         break -- int[3]: SQLite's [...] is a name (array_suffix)
@@ -3586,6 +3587,14 @@ function M.parse(sql, file, dynamic)
   -- column)
   function type_name(ends, foreign)
     local text = base_type(ends, foreign)
+    if text and is_word("CHARACTER") and is_kw("SET", 1) then
+      -- (9075-2 6.1) CHARACTER SET [db.]name
+      i = i + 2
+      local at = peek().pos
+      qualified()
+      text = text .. " CHARACTER SET " .. sql:sub(at, toks[i - 1].stop)
+      require("flatql.charset").split(text)
+    end
     return text and text .. array_suffix()
   end
 
@@ -5743,6 +5752,13 @@ function M.parse(sql, file, dynamic)
             return args(n + 2)
           end
           n = args(phrase(n, PHRASES[first]))
+          if word_at(n) == "CHARACTER" and word_at(n + 1) == "SET" then
+            local u = list[n + 2]
+            if not u or u.type ~= "id" and u.type ~= "keyword" then
+              syntax(u or peek())
+            end
+            return op_at(n + 3, ".") and n + 5 or n + 3
+          end
           if first == "TIME" or first == "TIMESTAMP" then
             n = phrase(n, ZONES)
           elseif first == "INTERVAL" and INTERVAL_FIELDS[word_at(n)] then

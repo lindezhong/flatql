@@ -2591,29 +2591,25 @@ select _sql_text'abc'
 ----
 'abc'
 
-# by hand: 9075-2, 5.3, 6.1, 10.5; no named character sets
+# by hand: 9075-2, 5.3, 6.1, 10.5
 skipif postgresql
-xfail flatql
 statement ok
 create table t (a varchar(5) character set sql_text, b char(2) character set sql_text)
 
-# by hand: 9075-2, 5.3, 6.1, 10.5; no named character sets
+# by hand: 9075-2, 5.3, 6.1, 10.5
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values ('abc', 'de')
 
-# by hand: 9075-2, 5.3, 6.1, 10.5; no named character sets
+# by hand: 9075-2, 5.3, 6.1, 10.5
 skipif postgresql
-xfail flatql
 query
 select a, b from t
 ----
 'abc','de'
 
-# by hand: 9075-2, 5.3, 6.1, 10.5; no named character sets
+# by hand: 9075-2, 5.3, 6.1, 10.5
 skipif postgresql
-xfail flatql
 query
 select cast('abc' as varchar(5) character set sql_text)
 ----
@@ -3407,9 +3403,8 @@ select 'a' = 'A'
 FALSE
 
 feature F695
-# by hand: 9075-2, 6.30, 11.45, 11.46; no translations
+# by hand: 9075-2, 6.30, 11.45, 11.46
 skipif postgresql
-xfail flatql
 statement ok
 create function f (s varchar(100) character set sql_text) returns varchar(100) character set sql_text language sql specific fs deterministic return upper(s)
 
@@ -3463,9 +3458,8 @@ select translate(_sql_text'abc' using ts)
 ----
 
 feature F696
-# by hand: 9075-2, 11.45; no translations
+# by hand: 9075-2, 11.45
 skipif postgresql
-xfail flatql
 statement ok
 create function f (s varchar(100) character set sql_text) returns varchar(100) character set sql_text language sql specific fs deterministic return upper(s)
 

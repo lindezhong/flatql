@@ -1879,6 +1879,41 @@ A type's length and range are checked when a value is written:
 
 Other names with a length (`TEXT(5)`, `TINYINT`) hold what the table says.
 
+### Character sets
+
+A character type may say of which characters its values are made (the standard's F461):
+
+```sql
+CREATE TABLE labels (code VARCHAR(5) CHARACTER SET latin1, note TEXT CHARACTER SET utf8);
+INSERT INTO labels VALUES ('né', '中');
+INSERT INTO labels (code) VALUES ('中');
+-- error: character U+4E2D is not in the character set LATIN1
+SELECT CAST('né' AS VARCHAR(5) CHARACTER SET graphic_irv);
+-- error: character U+00E9 is not in the character set GRAPHIC_IRV
+```
+
+| Character set | Characters |
+|---|---|
+| `UTF8`, `UTF16`, `UTF32`, `SQL_TEXT`, `SQL_IDENTIFIER` | Unicode's, all of them |
+| `ISO8BIT`, or `ASCII_FULL` | U+0001 to U+00FF |
+| `LATIN1` | U+0020 to U+007E and U+00A0 to U+00FF: no line feed, which is `ISO8BIT`'s |
+| `GRAPHIC_IRV`, or `ASCII_GRAPHIC` | U+0020 to U+007E |
+| `SQL_CHARACTER` | the 88 SQL is written with: letters and digits of ASCII, space, `"%&'()*+,-./:;<=>?[]^_\|{}` |
+
+- It stands after the length and before `ARRAY`, `COLLATE` and the constraints, wherever a type
+  does: columns, domains, distinct types, fields, `CAST`, `RETURNING`, parameters and results.
+  Its name is taken in any case, with the schema it is in (`flatql.latin1`) or without. `NCHAR`
+  and `NATIONAL CHARACTER` take none: they are Unicode's, as are types that name none.
+- Files are UTF-8 with every character set: it says what a value may have, not how it is stored.
+  It is looked at as a [length](#types) is, when a value is written (`22021`) and by a `CAST`,
+  after that has cut it; `PRAGMA integrity_check` lists what a file has besides.
+- Texts of different character sets compare, by code points unless a collation says otherwise,
+  and `||` joins them; the standard leaves that to the implementation.
+- `CREATE TABLE ... AS` and `LIKE` and views keep it. It is no part of a routine's
+  [signature](#overloading): two functions do not differ by it only.
+
+PostgreSQL has one encoding for a database, and SQLite `PRAGMA encoding`; neither has the clause.
+
 ### Exact decimals
 
 `DECIMAL(p, s)`, `DEC` and `NUMERIC` (one type) hold decimal numbers exactly, as the

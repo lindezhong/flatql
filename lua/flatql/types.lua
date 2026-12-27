@@ -150,6 +150,10 @@ end
 
 -- rowvalue.lua, the same.
 local row_module
+local function charset()
+  return require("flatql.charset")
+end
+
 local function rows()
   row_module = row_module or require("flatql.rowvalue")
   return row_module
@@ -1852,6 +1856,9 @@ function M.affinity(name)
     return dtype
   end
   local u = (name or ""):upper():gsub("%s*%(.*$", "")
+  if find(u, " SET ", 1, true) and name then -- (a character set's name says nothing)
+    u = charset().split(name):upper():gsub("%s*%(.*$", "")
+  end
   if u == "BOOLEAN" or u == "BOOL" then
     return "BOOLEAN"
   elseif u == "JSON" or u == "JSONB" then
@@ -2258,6 +2265,21 @@ function limit_of(name)
   end
   limit = false
   local E = require("flatql.error")
+  local plain, set = charset().split(name)
+  if set then
+    local x = charset().named(set)
+    ---@diagnostic disable-next-line: need-check-nil
+    local own = limit_of(plain)
+    limit = function(v, cast, loose)
+      v = own and own(v, cast, loose) or v
+      if not loose then
+        charset().check(v, x)
+      end
+      return v
+    end
+    limits[name] = limit
+    return limit
+  end
   local base, args = name:upper():match("^%s*([^%(]-)%s*%((.*)%)%s*$")
   base = base or name:upper():match("^%s*(.-)%s*$")
   local n, octets = M.length_of(args)
@@ -2396,6 +2418,11 @@ function M.check_parameters(name)
     end
     return
   end
+  local plain, set = charset().split(name)
+  if set then
+    charset().named(set)
+    return M.check_parameters(plain)
+  end
   local base, args = name:upper():match("^%s*([^%(]-)%s*%((.*)%)%s*$")
   if not base then
     return
@@ -2423,7 +2450,7 @@ end
 ---@param name string?
 ---@return boolean
 function M.padded(name)
-  local u = (name or ""):upper():gsub("%s*%(.*$", ""):match("^%s*(.-)$")
+  local u = charset().split(name or ""):upper():gsub("%s*%(.*$", ""):match("^%s*(.-)$")
   return FIXED[u] == true
 end
 

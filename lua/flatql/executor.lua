@@ -2995,6 +2995,8 @@ local function as_select(session, s, param)
       or m.type and T.affinity(m.type)
       or (e and e.kind == "cast" and T.affinity(e.type))
       or not m.mixed and AS_TYPE[m.aff]
+    local set = ty == "TEXT" and require("flatql.charset").of_type(m.type or e and e.type)
+    ty = set and ty .. " CHARACTER SET " .. set.name:lower() or ty
     if distinct.any(session) then
       local t = overload.of_column(session, m)
       ty = distinct.declared(session, t, s.temp and "temp" or s.schema or session.dbs.current) or ty

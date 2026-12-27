@@ -567,6 +567,9 @@ end
 ---@return string? schema
 ---@return string? name
 function M.type_parts(typename)
+  if typename:find("[sS][eE][tT]%s") then
+    typename = require("flatql.charset").split(typename)
+  end
   return typename:match("^([^.(]+)%.(.+)$")
 end
 

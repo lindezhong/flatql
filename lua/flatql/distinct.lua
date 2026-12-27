@@ -61,7 +61,8 @@ local NAMES = {
 ---@param source string
 ---@return string
 function M.source_name(source)
-  local u = source:upper():gsub("%s*%b()%s*", " "):gsub("^NATIONAL ", "")
+  local u =
+    require("flatql.charset").split(source):upper():gsub("%s*%b()%s*", " "):gsub("^NATIONAL ", "")
   local first = u:match("^[%w_]+") or u
   local out = NAMES[first] or lower(first)
   if u:find("VARYING") then

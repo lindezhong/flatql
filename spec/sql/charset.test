@@ -1,0 +1,462 @@
+# CHARACTER SET in types (the standard's F461; 9075-2 4.2.7, 6.1): which characters a string may
+# have, looked at when it is stored and by a CAST. doc/sql.md, "Character sets".
+# each set's first and last characters, and those next to them
+onlyif flatql
+statement ok
+CREATE TABLE s (g text CHARACTER SET graphic_irv, l text CHARACTER SET latin1, i text CHARACTER SET iso8bit, q text CHARACTER SET sql_character, u text CHARACTER SET utf16)
+
+onlyif flatql
+statement ok
+INSERT INTO s (g) VALUES (' ~')
+
+onlyif flatql
+statement error
+INSERT INTO s (g) VALUES (char(31))
+----
+character U+001F is not in the character set GRAPHIC_IRV
+
+onlyif flatql
+statement error
+INSERT INTO s (g) VALUES (char(127))
+----
+character U+007F is not in the character set GRAPHIC_IRV
+
+onlyif flatql
+statement error
+INSERT INTO s (l) VALUES (char(31))
+----
+character U+001F is not in the character set LATIN1
+
+onlyif flatql
+statement error
+INSERT INTO s (l) VALUES (char(127))
+----
+character U+007F is not in the character set LATIN1
+
+onlyif flatql
+statement error
+INSERT INTO s (l) VALUES (char(159))
+----
+character U+009F is not in the character set LATIN1
+
+onlyif flatql
+statement error
+INSERT INTO s (l) VALUES (char(256))
+----
+character U+0100 is not in the character set LATIN1
+
+onlyif flatql
+statement error
+INSERT INTO s (i) VALUES (char(0))
+----
+character U+0000 is not in the character set ISO8BIT
+
+onlyif flatql
+statement error
+INSERT INTO s (i) VALUES (char(256))
+----
+character U+0100 is not in the character set ISO8BIT
+
+onlyif flatql
+statement error
+INSERT INTO s (q) VALUES (char(33))
+----
+character U+0021 is not in the character set SQL_CHARACTER
+
+onlyif flatql
+statement error
+INSERT INTO s (q) VALUES (char(36))
+----
+character U+0024 is not in the character set SQL_CHARACTER
+
+onlyif flatql
+statement error
+INSERT INTO s (q) VALUES (char(64))
+----
+character U+0040 is not in the character set SQL_CHARACTER
+
+onlyif flatql
+statement error
+INSERT INTO s (q) VALUES (char(92))
+----
+character U+005C is not in the character set SQL_CHARACTER
+
+onlyif flatql
+statement error
+INSERT INTO s (q) VALUES (char(96))
+----
+character U+0060 is not in the character set SQL_CHARACTER
+
+onlyif flatql
+statement error
+INSERT INTO s (q) VALUES (char(126))
+----
+character U+007E is not in the character set SQL_CHARACTER
+
+onlyif flatql
+statement error
+INSERT INTO s (q) VALUES (char(233))
+----
+character U+00E9 is not in the character set SQL_CHARACTER
+
+onlyif flatql
+statement ok
+INSERT INTO s (l) VALUES (' ~' || char(160, 255))
+
+onlyif flatql
+statement ok
+INSERT INTO s (i) VALUES (char(1, 10, 127, 128, 159, 255))
+
+onlyif flatql
+statement ok
+INSERT INTO s (q) VALUES ('azAZ09 "%&''()*+,-./:;<=>?[]^_|{}')
+
+onlyif flatql
+statement ok
+INSERT INTO s (u) VALUES ('aé中😀')
+
+onlyif flatql
+query
+SELECT length(g), length(l), length(i), length(q), length(u) FROM s
+----
+2,NULL,NULL,NULL,NULL
+NULL,4,NULL,NULL,NULL
+NULL,NULL,6,NULL,NULL
+NULL,NULL,NULL,32,NULL
+NULL,NULL,NULL,NULL,4
+
+onlyif flatql
+statement error
+UPDATE s SET g = u WHERE u IS NOT NULL
+----
+character U+00E9 is not in the character set GRAPHIC_IRV
+
+# the synonyms, quoted names, the schemas they are in
+onlyif flatql
+statement ok
+CREATE TABLE n (a varchar(5) CHARACTER SET "latin1", b text CHARACTER SET flatql . utf8, c text CHARACTER SET information_schema.sql_text, d text CHARACTER SET flatql.flatql.Ascii_Graphic, e char(2) CHARACTER SET ascii_full, f text CHARACTER SET utf32, g text CHARACTER SET sql_identifier)
+
+onlyif flatql
+query
+SELECT column_name, data_type, character_maximum_length, character_octet_length, character_set_schema, character_set_name FROM information_schema.columns WHERE table_name = 'n'
+----
+'a','character varying',5,5,'flatql','LATIN1'
+'b','text',NULL,NULL,'flatql','UTF8'
+'c','text',NULL,NULL,'flatql','SQL_TEXT'
+'d','text',NULL,NULL,'flatql','GRAPHIC_IRV'
+'e','character',2,2,'flatql','ISO8BIT'
+'f','text',NULL,NULL,'flatql','UTF32'
+'g','text',NULL,NULL,'flatql','SQL_IDENTIFIER'
+
+onlyif flatql
+statement error
+CREATE TABLE x (a text CHARACTER SET nope)
+----
+character set "nope" does not exist
+
+onlyif flatql
+statement error
+CREATE TABLE x (a text CHARACTER SET main.latin1)
+----
+character set "main.latin1" does not exist
+
+onlyif flatql
+statement error
+CREATE TABLE x (a integer CHARACTER SET latin1)
+----
+character sets are not supported by type integer
+
+onlyif flatql
+statement error
+CREATE TABLE x (a nchar(3) CHARACTER SET latin1)
+----
+character sets are not supported by type nchar(3)
+
+onlyif flatql
+statement error
+CREATE TABLE x (a text CHARACTER SET)
+----
+near ")": syntax error
+
+onlyif flatql
+statement error
+SELECT CAST('a' AS CHARACTER SET latin1)
+----
+near "SET": syntax error
+
+# with a length, a collation, a default, arrays and rows
+onlyif flatql
+statement ok
+CREATE TABLE t (a varchar(5) CHARACTER SET latin1, b text character set ASCII_GRAPHIC NOT NULL DEFAULT 'x', c char(3) CHARACTER SET latin1 COLLATE nocase, d varchar(3) CHARACTER SET latin1 ARRAY[2], e ROW(x varchar(3) CHARACTER SET latin1, y int), f character character set latin1)
+
+onlyif flatql
+statement ok
+INSERT INTO t (a, c, d, e, f) VALUES ('é', 'x', ARRAY['ü'], ROW('ö', 1), 'ß')
+
+onlyif flatql
+query
+SELECT * FROM t
+----
+'é','x','x  ',["ü"],{"x":"ö","y":1},'ß'
+
+onlyif flatql
+query
+SELECT count(*) FROM t WHERE c = 'X'
+----
+0
+
+onlyif flatql
+query
+SELECT a = 'é', a = '中', a || '中', a IN ('中', 'é') FROM t
+----
+1,0,'é中',1
+
+onlyif flatql
+statement error
+INSERT INTO t (a) VALUES ('中')
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+INSERT INTO t (a) VALUES ('abcdef')
+----
+value too long for type character varying(5)
+
+onlyif flatql
+statement error
+INSERT INTO t (b) VALUES ('é')
+----
+character U+00E9 is not in the character set GRAPHIC_IRV
+
+onlyif flatql
+statement error
+INSERT INTO t (d) VALUES (ARRAY['a', '中'])
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+INSERT INTO t (e) VALUES (ROW('中', 1))
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+UPDATE t SET a = 'aЖ'
+----
+character U+0416 is not in the character set LATIN1
+
+onlyif flatql
+statement error
+ALTER TABLE t ADD COLUMN z text CHARACTER SET latin1 DEFAULT '中'
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+ALTER TABLE t ALTER COLUMN a TYPE varchar(5) CHARACTER SET graphic_irv
+----
+character U+00E9 is not in the character set GRAPHIC_IRV
+
+onlyif flatql
+statement ok
+ALTER TABLE t ALTER COLUMN a TYPE varchar(5) CHARACTER SET iso8bit
+
+onlyif flatql
+statement ok
+CREATE TABLE lk (LIKE t)
+
+onlyif flatql
+statement ok
+CREATE TABLE ctas AS SELECT a, b, CAST('q' AS varchar(3) CHARACTER SET latin1) AS c, e FROM t
+
+onlyif flatql
+statement ok
+CREATE VIEW v AS SELECT a AS va FROM t
+
+onlyif flatql
+query
+SELECT table_name, column_name, character_set_name FROM information_schema.columns WHERE table_name IN ('lk', 'ctas', 'v') ORDER BY 1, 2
+----
+'ctas','a','ISO8BIT'
+'ctas','b','GRAPHIC_IRV'
+'ctas','c','LATIN1'
+'ctas','e',NULL
+'lk','a','ISO8BIT'
+'lk','b','GRAPHIC_IRV'
+'lk','c','LATIN1'
+'lk','d',NULL
+'lk','e',NULL
+'lk','f','LATIN1'
+'v','va','ISO8BIT'
+
+onlyif flatql
+query
+PRAGMA integrity_check
+----
+'ok'
+
+# CAST: cut first, then looked at; NULL; a number's text
+onlyif flatql
+query
+SELECT CAST('ab中' AS varchar(2) CHARACTER SET latin1), CAST(12 AS text CHARACTER SET latin1), CAST(NULL AS text CHARACTER SET latin1)
+----
+'ab','12',NULL
+
+onlyif flatql
+statement error
+SELECT CAST('中' AS varchar(5) CHARACTER SET latin1)
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+SELECT CAST(ARRAY['é', '中'] AS text CHARACTER SET latin1 ARRAY)
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+SELECT CAST('a' AS text CHARACTER SET nope)
+----
+character set "nope" does not exist
+
+onlyif flatql
+statement error
+SELECT a FROM JSON_TABLE('[{"a":"中"}]', '$[*]' COLUMNS (a text CHARACTER SET latin1 PATH '$.a' ERROR ON ERROR))
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+query
+SELECT JSON_VALUE('{"a":"é"}', '$.a' RETURNING varchar(3) CHARACTER SET latin1)
+----
+'é'
+
+# domains, distinct types, functions, procedures
+onlyif flatql
+statement ok
+CREATE DOMAIN dl AS varchar(4) CHARACTER SET latin1 CHECK (VALUE <> 'x')
+
+onlyif flatql
+statement ok
+CREATE TABLE u (a dl, b dl ARRAY)
+
+onlyif flatql
+statement ok
+INSERT INTO u VALUES ('é', ARRAY['ab'])
+
+onlyif flatql
+statement error
+INSERT INTO u VALUES ('中', NULL)
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+INSERT INTO u VALUES (NULL, ARRAY['中'])
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement ok
+CREATE TYPE label AS varchar(4) CHARACTER SET latin1 FINAL
+
+onlyif flatql
+query
+SELECT CAST(label('é') AS varchar(4))
+----
+'é'
+
+onlyif flatql
+statement error
+SELECT label('中')
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement ok
+CREATE FUNCTION f (t varchar(3) CHARACTER SET "latin1" ARRAY, s varchar(9) CHARACTER SET flatql . latin1 DEFAULT 'a') RETURNS varchar(9) CHARACTER SET graphic_irv RETURN s
+
+onlyif flatql
+query
+SELECT f(ARRAY['a']), f(ARRAY['a'], 'b')
+----
+'a','b'
+
+onlyif flatql
+statement error
+SELECT f(ARRAY['a'], 'é')
+----
+character U+00E9 is not in the character set GRAPHIC_IRV
+
+onlyif flatql
+statement error
+SELECT f(ARRAY['a'], '中')
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+SELECT f(ARRAY['中'])
+----
+character U+4E2D is not in the character set LATIN1
+
+# a character set is no part of a signature
+onlyif flatql
+statement error
+CREATE FUNCTION f (t varchar(3) ARRAY, s varchar(9)) RETURNS varchar(9) RETURN s
+----
+function f(character varying[], character varying) already exists
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE p (OUT s varchar(9) CHARACTER SET latin1) BEGIN ATOMIC DECLARE v text CHARACTER SET latin1 DEFAULT 'q'; SET s = v; END
+
+onlyif flatql
+query
+CALL p(NULL)
+----
+'q'
+
+onlyif flatql
+query
+SELECT parameter_name, character_set_name FROM information_schema.parameters ORDER BY specific_name, ordinal_position
+----
+'t',NULL
+'s','LATIN1'
+'s','LATIN1'
+
+onlyif flatql
+query
+SELECT routine_name, character_set_name FROM information_schema.routines ORDER BY 1
+----
+'f','GRAPHIC_IRV'
+'p',NULL
+
+onlyif flatql
+query
+SELECT domain_name, character_set_name, character_octet_length FROM information_schema.domains
+----
+'dl','LATIN1',4
+
+onlyif flatql
+query
+SELECT object_name, character_set_name FROM information_schema.element_types ORDER BY 1
+----
+'f','LATIN1'
+'lk','LATIN1'
+'t','LATIN1'
+'u','LATIN1'
+
+onlyif flatql
+query
+SELECT object_name, field_name, character_set_name FROM information_schema.fields ORDER BY 1, 2
+----
+'ctas','x','LATIN1'
+'ctas','y',NULL
+'lk','x','LATIN1'
+'lk','y',NULL
+'t','x','LATIN1'
+'t','y',NULL

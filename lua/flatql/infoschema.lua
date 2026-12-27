@@ -418,6 +418,12 @@ function M.put_type(r, declared, find)
   if type(declared) ~= "string" or declared == "" then
     return
   end
+  local set = require("flatql.charset").of_type(declared)
+  if set then
+    declared = require("flatql.charset").split(declared)
+    r.character_set_catalog, r.character_set_schema = OWNER, "flatql"
+    r.character_set_name = set.name
+  end
   local u = declared:upper():gsub("%s+", " ")
   local a, b = u:match("%(%s*(%d+)%s*,?%s*(%d*)%s*%)")
   local base = u:find("^ ?XML ?%(") and "XML"
@@ -490,7 +496,9 @@ function M.put_type(r, declared, find)
     r.character_maximum_length = n
     -- (UTF-8's longest character has 4 bytes; no INTEGER is greater than 2^53 - 1)
     r.character_octet_length = n
-      and (t.chars and not octets and math.min(n * 4, 9007199254740991) or n)
+      and (
+        t.chars and not octets and math.min(n * (set and set.octets or 4), 9007199254740991) or n
+      )
   elseif t.time then
     r.datetime_precision = t.time > 0 and n and math.min(n, 6) or t.time
   end
