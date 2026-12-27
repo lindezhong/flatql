@@ -942,3 +942,48 @@ statement error
 create ordering for student equals only by state
 ----
 type student is a subtype: its ordering must be by MAP
+
+reset
+
+# DROP TYPE takes a type whose ordering goes with its function (11.59 GR 9)
+onlyif flatql
+statement ok
+create type a as (n integer) not final
+
+onlyif flatql
+statement ok
+create function m (x a) returns integer deterministic return x.n
+
+onlyif flatql
+statement ok
+create ordering for a order full by map with function m (a)
+
+onlyif flatql
+statement ok
+create type b as (n integer) not final
+
+onlyif flatql
+statement ok
+create ordering for b equals only by state
+
+onlyif flatql
+statement error
+drop type a
+----
+cannot drop type a because other objects depend on it
+
+onlyif flatql
+statement ok
+drop type a, b cascade
+
+onlyif flatql
+query
+select count(*) from flatql.types
+----
+0
+
+onlyif flatql
+query
+select count(*) from flatql.routines
+----
+0

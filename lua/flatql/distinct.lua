@@ -928,7 +928,10 @@ function M.drop(session, s, run)
       elseif #deps > 0 then
         local what = #deps == 1 and deps[1].label or #deps .. " other objects"
         declare.notify(session, "notice", "drop cascades to %s", what)
+        -- (An ordering that goes with its function leaves the type another row.)
+        local name = tostring(x.row[2])
         require("flatql.callers").drop(session, function()
+          x.row = x.d.catalog:domain_row(x.sc, name)
           return uses(session, x)[1]
         end, run)
       end
