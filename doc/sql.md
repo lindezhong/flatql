@@ -181,6 +181,8 @@ DROP PROCEDURE [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
 CALL [db.]name ([[param =>] expr, ...])
 GET [CURRENT] DIAGNOSTICS param = item, ... | CONDITION n param = item, ...
   | param = ALL [STATEMENT | CONDITION [n]]                    -- in a procedure's body
+DECLARE name, ... type [DEFAULT expr]             -- a variable, at the start of BEGIN ATOMIC
+SET name = expr | SET name[i] = expr              -- a variable or parameter, in a body
 
 DECLARE name [SENSITIVE | ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR
   [WITH HOLD | WITHOUT HOLD] [WITH RETURN | WITHOUT RETURN]
@@ -4146,12 +4148,11 @@ CALL close_order(7);
   order_id => 7)`.
 - With `OUT` or `INOUT` parameters a `CALL` gives a row, as a query does: their values, in
   their order, are the first row of the body's last statement, a query or a write with
-  `RETURNING` (PostgreSQL's rule; there is no `SET` of a parameter), each converted to its
-  parameter's type; or, when that gives no rows and the body assigns to parameters (`GET
-  DIAGNOSTICS`, `FETCH ... INTO`), what the parameters have. The body reads an `INOUT` one,
-  not an `OUT` one, which `$n` does not count. The argument of an `OUT` parameter is needed
-  but only holds its place: `NULL` does. An `INOUT` one may have a `DEFAULT`. A `CALL` within
-  a procedure drops the row.
+  `RETURNING` (PostgreSQL's rule), each converted to its parameter's type; or, when that gives
+  no rows and the body assigns to parameters ([`SET`](#variables), `GET DIAGNOSTICS`, `FETCH ...
+  INTO`), what the parameters have. The body reads an `INOUT` one, not an `OUT` one, which `$n`
+  does not count. The argument of an `OUT` parameter is needed but only holds its place: `NULL`
+  does. An `INOUT` one may have a `DEFAULT`. A `CALL` within a procedure drops the row.
 
 ```sql
 CREATE PROCEDURE add_order (cust integer, OUT order_id integer, INOUT total real DEFAULT 0)
@@ -4161,6 +4162,34 @@ CREATE PROCEDURE add_order (cust integer, OUT order_id integer, INOUT total real
   END;
 CALL add_order(3, NULL, total => 12.5);   -- order_id | total: 41 | 12.5
 ```
+
+### Variables
+
+A procedure's `BEGIN ATOMIC` may declare variables, before its other statements, and assign to
+them and to its `OUT` and `INOUT` parameters (ISO/IEC 9075-4, SQL/PSM; PostgreSQL has them in
+PL/pgSQL, SQLite not at all):
+
+```sql
+CREATE PROCEDURE order_stats (cust integer, OUT total real, OUT share real)
+  BEGIN ATOMIC
+    DECLARE everything real DEFAULT 0;
+    SET everything = (SELECT sum(amount) FROM orders);
+    SET total = (SELECT sum(amount) FROM orders WHERE customer_id = cust);
+    SET share = (SELECT sum(amount) FROM orders WHERE customer_id = cust) / everything;
+  END;
+```
+
+- `DECLARE a, b type [DEFAULT expr]`: without a default a variable is `NULL`. Any type but a
+  [row type](#rows). A default may read the parameters and the variables before it.
+- The body's statements read a variable by its name, as a parameter: a column of that name goes
+  first, and `procedure.name` is never a column. It hides the parameter of its name, which
+  `procedure.name` then is. A variable lives as long as the `CALL`.
+- `SET` converts the value as an `INSERT` into a column of that type does: a text that is too long
+  is an error. `SET a[i] = expr` puts an element into an array, which must not be `NULL`; an `IN`
+  parameter cannot be assigned to.
+- `FETCH ... INTO`, `EXECUTE ... INTO`, `GET DIAGNOSTICS` and `GET DESCRIPTOR` take variables too.
+- Not taken: `SET (a, b) = ...`, `SET` of a row's field or an attribute, `DECLARE` in a function's
+  body or a trigger's.
 
 ### Overloading
 

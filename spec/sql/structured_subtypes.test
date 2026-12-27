@@ -557,10 +557,14 @@ select s.specifictype(), p.specifictype() from made
 '"flatql"."main"."grad"','"flatql"."main"."grad"'
 
 onlyif flatql
-statement error
+statement ok
 create procedure pr (x person, out y text) begin atomic set y = x.specifictype(); end
+
+onlyif flatql
+query
+call pr (new grad(), null)
 ----
-near "y": syntax error
+'"flatql"."main"."grad"'
 
 onlyif flatql
 statement ok

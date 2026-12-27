@@ -5984,6 +5984,42 @@ function M.parse(sql, file, dynamic)
           )
         end
 
+        -- Variables and SET (parsepsm.lua), made at the first use.
+        local function psm()
+          built.psm = built.psm
+            or require("flatql.parsepsm").new({
+              peek = peek,
+              is_kw = is_kw,
+              is_word = is_word,
+              is_op = is_op,
+              is_name = is_name,
+              accept_kw = accept_kw,
+              expect_op = expect_op,
+              fail_at = fail_at,
+              name = name,
+              parse_expr = parse_expr,
+              target = later_parsers("dynamic").target,
+              data_type = function()
+                return type_of(
+                  type_toks(function(t)
+                    return t.type == "keyword" and t.value == "DEFAULT"
+                  end),
+                  1
+                )
+              end,
+              advance = function(n)
+                i = i + n
+              end,
+            })
+          return built.psm
+        end
+
+        -- A statement of a procedure's body.
+        local function body_statement(s)
+          return s.routine == "procedure" and is_kw("SET") and psm().statement()
+            or parse_statement()
+        end
+
         -- CREATE [OR REPLACE] FUNCTION | PROCEDURE name ([[IN | OUT | INOUT] [name] type
         -- [DEFAULT expr], ...]) [RETURNS type] [characteristic ...] body (the standard's
         -- <SQL-invoked routine>, PostgreSQL's CREATE FUNCTION). The body: RETURN expr,
@@ -6086,13 +6122,16 @@ function M.parse(sql, file, dynamic)
             i = i + 2
             s.body, s.atomic = {}, true
             local function statements_of()
+              if s.routine == "procedure" and is_word("DECLARE") then
+                psm().variables(s.body)
+              end
               while not is_kw("END") do
                 local u = peek()
                 local st
                 if accept_word("RETURN") then
                   st = returned(u)
                 else
-                  st = parse_statement()
+                  st = body_statement(s)
                   if not st then
                     syntax(u)
                   end
@@ -6135,7 +6174,7 @@ function M.parse(sql, file, dynamic)
             )
           then
             -- <SQL procedure statement>: the body is one statement.
-            local st = parse_statement()
+            local st = body_statement(s)
             if not st then
               syntax(body_at)
             end
@@ -9302,6 +9341,15 @@ function M.dump(s)
     for _, st in ipairs(s.body) do
       if st.kind == "return" then
         add("(return %s)", dump_expr(st.expr))
+      elseif st.kind == "declare_variable" then
+        for _, v in ipairs(st.vars) do
+          local default = st.default and " default " .. dump_expr(st.default) or ""
+          add("(declare %s %s%s)", v.name, v.type, default)
+        end
+      elseif st.kind == "set_variable" then
+        local x = st.into[1]
+        local at = x.index and "[" .. dump_expr(x.index) .. "]" or ""
+        add("(set %s%s %s)", q(x.qualifier, x.target), at, dump_expr(st.expr))
       else
         add("%s", M.dump_inline(st))
       end

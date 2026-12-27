@@ -302,6 +302,7 @@ build = {
     ["flatql.parsedynamic"] = "lua/flatql/parsedynamic.lua",
     ["flatql.parsejson"] = "lua/flatql/parsejson.lua",
     ["flatql.parsemultiset"] = "lua/flatql/parsemultiset.lua",
+    ["flatql.parsepsm"] = "lua/flatql/parsepsm.lua",
     ["flatql.parsepattern"] = "lua/flatql/parsepattern.lua",
     ["flatql.parsetype"] = "lua/flatql/parsetype.lua",
     ["flatql.parsexml"] = "lua/flatql/parsexml.lua",

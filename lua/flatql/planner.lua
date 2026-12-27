@@ -645,7 +645,7 @@ local function routine_param(e, cx)
   elseif e.schema then
     return nil
   elseif e.table then
-    k = lower(e.table) == r.fname and r.names[lower(e.name)] or nil
+    k = lower(e.table) == r.fname and r.own[lower(e.name)] or nil
   else
     k = r.names[lower(e.name)]
   end

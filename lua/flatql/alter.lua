@@ -244,6 +244,15 @@ function plan_step(session, st)
       planner.compile(e, cx)
     end
     return
+  elseif st.kind == "set_variable" or st.kind == "declare_variable" then
+    local cx = planner.context(session, nil, null_param)
+    for _, a in ipairs(require("flatql.routine").assignments(session.routine_body, st)) do
+      planner.compile(a.expr, cx)
+      if a.index then
+        planner.compile(a.index, cx)
+      end
+    end
+    return
   end
   if DYNAMIC[st.kind] or st.kind == "declare_cursor" and st.statement then
     local list = require("flatql.dynamic").expressions(st)
@@ -557,7 +566,7 @@ local function note_results(session, x, s, k, plan, cursors)
     cursors[st.name] = plan
   elseif st.kind == "fetch" and st.into and cursors[st.name] then
     for i, to in ipairs(st.into) do
-      for _, p in ipairs(s.params) do
+      for _, p in ipairs(require("flatql.routine").locals(s)) do
         if p.name and to.target and lower(p.name) == lower(to.target) then
           local of = to.index and T.collection_type(p.type)
           pass({ type = of or p.type }, cursors[st.name].last[i])
@@ -597,7 +606,7 @@ local function plan_routine(session, x, s, done)
   require("flatql.method").complete(s, x.row)
   if x.db then
     planner.fix_schema(s.body, x.db)
-    for _, p in ipairs(s.params) do
+    for _, p in ipairs(require("flatql.routine").locals(s)) do
       p.home = x.db
       if p.default then
         planner.fix_schema(p.default, x.db)
@@ -606,7 +615,7 @@ local function plan_routine(session, x, s, done)
   end
   local ctes, trigger, body = session.ctes, session.trigger, session.routine_body
   session.ctes, session.trigger = nil, nil
-  session.routine_body = require("flatql.routine").scope(session, x.name, s.params, function()
+  session.routine_body = require("flatql.routine").scope(session, x.name, s, function()
     return NULL
   end)
   local failure

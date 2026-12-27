@@ -16,6 +16,7 @@ local sqlpath = require("flatql.sqlpath")
 
 local NULL = T.NULL
 local lower = catalog.lower
+local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
 
 local M = {}
 
@@ -24,6 +25,22 @@ M.MAX_DEPTH = 1000
 
 -- Names a routine may not take: the built-in functions the planner knows by name.
 local SPECIAL = { iif = true, ["if"] = true, grouping = true, merge_action = true }
+
+---What a routine's body reads and assigns to by name: its parameters, then the variables a
+---procedure's declares (parsepsm.lua), whose mode is "variable".
+---@param s table its statement
+---@return table[]
+function M.locals(s)
+  if not s.locals then
+    s.locals = { unpack(s.params) }
+    for _, st in ipairs(s.body) do
+      for _, v in ipairs(st.kind == "declare_variable" and st.vars or {}) do
+        s.locals[#s.locals + 1] = v
+      end
+    end
+  end
+  return s.locals
+end
 
 -- A routine's statement, parsed once per row and database name. Its body (and parameters'
 -- defaults) names the tables and routines of its database, as a view's query does (schema:
@@ -37,7 +54,7 @@ local function definition(row, schema)
     if schema ~= "temp" then
       local fix_schema = require("flatql.planner").fix_schema
       fix_schema(p.s.body, schema)
-      for _, x in ipairs(p.s.params) do
+      for _, x in ipairs(M.locals(p.s)) do
         x.home = schema
         if x.default then
           fix_schema(x.default, schema)
@@ -265,6 +282,8 @@ M.params_json = params_json
 -- What a procedure's body may run (PostgreSQL's BEGIN ATOMIC): writes, queries (their
 -- rows dropped), CALL; and GET DIAGNOSTICS and cursors (its own: cursor.lua).
 local IN_PROCEDURE = {
+  declare_variable = true,
+  set_variable = true,
   insert = true,
   update = true,
   delete = true,
@@ -379,7 +398,7 @@ end
 
 -- What messages call a statement.
 local function assigning(st)
-  return st.kind:gsub("_", " "):upper()
+  return st.kind == "set_variable" and "SET" or st.kind:gsub("_", " "):upper()
 end
 
 -- The standard's forms of what PostgreSQL has for a session only.
@@ -395,7 +414,7 @@ local FORMS = {
 local function check_body(s)
   local body = s.body
   if s.routine == "procedure" then
-    local assigned = false
+    local assigned, locals = false, M.locals(s)
     for _, st in ipairs(body) do
       assigned = assigned or assigns(st)
       local what = st.kind:gsub("_", " "):upper()
@@ -409,10 +428,10 @@ local function check_body(s)
       elseif not IN_PROCEDURE[st.kind] then
         E.raise("ERROR", "%s is not allowed in a procedure's body", what)
       elseif st.kind == "get_diagnostics" then
-        diagnostics.check(st, s.name, s.params)
+        diagnostics.check(st, s.name, locals)
       end
       for _, x in ipairs(st.into or st.kind == "get_descriptor" and st.items or {}) do
-        diagnostics.target(s.name, s.params, x, assigning(st))
+        diagnostics.target(s.name, locals, x, assigning(st))
       end
     end
     local last = body[#body]
@@ -537,6 +556,13 @@ function M.create(session, s, schema)
       E.raise("ERROR", 'parameter "%s" cannot be of a row type', p.name or "")
     end
     known(session, p.type)
+  end
+  for k = #s.params + 1, #M.locals(s) do
+    local v = s.locals[k]
+    if T.row_type(v.type) then
+      E.raise("UNSUPPORTED", 'variable "%s" of a row type is not supported', v.name)
+    end
+    known(session, v.type)
   end
   known(session, s.returns)
   local row = {
@@ -766,22 +792,32 @@ local function is_json(session, typename, home)
   return T.affinity(typename) == "JSON"
 end
 
----How the planner reads a routine's parameters in its body (planner routine_param), by
----name: read(k) gives parameter k's value.
+---How the planner reads a routine's parameters and variables in its body (planner
+---routine_param), by name: read(k) gives the value of the kth of M.locals. A variable hides the
+---parameter of its name, which name.p still is (own); name.v is a variable that hides none.
 ---@param session table
 ---@param name string the routine's
----@param params table[]
+---@param s table its statement, or parameters
 ---@param read fun(k: integer): flatql.Value
 ---@return table
-function M.scope(session, name, params, read)
-  local names = {}
+function M.scope(session, name, s, read)
+  local params = s.params and M.locals(s) or s
+  local names, own = {}, {}
   for k, p in ipairs(params) do
     if p.name and p.mode ~= "out" then -- (an OUT one has no value to read)
       names[lower(p.name)] = k
+      if p.mode ~= "variable" or not own[lower(p.name)] then
+        own[lower(p.name)] = k
+      end
+    elseif p.name then
+      names[lower(p.name)] = nil
     end
   end
   return {
     names = names,
+    own = own,
+    name = name,
+    locals = params,
     fname = lower(name),
     ref = function(k)
       local p = params[k]
@@ -884,7 +920,8 @@ function entry_of(session, r)
     entry.instance, entry.preserving, entry.targets = m.kind == "instance", like.result, {}
   end
   entries[row] = entry
-  entry.scope = M.scope(session, row[2], s.params, function(k)
+  entry.locals, entry.compiled = M.locals(s), {}
+  entry.scope = M.scope(session, row[2], s, function(k)
     local st = session.routine_frames
     return st[#st][k] -- the innermost frame's
   end)
@@ -1391,6 +1428,57 @@ local function get_descriptor(session, st, name, params)
   return { names = names, rows = { row } }
 end
 
+---What a SET or a DECLARE of variables puts into them (9075-4 14.4, 14.5: store assignment): the
+---expression, converted to the target's type or its element's.
+---@param r table a body's scope (M.scope)
+---@param st table
+---@return table[] list of { k: which of M.locals, expr, index? }
+function M.assignments(r, st)
+  local out = {}
+  if st.kind == "set_variable" then
+    local x = st.into[1]
+    local k = diagnostics.target(r.name, r.locals, x, "SET")
+    local p = r.locals[k]
+    local to = p.type
+    if x.index then
+      to = T.collection_type(p.type)
+    end
+    local e = to and converted(p.home, st.expr, to, p.by) or st.expr
+    return { { k = k, expr = e, index = x.index } }
+  end
+  for k, p in ipairs(r.locals) do
+    for _, v in ipairs(st.vars) do
+      if v == p then
+        local e = st.default or { kind = "literal", value = NULL }
+        out[#out + 1] = { k = k, expr = converted(p.home, e, p.type) }
+      end
+    end
+  end
+  return out
+end
+
+-- A SET or a DECLARE of a body run: compiled once per entry.
+local function assign(session, entry, st, vals)
+  local list = entry.compiled[st]
+  if not list then
+    local planner = require("flatql.planner")
+    list = M.assignments(entry.scope, st)
+    for _, a in ipairs(list) do
+      a.f = planner.compile(a.expr, planner.context(session, nil, null_param)).f
+    end
+    entry.compiled[st] = list
+  end
+  for _, a in ipairs(list) do
+    local at = a.index and index_of(session, a.index)
+    local v = a.f(nil)
+    if at then
+      v = put_element(session, entry.locals[a.k], vals[a.k], at, v)
+    end
+    vals[a.k] = v
+  end
+  return { changes = 0 }
+end
+
 -- What the result sets of a procedure are kept by.
 local function sets_key(schema, row)
   return schema .. "." .. lower(M.specific(row))
@@ -1460,6 +1548,10 @@ function M.run(session, s, param, exec)
       vals[k] = f(nil)
     end
   end
+  local locals = entry.locals
+  for k = #params + 1, #locals do
+    vals[k] = NULL
+  end
   local st = frames(session)
   local depth = #st
   if depth >= M.MAX_DEPTH then
@@ -1489,13 +1581,15 @@ function M.run(session, s, param, exec)
   for _, x in ipairs(entry.s.body) do
     session.runs = {} -- a run of its own (planner rows_of), as a trigger's statement
     if x.kind == "get_diagnostics" then
-      diagnostics.get(session, x, entry.name, params, vals)
+      diagnostics.get(session, x, entry.name, locals, vals)
       last = nil
+    elseif x.kind == "declare_variable" then
+      assign(session, entry, x, vals)
     else
       diagnostics.begin(session)
       local res, prepared
       local function put(out)
-        return put_into(session, x, entry.name, params, vals, out)
+        return put_into(session, x, entry.name, locals, vals, out)
       end
       if x.kind == "fetch" and x.into then
         res = put(cursor.fetch(session, x, null_param))
@@ -1504,7 +1598,9 @@ function M.run(session, s, param, exec)
         res = cursor.fetch(session, x, null_param)
         into(res)
       elseif x.kind == "get_descriptor" then
-        res = put(get_descriptor(session, x, entry.name, params))
+        res = put(get_descriptor(session, x, entry.name, locals))
+      elseif x.kind == "set_variable" then
+        res = assign(session, entry, x, vals)
       elseif x.kind == "execute" or x.kind == "execute_immediate" then
         -- (its schema statements run as the body's: run_schema)
         res, prepared = run_text(session, x, exec, put)

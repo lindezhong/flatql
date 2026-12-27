@@ -472,6 +472,14 @@
   (insert t (values (col a))))
 (create-procedure q (out b int)
   (select (column 1)))
+-- CREATE PROCEDURE p (OUT a int) BEGIN ATOMIC DECLARE b, c int DEFAULT 2; DECLARE d int ARRAY; SET b = c + 1; SET d[b] = 3; SET p.a = b; END
+(create-procedure p (out a int)
+  (declare b int default 2)
+  (declare c int default 2)
+  (declare d int ARRAY)
+  (set b (+ (col c) 1))
+  (set d[(col b)] 3)
+  (set p.a (col b)))
 -- CREATE PROCEDURE p (OUT a int, OUT b text) BEGIN ATOMIC GET DIAGNOSTICS a = NUMBER, p.b = MORE; GET CURRENT DIAGNOSTICS CONDITION 1 b = MESSAGE_TEXT; GET DIAGNOSTICS b = ALL; GET DIAGNOSTICS b = ALL STATEMENT; GET DIAGNOSTICS b = ALL CONDITION; GET DIAGNOSTICS b = ALL CONDITION a; END
 (create-procedure p (out a int, out b text)
   (get-diagnostics (a NUMBER) (p.b MORE))

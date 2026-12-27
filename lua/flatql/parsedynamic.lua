@@ -126,17 +126,21 @@ function M.new(p)
 
   -- After INTO, a procedure's OUT and INOUT parameters (the standard's <fetch target list>, <into
   -- arguments>): p, name.p, p[i] (S097).
+  local function target()
+    local x = {}
+    x.qualifier, x.target = p.qualified()
+    local b = peek()
+    if b.quoted == "[" then
+      local q = require("flatql.parser").parse("SELECT (" .. b.value .. ")", p.file)
+      x.index, b.accessor = q[1].columns[1].expr, true
+      advance(1)
+    end
+    return x
+  end
   local function targets()
     local list = {}
     repeat
-      local x = {}
-      x.qualifier, x.target = p.qualified()
-      local b = peek()
-      if b.quoted == "[" then
-        local q = require("flatql.parser").parse("SELECT (" .. b.value .. ")", p.file)
-        x.index, b.accessor = q[1].columns[1].expr, true
-        advance(1)
-      end
+      local x = target()
       x.by = p.mechanism() -- (of an XML value: 9075-14 14.1)
       list[#list + 1] = x
     until not p.accept_op(",")
@@ -514,6 +518,7 @@ function M.new(p)
     end,
     current_of = current_of,
     updatability = updatability,
+    target = target,
   }
 end
 

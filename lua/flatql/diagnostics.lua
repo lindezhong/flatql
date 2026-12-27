@@ -53,6 +53,7 @@ local COMMANDS = {
   delete = { "DELETE WHERE", 19 },
   merge = { "MERGE", 128 },
   select = { "SELECT", 21 },
+  set_variable = { "ASSIGNMENT", 5 },
   call = { "CALL", 7 },
   open_cursor = { "OPEN", 53 },
   fetch = { "FETCH", 45 },
@@ -274,12 +275,18 @@ local function all_text(area, what, n)
   return table.concat(out, ";")
 end
 
--- The parameter a target names (what: the statement assigning to it): its number.
+-- The parameter, or the variable, a target names (what: the statement assigning to it): its
+-- number. The last of a name is the variable, which hides the parameter but as name.p.
 local function target(name, params, x, what)
   if x.qualifier and lower(x.qualifier) ~= lower(name) then
     E.raise("ERROR", "no such parameter: %s.%s", x.qualifier, x.target)
   end
-  for k, p in ipairs(params) do
+  local from, to, step = #params, 1, -1
+  if x.qualifier then
+    from, to, step = 1, #params, 1
+  end
+  for k = from, to, step do
+    local p = params[k]
     if p.name and lower(p.name) == lower(x.target) then
       if not p.mode then
         E.raise("ERROR", "%s cannot assign to %s: it is an IN parameter", what, p.name)

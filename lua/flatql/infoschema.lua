@@ -2018,7 +2018,7 @@ local function each_routine(cx, fn)
     end
     local nodes = nodes_of(s.body)
     local list = uses(cx, function(session)
-      session.routine_body = require("flatql.routine").scope(session, row[2], s.params, function()
+      session.routine_body = require("flatql.routine").scope(session, row[2], s, function()
         return NULL
       end)
       for _, st in ipairs(s.body) do

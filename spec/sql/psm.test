@@ -1,0 +1,340 @@
+# Variables of a procedure's body and SET (ISO/IEC 9075-4 14.4, 14.5)
+onlyif flatql
+statement ok
+create table t(a int, b int)
+
+onlyif flatql
+statement ok
+create table log(x)
+
+onlyif flatql
+statement ok
+insert into t values (1,2),(3,4)
+
+onlyif flatql
+statement ok
+create procedure p(n integer) begin atomic declare a, b integer default n + 1; declare s varchar(3); set a = a * 2; set s = 'abc'; insert into log values (a), (b), (s); end
+
+onlyif flatql
+statement ok
+call p(5)
+
+onlyif flatql
+query
+select * from log
+----
+12
+6
+'abc'
+
+onlyif flatql
+statement ok
+create procedure p2(out x integer) set x = 7
+
+onlyif flatql
+query
+call p2(null)
+----
+7
+
+# a variable hides the parameter of its name
+onlyif flatql
+statement ok
+create procedure p3(inout x integer) begin atomic declare x varchar(9) default 'in'; set x = x || p3.x; insert into log values (x); set p3.x = 9; end
+
+onlyif flatql
+query
+call p3(4)
+----
+9
+
+onlyif flatql
+query
+select * from log
+----
+12
+6
+'abc'
+'in4'
+
+# an element of an array
+onlyif flatql
+statement ok
+create procedure p4(out r integer array) begin atomic declare v integer array[4] default array[1,2]; set v[4] = 10; set v[1] = v[1] + v[4]; set r = v; end
+
+onlyif flatql
+query
+call p4(null)
+----
+[11,2,null,10]
+
+onlyif flatql
+statement ok
+create procedure p5() begin atomic declare s varchar(3); set s = 'abcd'; end
+
+onlyif flatql
+statement error
+call p5()
+----
+value too long for type character varying(3)
+
+onlyif flatql
+statement error
+create procedure p6(n integer) set n = 1
+----
+SET cannot assign to n: it is an IN parameter
+
+onlyif flatql
+statement error
+create procedure p7() begin atomic declare q, q integer; end
+----
+variable name "q" used more than once
+
+onlyif flatql
+statement error
+create procedure p8() begin atomic set z = 1; end
+----
+no such parameter: z
+
+onlyif flatql
+statement ok
+create procedure p9(out n integer) begin atomic declare c cursor for select sum(b) from t; fetch c into n; set n = (select max(a) from t) + 1; end
+
+onlyif flatql
+query
+call p9(null)
+----
+4
+
+# only in a body
+onlyif flatql
+statement error
+set x = 1
+----
+near "x": syntax error
+
+onlyif flatql
+statement ok
+create procedure pa(out c integer, out d integer) begin atomic declare v integer; update t set b = b + 1; get diagnostics v = row_count; set c = v; get diagnostics d = row_count; end
+
+onlyif flatql
+query
+call pa(null, null)
+----
+2,0
+
+onlyif flatql
+statement ok
+alter table t rename column b to bb
+
+onlyif flatql
+query
+select routine_definition from information_schema.routines where routine_name = 'p9'
+----
+'begin atomic declare c cursor for select sum(bb) from t; fetch c into n; set n = (select max(a) from t) + 1; end'
+
+onlyif flatql
+statement error
+create function fb() returns integer begin atomic declare v integer; return 1; end
+----
+near "integer": syntax error
+
+onlyif flatql
+statement error
+create procedure pc() begin atomic delete from log; declare v integer; end
+----
+near "integer": syntax error
+
+onlyif flatql
+statement ok
+drop procedure p
+
+onlyif flatql
+statement ok
+drop table t cascade
+
+# a column's new name that is a variable's; the types' dependents
+onlyif flatql
+statement ok
+create table t(a int, b int)
+
+onlyif flatql
+statement ok
+insert into t values (1,2)
+
+onlyif flatql
+statement ok
+create procedure p(out r integer) begin atomic declare v integer default 5; set v = (select max(b) + v from t); set r = v; end
+
+onlyif flatql
+statement ok
+alter table t rename a to v
+
+onlyif flatql
+query
+select routine_definition from information_schema.routines
+----
+'set x = 7'
+'begin atomic declare x varchar(9) default ''in''; set x = x || p3.x; insert into log values (x); set p3.x = 9; end'
+'begin atomic declare v integer array[4] default array[1,2]; set v[4] = 10; set v[1] = v[1] + v[4]; set r = v; end'
+'begin atomic declare s varchar(3); set s = ''abcd''; end'
+'begin atomic declare v integer default 5; set v = (select max(b) + p.v from t); set r = p.v; end'
+
+onlyif flatql
+query
+call p(null)
+----
+7
+
+onlyif flatql
+statement ok
+insert into t values (1,20)
+
+onlyif flatql
+query
+call p(null)
+----
+25
+
+onlyif flatql
+statement ok
+create domain d as integer check (value > 0)
+
+onlyif flatql
+statement ok
+create procedure qd() begin atomic declare x d default 3; set x = -1; end
+
+onlyif flatql
+statement error
+call qd()
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+drop domain d
+----
+cannot drop type d because other objects depend on it
+
+onlyif flatql
+statement ok
+alter domain d rename to d2
+
+onlyif flatql
+query
+select routine_definition from information_schema.routines
+----
+'set x = 7'
+'begin atomic declare x varchar(9) default ''in''; set x = x || p3.x; insert into log values (x); set p3.x = 9; end'
+'begin atomic declare v integer array[4] default array[1,2]; set v[4] = 10; set v[1] = v[1] + v[4]; set r = v; end'
+'begin atomic declare s varchar(3); set s = ''abcd''; end'
+'begin atomic declare v integer default 5; set v = (select max(b) + p.v from t); set r = p.v; end'
+'begin atomic declare x d2 default 3; set x = -1; end'
+
+onlyif flatql
+statement ok
+create type money as decimal(9,2) final
+
+onlyif flatql
+statement ok
+create procedure m(out r decimal(9,2)) begin atomic declare x money; set x = 5.25; set r = cast(x as decimal(9,2)); end
+
+onlyif flatql
+query
+call m(null)
+----
+5.25
+
+onlyif flatql
+statement error
+drop type money
+----
+cannot drop type money because other objects depend on it
+
+onlyif flatql
+statement ok
+create procedure s(out r integer) begin atomic declare a integer; prepare p from 'select 4'; execute p into a; set r = a * 2; end
+
+onlyif flatql
+query
+call s(null)
+----
+8
+
+onlyif flatql
+statement ok
+create procedure cx(out r integer) begin atomic declare n varchar(5) default 'c'; declare a integer; declare c cursor for select 6; fetch c into a; set r = a; close c; end
+
+onlyif flatql
+query
+call cx(null)
+----
+6
+
+onlyif flatql
+statement ok
+create function dbl(x integer) returns integer return x * 2
+
+onlyif flatql
+statement ok
+create procedure f(out r integer) begin atomic declare a integer default 4; set a = dbl(a); set r = dbl(a); end
+
+onlyif flatql
+query
+call f(null)
+----
+16
+
+onlyif flatql
+statement error
+drop function dbl
+----
+cannot drop function dbl because other objects depend on it
+
+onlyif flatql
+statement error
+create procedure rr() begin atomic declare a row(x integer); end
+----
+variable "a" of a row type is not supported
+
+onlyif flatql
+statement ok
+create procedure o(out r integer) begin atomic declare r2 integer; set r = 1; set r = r + 1; end
+
+onlyif flatql
+statement error
+call o(null)
+----
+no such column: r
+
+onlyif flatql
+statement ok
+create procedure z(n integer) begin atomic declare v integer; set v[1] = 2; end
+
+onlyif flatql
+statement error
+call z(1)
+----
+cannot subscript type integer: it is no array
+
+onlyif flatql
+statement ok
+create procedure y() begin atomic declare v integer default 'x'; end
+
+onlyif flatql
+statement error
+call y()
+----
+invalid input syntax for type integer: "x"
+
+onlyif flatql
+statement ok
+create table u(k integer)
+
+onlyif flatql
+statement ok
+create trigger tr after insert on u for each row call f(1)
+
+onlyif flatql
+statement ok
+insert into u values (1)
