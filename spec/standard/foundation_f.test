@@ -2583,9 +2583,8 @@ select count(*) from information_schema.character_sets where upper(character_set
 0
 
 feature F461
-# by hand: 9075-2, 5.3, 6.1, 10.5; no named character sets
+# by hand: 9075-2, 5.3, 6.1, 10.5
 skipif postgresql
-xfail flatql
 query
 select _sql_text'abc'
 ----

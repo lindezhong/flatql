@@ -157,4 +157,54 @@ function M.check(v, x)
   end
 end
 
+---SET NAMES text (19.7): the character set of the strings written in the statements given
+---directly, without one of their own.
+---@param session table
+---@param text string
+function M.set(session, text)
+  local ok, x = pcall(M.named, text)
+  if not ok then
+    E.raise("ERROR", 'invalid character set name: "%s"', text)
+  end
+  session.charset = x.name ~= "UTF8" and x or nil
+  session.dbs.gen = (session.dbs.gen or 0) + 1 -- prepared statements plan again
+end
+
+---Give the strings of a statement given directly the session's character set (charset), and look
+---at their characters. The text of a view, a routine or another object that it makes is none of
+---them, nor is what it reads: these have other nodes (collation.mark's way).
+---@param session table
+---@param s table
+function M.mark(session, s)
+  local x = session.charset
+  if s.session_set == x then
+    return
+  end
+  local keeps = require("flatql.collation").keeps
+  local seen = {}
+  local function walk(node)
+    seen[node] = true
+    if node.kind == "literal" and node.names then
+      if x then
+        M.check(node.value, x)
+      end
+      node.charset = x
+      return
+    end
+    for _, v in pairs(node) do
+      if type(v) == "table" and not seen[v] and getmetatable(v) == nil then
+        if not (v.kind and keeps(v)) then
+          walk(v)
+        end
+      end
+    end
+  end
+  if not keeps(s) then
+    walk(s)
+  elseif s.kind == "create_table" and s.as_select then
+    walk(s.as_select)
+  end
+  s.session_set = x
+end
+
 return M

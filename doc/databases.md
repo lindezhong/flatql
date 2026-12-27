@@ -127,9 +127,9 @@ The standard puts schemas in a catalog. A handle has one, named `flatql` (`CURRE
 - With two parts `flatql` is the [system database](metadata.md): `flatql.tables` is its table.
   So `flatql.tables.name.x` is a member of its column `name`, not the column `x` of a table
   `name` in a database named `tables`.
-- `SET CATALOG` takes `flatql` only (`invalid catalog name: "other"`). `SET NAMES`, the
-  character set of names and strings, takes `UTF8` and `SQL_TEXT`, which are the one there is
-  (`invalid character set name: "LATIN1"`).
+- `SET CATALOG` takes `flatql` only (`invalid catalog name: "other"`). `SET NAMES`
+  gives the [character set](sql.md#character-sets) of the strings in the statements that follow,
+  `UTF8` before (`invalid character set name: "nope"`).
 
 ## Attaching another database
 

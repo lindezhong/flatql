@@ -336,6 +336,31 @@ function M.tokenize(sql, file, within)
     end
   end
 
+  -- The end of _charset or _db.charset at p (the standard's F461: 5.3's <introducer>), with
+  -- which a string starts there, U&'...' too; nil when none does. A name that ends in U is
+  -- one before &' when it is quoted or a built-in character set's: _menu&'1' is the column
+  -- _menu, an & and a string.
+  local function introducer_end(p)
+    local j = p + 1
+    while true do
+      local _, e = find(sql, '^"[^"]+"', j)
+      local from, to = find(sql, "^" .. IDSTART .. IDCHARS .. "*", j)
+      e = e or to
+      if not e then
+        return nil
+      elseif sub(sql, e + 1, e + 1) == "'" or not to and find(sql, "^[uU]&'", e + 1) then
+        return e
+      elseif to and find(sql, "^[uU]&'", to) then
+        ---@cast from integer
+        local name = sub(sql, from, to - 1)
+        return name ~= "" and require("flatql.charset").builtin(name) and to - 1 or nil
+      elseif sub(sql, e + 1, e + 1) ~= "." then
+        return nil
+      end
+      j = e + 2
+    end
+  end
+
   -- The text of the string whose first part's quote is at q0, all its parts, and its end.
   local function string_parts(q0)
     local text, stop = quoted("'", q0)
@@ -402,6 +427,10 @@ function M.tokenize(sql, file, within)
       local text
       text, stop = string_parts(i + 1)
       push("string", text, start, stop)
+      tokens[#tokens].national = true
+    elseif c == "_" and introducer_end(i) then
+      stop = introducer_end(i)
+      push("introducer", sub(sql, i + 1, stop), start, stop)
     elseif c == "[" then
       local q = find(sql, "]", i + 1, true)
       if not q then

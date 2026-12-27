@@ -377,6 +377,9 @@ local function prepare(session, st, given, attrs)
   if session.collation then
     require("flatql.collation").mark(session, st)
   end
+  if session.charset then
+    require("flatql.charset").mark(session, st)
+  end
   local ok, res, params, at, r = pcall(plan, session, st)
   session.typing = outer
   if not ok then

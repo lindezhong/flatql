@@ -1424,6 +1424,8 @@ function plain_default(e)
     return not (e.bare and CURRENT[lower(tostring(e.value))])
   elseif e.kind == "unary" and (e.op == "-" or e.op == "+") then
     return e.expr.kind == "literal"
+  elseif e.introduced then -- _latin1'...'
+    return true
   elseif e.kind == "array" then
     for _, x in ipairs(e.list) do
       if not plain_default(x) then

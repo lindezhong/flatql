@@ -4671,8 +4671,8 @@ function CONTROL.set_constraints(session, s)
   end
 end
 
--- SET CATALOG, SET SCHEMA, SET NAMES (9075-2 19.5 to 19.7): one catalog, flatql, and one
--- character set, Unicode's, named UTF8 or SQL_TEXT. SET TIME ZONE (19.4), SET PATH.
+-- SET CATALOG, SET SCHEMA, SET NAMES (9075-2 19.5 to 19.7): one catalog, flatql; charset.lua
+-- has the character sets. SET TIME ZONE (19.4), SET PATH.
 -- SET COLLATION (19.10): collation.lua.
 local SESSION_NAMES =
   { catalog = "catalog", schema = "schema", names = "character set", collation = "collation" }
@@ -4722,7 +4722,7 @@ local function run_set_session(session, s, param)
   elseif s.what == "collation" then
     collation.set(session, text)
   elseif s.what == "names" then
-    collation.charset(text)
+    require("flatql.charset").set(session, text)
   end
   return { changes = 0 }
 end
@@ -6124,6 +6124,9 @@ function M.run(session, s, param, cache, into)
   T.east, T.xml_document = session.east or 0, session.xml_document or false
   if session.collation or s.session_coll then
     collation.mark(session, s)
+  end
+  if session.charset or s.session_set then
+    require("flatql.charset").mark(session, s)
   end
   local values = require("flatql.rowvalue")
   local orderings = values.orderings

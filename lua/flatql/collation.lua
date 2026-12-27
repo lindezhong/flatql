@@ -532,10 +532,13 @@ function M.set(session, text)
 end
 
 -- The statements that make an object: what is in them is not the session's.
-local function keeps(s)
+---@param s table
+---@return boolean
+function M.keeps(s)
   local k = s.kind or ""
-  return k:find("^create_") or k:find("^alter_")
+  return k:find("^create_") ~= nil or k:find("^alter_") ~= nil
 end
+local keeps = M.keeps
 
 ---Give a statement given directly the session's collation: each of its nodes has it (session_coll),
 ---and planner.compile its operands; the views, CHECKs, triggers and routines it meets have other

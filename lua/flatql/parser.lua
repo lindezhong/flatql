@@ -1281,7 +1281,18 @@ function M.parse(sql, file, dynamic)
       return { kind = "literal", value = literal_number(t) }
     elseif t.type == "string" then
       i = i + 1
-      return { kind = "literal", value = t.value }
+      -- (names: of the session's character set, SET NAMES)
+      return { kind = "literal", value = t.value, names = not t.national or nil }
+    elseif t.type == "introducer" then -- _latin1'...' (F461)
+      i = i + 2
+      return {
+        kind = "cast",
+        expr = { kind = "literal", value = peek(-1).value },
+        type = "text CHARACTER SET " .. t.value,
+        introduced = true,
+        line = t.line,
+        col = t.col,
+      }
     elseif t.type == "blob" then
       i = i + 1
       return { kind = "literal", value = T.blob(t.value) }
@@ -3698,7 +3709,7 @@ function M.parse(sql, file, dynamic)
       e = { kind = "literal", value = v, bare = true }
     else
       e = prefix()
-      if e.kind ~= "literal" then
+      if e.kind ~= "literal" and from.type ~= "introducer" then
         syntax(from)
       end
     end

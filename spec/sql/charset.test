@@ -460,3 +460,195 @@ SELECT object_name, field_name, character_set_name FROM information_schema.field
 'lk','y',NULL
 't','x','LATIN1'
 't','y',NULL
+
+# strings with a character set of their own (5.3), and SET NAMES (19.7)
+onlyif flatql
+query
+SELECT _latin1'é', _LATIN1'a', _"latin1"'x', _flatql.latin1'q', _flatql."latin1"'q', _utf8'中'
+----
+'é','a','x','q','q','中'
+
+onlyif flatql
+statement error
+SELECT _latin1'中'
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+SELECT _nope'a'
+----
+character set "nope" does not exist
+
+onlyif flatql
+query
+SELECT _latin1U&'\00e9', _latin1u&'d!0061' UESCAPE '!', _"latin1"U&'\0041'
+----
+'é','da','A'
+
+onlyif flatql
+statement error
+SELECT _latin1U&'\4e2d'
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+query
+SELECT _latin1'it''s' || '中', length(_latin1'éé'), _latin1'a' = 'a', _latin1'a' COLLATE nocase = 'A', typeof(_latin1'1'), _latin1''
+----
+'it''s中',2,1,1,'text',''
+
+# a name before a space is a column's, as is one before & that no built-in character set has
+onlyif flatql
+statement ok
+CREATE TABLE q (_utf8 int, _menu int, a text DEFAULT _latin1'é', b text CHECK (b <> _latin1'x'))
+
+onlyif flatql
+statement ok
+INSERT INTO q (_utf8, _menu) VALUES (7, 5)
+
+onlyif flatql
+query
+SELECT _utf8 'abc', _menu&'1' FROM q
+----
+7,1
+
+onlyif flatql
+query
+SELECT _utf8, _menu, a, b FROM q WHERE a IN (_latin1'é', 'b')
+----
+7,5,'é',NULL
+
+onlyif flatql
+statement error
+INSERT INTO q (b) VALUES ('x')
+----
+CHECK constraint failed: b <> _latin1'x'
+
+onlyif flatql
+statement error
+ALTER TABLE q ADD COLUMN c text DEFAULT _latin1'中'
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement ok
+ALTER TABLE q ADD COLUMN c text DEFAULT _graphic_irv'c'
+
+onlyif flatql
+query
+SELECT column_name, column_default FROM information_schema.columns WHERE table_name = 'q'
+----
+'_utf8',NULL
+'_menu',NULL
+'a','_latin1''é'''
+'b',NULL
+'c','_graphic_irv''c'''
+
+onlyif flatql
+statement ok
+CREATE VIEW l AS SELECT _latin1'é' AS c
+
+onlyif flatql
+query
+SELECT * FROM l
+----
+'é'
+
+# the session's, for the strings of the statements given
+onlyif flatql
+statement ok
+SET NAMES 'latin1'
+
+onlyif flatql
+query
+SELECT 'é', N'中', _utf8'中', U&'\00e9'
+----
+'é','中','中','é'
+
+onlyif flatql
+statement error
+SELECT '中'
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+SELECT U&'\4e2d'
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+INSERT INTO q (a) VALUES ('中')
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+CREATE TABLE cs AS SELECT '中' AS c
+----
+character U+4E2D is not in the character set LATIN1
+
+# not what an object that is made says, nor what is in one
+onlyif flatql
+statement ok
+CREATE VIEW w AS SELECT '中' AS c
+
+onlyif flatql
+query
+SELECT * FROM w
+----
+'中'
+
+onlyif flatql
+statement ok
+SET NAMES ' ascii_graphic '
+
+onlyif flatql
+statement error
+SELECT 'é'
+----
+character U+00E9 is not in the character set GRAPHIC_IRV
+
+onlyif flatql
+statement error
+SET NAMES 'nope'
+----
+invalid character set name: "nope"
+
+onlyif flatql
+statement error
+SELECT 'é'
+----
+character U+00E9 is not in the character set GRAPHIC_IRV
+
+onlyif flatql
+statement error
+SET NAMES NULL
+----
+invalid character set name: NULL
+
+onlyif flatql
+statement ok
+SET NAMES 'flatql.utf8'
+
+onlyif flatql
+query
+SELECT '中'
+----
+'中'
+
+onlyif flatql
+statement ok
+SET NAMES 'UTF16'
+
+onlyif flatql
+query
+SELECT '中'
+----
+'中'
+
+onlyif flatql
+statement ok
+SET NAMES 'sql_text'

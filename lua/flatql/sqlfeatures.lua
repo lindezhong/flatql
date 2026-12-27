@@ -455,12 +455,7 @@ local M = {
   { "F441", "Extended set function support", "yes" },
   { "F442", "Mixed column references in set functions", "yes" },
   { "F451", "Character set definition", "no", "no character set definition" },
-  {
-    "F461",
-    "Named character sets",
-    "partial",
-    "SET NAMES only; no CHARACTER SET clause or _charset'...' literals",
-  },
+  { "F461", "Named character sets", "yes" },
   { "F471", "Scalar subquery values", "yes" },
   { "F481", "Expanded NULL predicate", "yes" },
   { "F491", "Constraint management", "yes" },

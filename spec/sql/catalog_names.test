@@ -274,9 +274,9 @@ set names 'sql_text'
 
 onlyif flatql
 statement error
-set names 'latin1'
+set names 'latin'
 ----
-invalid character set name: "latin1"
+invalid character set name: "latin"
 
 onlyif flatql
 statement error

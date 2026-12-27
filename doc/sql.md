@@ -210,7 +210,7 @@ UPDATE ... WHERE CURRENT OF name   DELETE FROM ... WHERE CURRENT OF name
 
 USE database | SET SCHEMA 'database' | SET PATH 'database, ...'
 SET TIME ZONE interval | LOCAL | DEFAULT | hours | 'zone'
-SET CATALOG 'flatql'   SET NAMES 'UTF8' | 'SQL_TEXT'
+SET CATALOG 'flatql'   SET NAMES 'charset'
 SET XML OPTION DOCUMENT | CONTENT
 SET COLLATION 'name' [FOR charset, ...] | SET NO COLLATION [FOR charset, ...]
 SET DEFAULT TRANSFORM GROUP 'group' | SET TRANSFORM GROUP FOR TYPE type 'group'
@@ -1890,6 +1890,7 @@ INSERT INTO labels (code) VALUES ('中');
 -- error: character U+4E2D is not in the character set LATIN1
 SELECT CAST('né' AS VARCHAR(5) CHARACTER SET graphic_irv);
 -- error: character U+00E9 is not in the character set GRAPHIC_IRV
+SELECT _latin1'né', _latin1'né' = code FROM labels;      -- né, 1
 ```
 
 | Character set | Characters |
@@ -1904,6 +1905,12 @@ SELECT CAST('né' AS VARCHAR(5) CHARACTER SET graphic_irv);
   does: columns, domains, distinct types, fields, `CAST`, `RETURNING`, parameters and results.
   Its name is taken in any case, with the schema it is in (`flatql.latin1`) or without. `NCHAR`
   and `NATIONAL CHARACTER` take none: they are Unicode's, as are types that name none.
+- A string has one with `_` and its name before the quote, nothing between: `_latin1'né'`,
+  `_flatql.latin1'né'`, `_latin1U&'n\00e9'`. With a space, `_latin1 'né'` is a column named
+  `_latin1` and its alias, as in PostgreSQL and SQLite. A string without one is of the character
+  set `SET NAMES 'latin1'` gave (`2C000` for a name there is not), Unicode's before; `N'...'` is
+  Unicode's always. `SET NAMES` is for the statements given, prepared ones too: what a view, a
+  routine or another object says is Unicode's, whatever the session's is when it is made.
 - Files are UTF-8 with every character set: it says what a value may have, not how it is stored.
   It is looked at as a [length](#types) is, when a value is written (`22021`) and by a `CAST`,
   after that has cut it; `PRAGMA integrity_check` lists what a file has besides.
@@ -1912,7 +1919,8 @@ SELECT CAST('né' AS VARCHAR(5) CHARACTER SET graphic_irv);
 - `CREATE TABLE ... AS` and `LIKE` and views keep it. It is no part of a routine's
   [signature](#overloading): two functions do not differ by it only.
 
-PostgreSQL has one encoding for a database, and SQLite `PRAGMA encoding`; neither has the clause.
+PostgreSQL has one encoding for a database, and SQLite `PRAGMA encoding`; neither has the clause,
+nor strings with a character set.
 
 ### Exact decimals
 
