@@ -130,6 +130,9 @@ end
 function M.prepare(session, s, param, run)
   local changes
   local function given(f, withs)
+    if session.in_ptf then
+      require("flatql.sqlptf").reads_only(f.delta.kind)
+    end
     local change = copy(f.delta)
     change.returning = { { star = true } }
     local schema, def = session.dbs:find(change.schema, change.table)

@@ -6839,7 +6839,14 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         def = renamed(def, f.columns, f.alias)
       end
     elseif f.args or table_function(session, f) then
-      def, store = unnest_def(f, cx) or routine_def(f, cx), { idx = {}, rows = {} }
+      local made = f.args and require("flatql.sqlptf").of(session, f)
+      def, store = unnest_def(f, cx), { idx = {}, rows = {} }
+      if made then
+        def, origin = M.ptf_def(cx, f, made, outer, materialized)
+        alias = nil
+      elseif not def then
+        def = routine_def(f, cx)
+      end
       if not def then
         local d = table_function(session, f)
         if d and d.polymorphic then

@@ -121,6 +121,25 @@ function M.cast(session, v, name)
   error(res, 0)
 end
 
+---What casts values to a type as M.cast does, compiled once: for many of them.
+---@param session table
+---@param name string
+---@return fun(v: flatql.Value): flatql.Value
+function M.caster(session, name)
+  local cell
+  local cx = planner.context(session, nil, null_param)
+  cx.routine = require("flatql.routine").scope(session, "", { {} }, function()
+    return cell
+  end)
+  local e = { kind = "cast", expr = { kind = "routine_param", n = 1 }, type = name }
+  local f = planner.compile(e, cx).f
+  return function(v)
+    cell = v
+    local ok, res = pcall(f, nil)
+    return ok and res or M.cast(session, v, name) -- (its error)
+  end
+end
+
 -- What messages call the statement of a key.
 local function shown(key)
   return key:match("^%a*=(.*)$")
@@ -134,6 +153,11 @@ end
 function M.eval(session, e, param)
   if e.kind == "literal" then
     return e.value
+  end
+  local body = session.routine_body
+  local k = body and e.kind == "column" and not e.table and body.names[e.name:lower()]
+  if k then -- a parameter or a variable of the procedure, the most there are
+    return session.routine_frames[#session.routine_frames][k]
   end
   return planner.compile(e, planner.context(session, nil, param)).f(nil)
 end
@@ -231,6 +255,8 @@ local NOT_PREPARABLE = {
   get_descriptor = "GET DESCRIPTOR",
   set_descriptor = "SET DESCRIPTOR",
   describe = "DESCRIBE",
+  copy_descriptor = "COPY DESCRIPTOR",
+  pipe_row = "PIPE ROW",
 }
 
 -- The one statement of a text (20.6 GR 6).

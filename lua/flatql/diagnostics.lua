@@ -73,6 +73,8 @@ local COMMANDS = {
   get_descriptor = { "GET DESCRIPTOR", 47 },
   set_descriptor = { "SET DESCRIPTOR", 70 },
   describe = { "DESCRIBE", 20 },
+  copy_descriptor = { "COPY DESCRIPTOR", 0 }, -- (the standard's codes of these are not known here)
+  pipe_row = { "PIPE ROW", 0 },
 }
 -- The same of a cursor of a prepared statement.
 local DYNAMIC = {

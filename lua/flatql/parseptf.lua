@@ -18,7 +18,43 @@
 --   COPARTITION (e, d, ...), ...    { { { schema?, name, ntok, stok }, ... }, ... }
 --
 -- in the list of arguments as its copartition. ptf.lua plans them.
+--
+-- And CREATE FUNCTION of one (11.60): a parameter
+--
+--   t TABLE [[NO] PASS THROUGH] [WITH {ROW | SET} SEMANTICS [{PRUNE | KEEP} ON EMPTY]]
+--     { name, type = "TABLE", table = true, pass_through?, semantics, empty }
+--   d DESCRIPTOR                      { name, type = "DESCRIPTOR", descriptor = true }
+--
+-- and its body, s.ptf (sqlptf.lua runs it):
+--
+--   [PRIVATE [DATA] (parameters)] [DESCRIBE WITH PROCEDURE p] [START WITH ...] FULFILL WITH ...
+--     [FINISH WITH ...]
+--     { private = parameters?, describe?, start?, fulfill, finish? }, each { schema?, name, types?,
+--     specific? } (routine.lua designated)
 local M = {}
+
+local COMPONENTS = { "describe", "start", "fulfill", "finish" }
+
+---The lines of a body for the dump of a statement.
+---@param ptf table
+---@param dump_expr fun(e: table): string
+---@return string[]
+function M.dump(ptf, dump_expr)
+  local out = {}
+  for j, x in ipairs(ptf.private or {}) do
+    local default = x.default and " default " .. dump_expr(x.default) or ""
+    out[j] = ("(private %s %s%s)"):format(x.name, x.type, default)
+  end
+  for _, c in ipairs(COMPONENTS) do
+    local x = ptf[c]
+    if x then
+      local name = (x.schema and x.schema .. "." or "") .. x.name
+      local types = x.types and "(" .. table.concat(x.types, ", ") .. ")" or ""
+      out[#out + 1] = ("(%s %s%s%s)"):format(c, x.specific and "specific " or "", name, types)
+    end
+  end
+  return out
+end
 
 function M.new(p)
   local peek, is_kw, is_op, is_word = p.peek, p.is_kw, p.is_op, p.is_word
@@ -224,6 +260,146 @@ function M.new(p)
       end
     end
     return node
+  end
+
+  -- Definitions ---------------------------------------------------------------------------
+
+  -- [PRUNE | KEEP] {ON | WHEN} EMPTY of a parameter.
+  local function on_empty()
+    local empty = is_word("PRUNE") and "prune" or is_word("KEEP") and "keep" or nil
+    if empty then
+      p.advance(1)
+      if not p.accept_kw("ON") then
+        p.expect_kw("WHEN")
+      end
+      p.expect_word("EMPTY")
+    end
+    return empty
+  end
+
+  ---A parameter of CREATE FUNCTION that is a table's or a descriptor's.
+  ---@return table
+  function P.parameter()
+    local t = peek()
+    if is_kw("TABLE") then
+      p.fail_at(t, "SYNTAX", "a parameter of type TABLE has a name")
+    end
+    local x = { name = p.name(true) }
+    if p.accept_word("DESCRIPTOR") then
+      x.type, x.descriptor = "DESCRIPTOR", true
+      return x
+    end
+    p.expect_kw("TABLE")
+    x.type, x.table = "TABLE", true
+    if is_kw("NO") then
+      p.advance(1)
+      p.expect_word("PASS")
+      p.expect_word("THROUGH")
+    elseif p.accept_word("PASS") then
+      p.expect_word("THROUGH")
+      x.pass_through = true
+    end
+    x.semantics = "set"
+    if p.accept_kw("WITH") then
+      if is_kw("ROW") or is_word("ROW") then
+        p.advance(1)
+        x.semantics = "row"
+      else
+        p.advance(is_kw("SET") and 1 or 0)
+        if not is_word("SEMANTICS") then
+          p.expect_kw("SET")
+        end
+      end
+      p.expect_word("SEMANTICS")
+      x.empty = x.semantics == "set" and on_empty() or nil
+    end
+    x.empty = x.empty or x.semantics == "row" and "prune" or "keep"
+    return x
+  end
+
+  ---The default of a descriptor: a DESCRIPTOR, NULL or CAST (NULL AS DESCRIPTOR).
+  ---@return table
+  function P.default()
+    local t = peek()
+    if is_word("DESCRIPTOR") and is_op("(", 1) then
+      return descriptor()
+    end
+    local e = p.parse_expr()
+    if e.kind == "literal" then
+      e = { kind = "cast", expr = e, type = "DESCRIPTOR" }
+    end
+    if e.kind ~= "cast" or e.type:upper() ~= "DESCRIPTOR" or type(e.expr.value) ~= "table" then
+      p.fail_at(t, "SYNTAX", "a descriptor's default is DESCRIPTOR (columns) or NULL")
+    end
+    return e
+  end
+
+  local function component()
+    local x = {}
+    p.expect_kw("WITH")
+    x.specific = p.accept_word("SPECIFIC") or nil
+    if not p.accept_word("ROUTINE") then
+      p.expect_word("PROCEDURE")
+    end
+    x.schema, x.name = p.qualified()
+    if not x.specific and is_op("(") then
+      x.types = p.signature()
+    end
+    return x
+  end
+
+  ---The body of a polymorphic table function, into s.ptf; false when what comes is none.
+  ---@param s table
+  ---@param t table the token it starts at
+  ---@return boolean
+  function P.body(s, t)
+    local function starts()
+      for _, c in ipairs(COMPONENTS) do
+        if is_word(c:upper()) then
+          return true
+        end
+      end
+      return is_word("PRIVATE")
+    end
+    if not starts() then
+      if s.generic then
+        p.fail_at(t, "SYNTAX", "a polymorphic table function's body is FULFILL WITH PROCEDURE p")
+      end
+      return false
+    end
+    s.ptf = {}
+    if p.accept_word("PRIVATE") then
+      p.accept_word("DATA")
+      local private = { routine = "function", params = {}, private = true }
+      p.parameters(private)
+      if private.generic then
+        p.fail_at(private.generic, "SYNTAX", "private data is no table and no descriptor")
+      end
+      for _, x in ipairs(private.params) do
+        if not x.name then
+          p.fail_at(t, "SYNTAX", "private data has a name")
+        end
+        x.mode = "inout"
+      end
+      s.ptf.private = private.params
+    end
+    for _, c in ipairs(COMPONENTS) do
+      if is_word(c:upper()) then
+        p.advance(1)
+        s.ptf[c] = component()
+      elseif c == "fulfill" then
+        p.expect_word("FULFILL")
+      end
+    end
+    for _, x in ipairs(s.params) do
+      if not x.name then
+        p.fail_at(t, "SYNTAX", "a parameter of a polymorphic table function has a name")
+      end
+    end
+    if s.returns_generic == "described" and not s.ptf.describe then
+      p.fail_at(t, "SYNTAX", "a function that RETURNS TABLE without columns needs DESCRIBE WITH")
+    end
+    return true
   end
 
   ---An argument that was read as an expression e at t: a table's when a clause of one follows.

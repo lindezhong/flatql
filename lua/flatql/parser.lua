@@ -45,7 +45,8 @@
 --     name, params ({ name?, type, default?, default_sql? }), returns?, returns_table?
 --     ({ name, type }; then returns is its text), deterministic?,
 --     null_call?, data_access?, specific?, body (statements; { kind = "return", expr }),
---     atomic?, text_body? (AS's token), body_sql (the body's text), routine_sql (its CREATE text) }
+--     atomic?, text_body? (AS's token), body_sql (the body's text), routine_sql (its CREATE text),
+--     ptf? (a polymorphic table function's component procedures: parseptf.lua) }
 --   { kind = "drop_routine", routine, names ({ schema?, name, types?,
 --     specific? }), specific?, if_exists, cascade? }
 --   { kind = "call", schema?, name, args, arg_names? (as a call's) }
@@ -4953,6 +4954,13 @@ function M.parse(sql, file, dynamic)
           parse_expr = parse_expr,
           parse_select = parse_select,
           type_name = type_name,
+          expect_kw = expect_kw,
+          parameters = function(s)
+            return later_parsers("routine").parameters(s)
+          end,
+          signature = function()
+            return later_parsers("routine").signature()
+          end,
           from_arguments = function()
             return arguments(true)
           end,
@@ -5860,12 +5868,25 @@ function M.parse(sql, file, dynamic)
               if mode and s.routine ~= "procedure" then
                 unsupported(u, "a " .. s.routine .. "'s " .. mode:upper() .. " parameter")
               end
-              local list = type_toks(function(t)
-                return (t.type == "op" and t.value == "=")
-                  or (t.type == "keyword" and (t.value == "DEFAULT" or t.value == "BY"))
-              end)
+              local generic = is_kw("TABLE", 1) or is_kw("TABLE")
+              if generic and s.routine ~= "function" then
+                fail_at(u, "SYNTAX", "a table is a parameter of a function only")
+              end
+              generic = generic or s.routine == "function" and is_word("DESCRIPTOR", 1)
+              local list = not generic
+                and type_toks(function(t)
+                  return (t.type == "op" and t.value == "=")
+                    or (t.type == "keyword" and (t.value == "DEFAULT" or t.value == "BY"))
+                end)
               local p = { mode = mode }
-              if
+              if not list then
+                p = later_parsers("ptf").parameter() -- a table's, a descriptor's (B200, B206)
+                local l = p.name:lower()
+                if names[l] then
+                  fail_at(u, "ERROR", 'parameter name "%s" used more than once', p.name)
+                end
+                names[l], s.generic = true, s.generic or u
+              elseif
                 #list > 1
                 and list[2].type ~= "op"
                 and (CONSTRUCTORS[list[1].value:upper()] or type_end(list, 1) <= #list)
@@ -5900,9 +5921,12 @@ function M.parse(sql, file, dynamic)
                 fail_at(u, "ERROR", "only input parameters can have default values")
               elseif accept_kw("DEFAULT") or accept_op("=") then
                 local d0 = peek()
-                p.default = parse_expr()
+                if p.table then
+                  fail_at(d0, "SYNTAX", "a table parameter has no default value")
+                end
+                p.default = p.descriptor and later_parsers("ptf").default() or parse_expr()
                 p.default_sql = sql:sub(d0.pos, toks[i - 1].stop)
-                seen_default = true
+                seen_default = not s.private
               elseif seen_default then
                 fail_at(
                   u,
@@ -6130,6 +6154,15 @@ function M.parse(sql, file, dynamic)
               fail_at(u, "ERROR", "procedures cannot have a RETURNS clause") -- PostgreSQL's
             elseif is_word("SETOF") then
               unsupported(peek(), "RETURNS SETOF")
+            elseif is_word("ONLY") and is_word("PASS", 1) then
+              i = i + 2
+              expect_word("THROUGH")
+              s.returns_table, s.generic = {}, s.generic or u
+              s.returns, s.returns_generic = "ONLY PASS THROUGH", "pass through"
+            elseif is_kw("TABLE") and not is_op("(", 1) then
+              i = i + 1
+              s.returns_table, s.generic = {}, s.generic or u
+              s.returns, s.returns_generic = "TABLE", "described"
             elseif accept_kw("TABLE") then
               -- RETURNS TABLE (column type, ...) (the standard's T326)
               local from_tok = peek(-1)
@@ -6186,7 +6219,9 @@ function M.parse(sql, file, dynamic)
           for k, v in pairs(varnames) do
             saved[k] = v
           end
-          if accept_word("RETURN") then
+          if s.routine == "function" and later_parsers("ptf").body(s, body_at) then
+            s.body = {}
+          elseif accept_word("RETURN") then
             if s.routine == "procedure" then
               fail_at(body_at, "ERROR", "RETURN is not allowed in a procedure")
             end
@@ -6228,6 +6263,8 @@ function M.parse(sql, file, dynamic)
               or is_word("WHILE")
               or is_word("MERGE")
               or is_word("GET")
+              or is_word("COPY")
+              or is_word("PIPE")
               or is_word("TRUNCATE")
               or is_word("COMMENT")
               or is_word("REFRESH")
@@ -6254,6 +6291,11 @@ function M.parse(sql, file, dynamic)
           s.body_sql = s.body_sql or sql:sub(body_at.pos, toks[i - 1].stop)
           own_params(s.body, inputs, body_at, {})
           for _, p in ipairs(s.params) do
+            if p.default then
+              own_params(p.default, {}, body_at, {})
+            end
+          end
+          for _, p in ipairs(s.ptf and s.ptf.private or {}) do
             if p.default then
               own_params(p.default, {}, body_at, {})
             end
@@ -7894,6 +7936,8 @@ function M.parse(sql, file, dynamic)
       return transaction_modes({ kind = "begin" })
     elseif is_word("GET") and is_descriptor(is_word, 1) then
       return later_parsers("dynamic").GET()
+    elseif is_word("COPY") or is_word("PIPE") and is_kw("ROW", 1) then
+      return later_parsers("dynamic")[t.value:upper()]()
     elseif t.type == "id" and not t.quoted and DYNAMIC[t.value:upper()] then
       return later_parsers("dynamic")[t.value:upper()]()
     elseif t.type == "id" and t.value:upper() == "CALL" and not t.quoted and is_name(1) then
@@ -9420,6 +9464,8 @@ function M.dump(s)
       ps[j] = (p.mode and (p.mode .. " ") or "")
         .. (p.name and (p.name .. " ") or "")
         .. p.type
+        .. (p.table and " " .. p.semantics .. " " .. p.empty or "")
+        .. (p.pass_through and " pass-through" or "")
         .. (p.default and (" default " .. dump_expr(p.default)) or "")
     end
     lines[1] = ("(create-%s%s %s (%s)%s"):format(
@@ -9466,6 +9512,9 @@ function M.dump(s)
     end
     for _, st in ipairs(s.body) do
       add("%s", text(st))
+    end
+    for _, line in ipairs(s.ptf and require("flatql.parseptf").dump(s.ptf, dump_expr) or {}) do
+      add("%s", line)
     end
   elseif k == "call" then
     lines[1] = ("(call %s %s"):format(q(s.schema, s.name), dump_args(s))
@@ -9548,6 +9597,14 @@ function M.dump(s)
       local target = x.target and (x.qualifier and x.qualifier .. "." or "") .. x.target
       add("(%s %s)", target or x.item, target and x.item or dump_expr(x.value))
     end
+  elseif k == "copy_descriptor" then
+    lines[1] = ("(copy-descriptor %s %s"):format(dump_name(s.name), dump_name(s.to))
+    if s.number then
+      local what = table.concat(s.items, " "):lower()
+      add("(%s %s %s)", what, dump_expr(s.number), dump_expr(s.to_number))
+    end
+  elseif k == "pipe_row" then
+    lines[1] = "(pipe-row " .. dump_name(s.name)
   elseif k == "describe" then
     local what = s.cursor and "cursor " .. s.cursor or dump_name(s.statement)
     lines[1] = "(describe " .. (s.input and "input " or "") .. what

@@ -330,6 +330,7 @@ build = {
     ["flatql.sqlmultiset"] = "lua/flatql/sqlmultiset.lua",
     ["flatql.sqlpath"] = "lua/flatql/sqlpath.lua",
     ["flatql.sqlrow"] = "lua/flatql/sqlrow.lua",
+    ["flatql.sqlptf"] = "lua/flatql/sqlptf.lua",
     ["flatql.sqlstate"] = "lua/flatql/sqlstate.lua",
     ["flatql.sqlxml"] = "lua/flatql/sqlxml.lua",
     ["flatql.stdfunctions"] = "lua/flatql/stdfunctions.lua",

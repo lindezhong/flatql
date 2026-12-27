@@ -963,6 +963,27 @@
   (*)
   (from f (args t=>(table-argument (select (*) (from s.emp as e (columns a b))) (partition (col a) (col e.b)) (order-by (col b) desc nulls-last) (order-by (col a))) n=>1) as x (columns c))
   (join comma g (args (table-argument (select (*) (from (select (column 1)))) (partition )) (table-argument (select (*) (from h)) (order-by (col k))) (table-argument (select (*) (from h)) prune) (table-argument (select (*) (from t as prune)) (partition (col a)) keep (order-by (col a))) (table-argument (select (*) (from h)) keep) (descriptor (a) (bc double precision) (d numeric(3,1) ARRAY)) (cast NULL DESCRIPTOR) (copartition (a s.b) (c d e)))))
+-- CREATE FUNCTION f (t TABLE, u TABLE NO PASS THROUGH WITH ROW SEMANTICS, v TABLE PASS THROUGH WITH SET SEMANTICS PRUNE ON EMPTY, d DESCRIPTOR DEFAULT DESCRIPTOR (a, b integer), n integer DEFAULT 1) RETURNS TABLE PRIVATE DATA (k integer DEFAULT 0, s varchar(9)) DESCRIBE WITH PROCEDURE lib.p1 (integer, text) START WITH SPECIFIC PROCEDURE p2 FULFILL WITH PROCEDURE p3 FINISH WITH ROUTINE p4
+(create-function f (t TABLE set keep, u TABLE row prune, v TABLE set prune pass-through, d DESCRIPTOR default (descriptor (a) (b integer)), n integer default 1) returns TABLE
+  (private k integer default 0)
+  (private s varchar(9))
+  (describe lib.p1(integer, text))
+  (start specific p2)
+  (fulfill p3)
+  (finish p4))
+-- CREATE FUNCTION f (d DESCRIPTOR DEFAULT NULL) RETURNS ONLY PASS THROUGH FULFILL WITH PROCEDURE p
+(create-function f (d DESCRIPTOR default (cast NULL DESCRIPTOR)) returns ONLY PASS THROUGH
+  (fulfill p))
+-- CREATE PROCEDURE p (a varchar(9), b varchar(9), n integer, INOUT status char(5)) BEGIN ATOMIC FETCH FROM PTF a INTO DESCRIPTOR PTF b; COPY PTF a TO PTF b; COPY d VALUE n (NAME, TYPE) TO PTF b VALUE 2; COPY PTF p.a VALUE 1 (DATA) TO PTF 'x' VALUE p.n; SET DESCRIPTOR PTF b VALUE 1 NAME = 'x', TYPE = 4; GET DESCRIPTOR PTF b n = COUNT; GET DESCRIPTOR ptf n = COUNT; PIPE ROW PTF b; END
+(create-procedure p (a varchar(9), b varchar(9), n integer, inout status char(5))
+  (fetch forward 1 ptf (col a))
+  (copy-descriptor ptf (col a) ptf (col b))
+  (copy-descriptor d ptf (col b) (name type (col n) 2))
+  (copy-descriptor ptf (col p.a) ptf 'x' (data 1 (col p.n)))
+  (set-descriptor ptf (col b) (value 1) (NAME 'x') (TYPE 4))
+  (get-descriptor ptf (col b) (n COUNT))
+  (get-descriptor ptf (n COUNT))
+  (pipe-row ptf (col b)))
 -- SELECT m OVER w, m OVER (w MEASURES first(x.a) AS m ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING PATTERN (x+) DEFINE x AS TRUE), a over FROM t WINDOW w AS (ORDER BY a MEASURES last(a) AS m ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING AFTER MATCH SKIP TO x SEEK PATTERN (x y) DEFINE y AS TRUE)
 (select
   (column (measure m (over w)))

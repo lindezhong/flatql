@@ -82,10 +82,12 @@ local function definition(row, schema)
     if schema ~= "temp" then
       local fix_schema = require("flatql.planner").fix_schema
       fix_schema(p.s.body, schema)
-      for _, x in ipairs(M.locals(p.s)) do
-        x.home = schema
-        if x.default then
-          fix_schema(x.default, schema)
+      for _, list in ipairs({ M.locals(p.s), p.s.ptf and p.s.ptf.private }) do
+        for _, x in ipairs(list) do
+          x.home = schema
+          if x.default then
+            fix_schema(x.default, schema)
+          end
         end
       end
     end
@@ -334,6 +336,8 @@ local IN_PROCEDURE = {
   get_descriptor = true,
   set_descriptor = true,
   describe = true,
+  copy_descriptor = true,
+  pipe_row = true,
   savepoint = true,
   release = true,
   rollback_to = true,
@@ -398,8 +402,13 @@ local function gives_rows(st)
     or kind ~= "call" and st.returning ~= nil
 end
 
--- Whether a statement assigns to the procedure's parameters itself.
+-- Whether a statement assigns to the procedure's parameters itself, or is one of a table function's
+-- component procedure (PTF name), which gives its result otherwise.
 local function assigns(st)
+  local x = st.ext or st.name
+  if type(x) == "table" and x.scope == "ptf" or st.kind == "copy_descriptor" then
+    return true
+  end
   return st.kind == "get_diagnostics" or st.kind == "get_descriptor" or st.into ~= nil
 end
 
@@ -479,7 +488,7 @@ local function check_body(s)
     end
     return
   end
-  for k, st in ipairs(body) do
+  for k, st in ipairs(s.ptf and {} or body) do
     local kind = st.kind
     if st.return_table and not s.returns_table then
       E.raise("ERROR", "RETURN TABLE is for a function that RETURNS TABLE")
@@ -499,10 +508,12 @@ local function check_body(s)
       E.raise("ERROR", "%s is not allowed in a function's body", what)
     end
   end
-  if #body == 0 then
+  if #body == 0 and not s.ptf then
     E.raise("ERROR", "a function's body needs a RETURN or a query to give its result")
   end
 end
+
+M.SCHEMA_STATEMENTS = SCHEMA_STATEMENTS
 
 local entry_of -- below
 
@@ -584,8 +595,11 @@ function M.create(session, s, schema)
     if T.row_type(p.type) then -- 9075-2 11.60 SR 12 a)
       E.raise("ERROR", 'parameter "%s" cannot be of a row type', p.name or "")
     end
-    known(session, p.type)
+    if not p.table and not p.descriptor then
+      known(session, p.type)
+    end
   end
+  require("flatql.sqlptf").check(session, s, schema)
   for k = #s.params + 1, #M.locals(s) do
     local v = s.locals[k]
     if T.row_type(v.type) then
@@ -593,7 +607,9 @@ function M.create(session, s, schema)
     end
     known(session, v.type)
   end
-  known(session, s.returns)
+  if not s.ptf then
+    known(session, s.returns)
+  end
   local row = {
     sc,
     s.name,
@@ -954,7 +970,7 @@ function entry_of(session, r)
     local st = session.routine_frames
     return st[#st][k] -- the innermost frame's
   end)
-  if entry.procedure then
+  if entry.procedure or s.ptf then
     return entry -- its statements are planned as they run (M.run)
   end
   local planner = require("flatql.planner")
@@ -1418,6 +1434,9 @@ local function run_text(session, st, exec, put)
   local res, prepared
   require("flatql.dynamic").execute(session, st, null_param, function(x, param, plans, into, groups)
     prepared = x
+    if session.in_ptf then
+      require("flatql.sqlptf").reads_only(x.kind)
+    end
     if not IN_PROCEDURE[x.kind] and not SCHEMA_STATEMENTS[x.kind] then
       E.raise("ERROR", "%s is not allowed in a procedure's body", assigning(x))
     elseif not st.into and not into and (x.kind == "select" or x.returning or x.outputs) then
@@ -1552,8 +1571,11 @@ function M.run(session, s, param, exec)
     session.dbs:need_database(s.schema)
   end
   -- (home: of the trigger with the CALL)
-  local r, node =
-    M.choose(planner.context(session, nil, param), s, s.home, "procedure", planner.compile)
+  local r, node = s.designated, s -- (a component procedure: sqlptf.lua)
+  if not r then
+    r, node =
+      M.choose(planner.context(session, nil, param), s, s.home, "procedure", planner.compile)
+  end
   if not r then
     E.raise("ERROR", "procedure %s does not exist", s.name)
   end
@@ -1610,6 +1632,9 @@ function M.run(session, s, param, exec)
   local savepoints = M.savepoints.enter(session, new_level, block)
   local function run(x)
     session.runs = {} -- a run of its own (planner rows_of), as a trigger's statement
+    if session.in_ptf then
+      require("flatql.sqlptf").reads_only(x.kind)
+    end
     if x.kind == "get_diagnostics" then
       diagnostics.get(session, x, entry.name, locals, vals)
       last = nil

@@ -337,6 +337,7 @@ rows are made again for each row of the tables its arguments read.
 
 ### Polymorphic table functions
 
+([In SQL](sql.md#table-functions-with-component-procedures) one is made of procedures.)
 A table-valued function becomes
 [polymorphic](sql.md#polymorphic-table-functions) when one of its `params` is a table, or its
 `columns` a function:

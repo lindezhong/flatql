@@ -483,8 +483,9 @@ SELECT date('2026-01-01', '+' || value || ' days') FROM generate_series(0, 6);
 
 A function in FROM may take a whole table for an argument, and the columns it gives may depend on
 that table (the standard's B200, SQL:2016). Extensions have such functions
-([how to write one](extensions.md#polymorphic-table-functions)); PostgreSQL and SQLite have none.
-`unpivot` is the one shown there, `joined` one that joins two tables:
+([how to write one](extensions.md#polymorphic-table-functions)), and
+[`CREATE FUNCTION`](#table-functions-with-component-procedures) makes them; PostgreSQL and SQLite
+have none. `unpivot` is the one shown there, `joined` one that joins two tables:
 
 ```sql
 SELECT o.id, u.field, u.value
@@ -4169,6 +4170,8 @@ SELECT c.name, o.id FROM customers AS c, orders_of(c.id) AS o;   -- PostgreSQL's
 - The arguments may use the tables before it in the `FROM`, as a `LATERAL` query does;
   `WITH ORDINALITY` numbers the rows. In an expression it is an error (`f returns a table: use
   it in FROM`), and a function of one value is one in a `FROM`.
+- One whose parameters are tables has [component
+  procedures](#table-functions-with-component-procedures) for a body.
 - With `RETURNS NULL ON NULL INPUT` and a `NULL` argument there are no rows. One that calls
   itself ends by a condition on its parameters in `WHERE`: when a term of `WHERE` that reads no
   table fails, the function is not called.
@@ -4291,6 +4294,96 @@ CREATE PROCEDURE ship_until (budget real, OUT shipped integer)
   is the last statement.
 - Nothing stops a loop whose condition stays true. Not taken: `LOOP`, `REPEAT`, `FOR`, `CASE` as a
   statement, `LEAVE`, `ITERATE`, labels, handlers.
+
+### Table functions with component procedures
+
+A [polymorphic table function](#polymorphic-table-functions) made in SQL (the standard's B200 to
+B209, SQL:2016) has no body of its own: it names the procedures that do its work.
+
+```sql
+CREATE PROCEDURE top_n_rows (t_row text, t_partition text, t_order text, t_cursor text,
+                             n integer, result text, INOUT status char(5))
+  BEGIN ATOMIC
+    DECLARE got, k integer DEFAULT 0;
+    DECLARE mark integer;
+    GET DESCRIPTOR PTF t_row mark = COUNT;            -- the last item is the row's mark
+    FETCH FROM PTF t_cursor INTO DESCRIPTOR PTF t_row;
+    GET DIAGNOSTICS got = ROW_COUNT;
+    WHILE got = 1 AND k < n DO
+      COPY PTF t_row VALUE mark (DATA) TO PTF result VALUE 1;
+      PIPE ROW PTF result;
+      SET k = k + 1;
+      FETCH FROM PTF t_cursor INTO DESCRIPTOR PTF t_row;
+      GET DIAGNOSTICS got = ROW_COUNT;
+    END WHILE;
+  END;
+CREATE FUNCTION top_n (t TABLE PASS THROUGH WITH SET SEMANTICS PRUNE ON EMPTY,
+                       n integer DEFAULT 1)
+  RETURNS ONLY PASS THROUGH
+  FULFILL WITH PROCEDURE top_n_rows;
+
+SELECT o.* FROM TABLE (top_n(TABLE (orders) AS o PARTITION BY customer_id ORDER BY due DESC, 2));
+```
+
+```sql
+CREATE [OR REPLACE] FUNCTION name (parameter [, ...])
+  RETURNS {TABLE [(column type [, ...])] | ONLY PASS THROUGH}
+  [characteristic ...]
+  [PRIVATE [DATA] (name type [DEFAULT value] [, ...])]
+  [DESCRIBE WITH procedure] [START WITH procedure]
+  FULFILL WITH procedure [FINISH WITH procedure]
+parameter:  name TABLE [[NO] PASS THROUGH] [WITH ROW SEMANTICS
+                                          | WITH SET SEMANTICS [{PRUNE | KEEP} ON EMPTY]]
+          | name DESCRIPTOR [DEFAULT {DESCRIPTOR (...) | NULL}]
+          | name type [DEFAULT value]
+procedure:  PROCEDURE name [(types)] | SPECIFIC PROCEDURE name
+```
+
+- **`FULFILL`** runs once for each partition, or each combination of several tables' partitions; it
+  reads the rows and gives the function's. `START` runs before it and `FINISH` after it, each time.
+- **`DESCRIBE`** runs once, when the query is planned, and says what columns the function has: one
+  that `RETURNS TABLE` without a list needs it. (It may read tables, but a plan is kept until a
+  definition changes.) `RETURNS ONLY PASS THROUGH` is for a function without columns of its own.
+- **`PRIVATE DATA`** are variables the procedures share. Each run for a partition starts with what
+  `DESCRIBE` left in them, or their defaults.
+- Without a clause a table has set semantics and `KEEP ON EMPTY`, and is not passed through. `ON
+  EMPTY` may be written `WHEN EMPTY`, as in a call. One table at most has row semantics.
+- The function shares its name with no other routine: such functions are not overloaded. It is made
+  after its procedures, which are looked for in its own database.
+
+**The procedures' parameters** are flatql's own: their lists were not compared with the text of the
+standard, which has more of them (B208 is partial). In this order:
+
+| Parameters | `DESCRIBE` | `START` | `FULFILL` | `FINISH` |
+|---|---|---|---|---|
+| each item of `PRIVATE DATA`, `INOUT` | yes | yes | yes | yes |
+| each parameter of the function: a value | the value, `NULL` when it is no constant | the value | the value | the value |
+| ... a `DESCRIPTOR`: the name of its area, or `NULL` | yes | yes | yes | yes |
+| ... a `TABLE`: the names of its areas for a row, for `PARTITION BY` and for `ORDER BY` | yes | no | yes, then its cursor's name | no |
+| the name of the area for the result | of the columns; `NULL` when they are declared | no | of a row | no |
+| the status, `INOUT char(5)` | yes | yes | yes | yes |
+
+- A name is a text, and `PTF` before the parameter makes it one of a [descriptor
+  area](#descriptor-areas) or a [cursor](#cursors) (B209): `GET`, `SET` and `INTO DESCRIPTOR PTF
+  t_row`, `FETCH FROM PTF t_cursor INTO ...`. They are there while the procedure runs.
+- The areas have the name, the type and so on of each column, as `DESCRIBE ... WITH NESTING` gives
+  them. The area for `ORDER BY` has a `SORT_DIRECTION` too, 1 or -1 for `DESC`, and a
+  `NULL_ORDERING`, 1 for `NULLS FIRST` or -1.
+- `COPY PTF a TO PTF b` copies an area, `COPY PTF a VALUE i (NAME, TYPE) TO PTF b VALUE j` the name,
+  the type or both of an item, and `(DATA)` its value. The first may be an area of `ALLOCATE
+  DESCRIPTOR`. `SET DESCRIPTOR PTF b VALUE j NAME = 'total'` names a column: only a PTF area's.
+- `DESCRIBE` puts `NAME`, `TYPE`, ... of each column into the area for the result, and `COUNT` last.
+- `FULFILL` puts values into its area, and `PIPE ROW PTF result` gives them as a row of the
+  function. The items are `NULL` at first, and keep their values from one row to the next.
+- A row of a table that is **passed through** has one more item, a mark: its number in the
+  partition. The area for the result has an item for the mark of each such table, after the
+  function's own columns; the columns of the row marked go with the row piped, or `NULL`s when
+  there is none.
+- `status` is `'00000'` before each procedure. One it leaves in another class than `00`, `01` and
+  `02` is an error with that `SQLSTATE`.
+- A query changes nothing, nor do the procedures: a write, a savepoint or a schema statement is
+  refused by `CREATE FUNCTION`, or when it runs (`2F002`), in dynamic SQL and in a procedure they
+  call.
 
 ### Overloading
 
@@ -4691,6 +4784,8 @@ DEALLOCATE DESCRIPTOR o;
   whatever theirs: `TYPE` puts its defaults into the others (`LENGTH` 1, `SCALE` 0), and `DATA` is
   last. It goes when another is set later. A value that is none of the type is an error
   (`22005`).
+- `COPY` and names after `PTF` are for the areas of [component
+  procedures](#table-functions-with-component-procedures).
 - `USING DESCRIPTOR` of `EXECUTE` and `OPEN` takes the values of the first `COUNT` items, and `INTO
   DESCRIPTOR` of `EXECUTE` and `FETCH` puts one row (`21000` for more) into them, cast to the types
   they have: so `DESCRIBE` comes first, and a `SET` of `TYPE` converts. Without a row they stay.

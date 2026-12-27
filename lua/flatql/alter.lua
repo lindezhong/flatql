@@ -208,9 +208,8 @@ end
 local DYNAMIC = {}
 for w in
   ([[prepare execute execute_immediate deallocate open_cursor fetch close_cursor allocate_cursor
-  allocate_descriptor deallocate_descriptor get_descriptor set_descriptor describe]]):gmatch(
-    "%S+"
-  )
+  allocate_descriptor deallocate_descriptor get_descriptor set_descriptor describe
+  copy_descriptor pipe_row]]):gmatch("%S+")
 do
   DYNAMIC[w] = true
 end

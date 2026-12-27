@@ -1,0 +1,1013 @@
+# Polymorphic table functions (B200 to B209) made in SQL: CREATE FUNCTION with component procedures,
+# whose parameters are flatql's own (lua/flatql/sqlptf.lua). PostgreSQL and SQLite have none.
+onlyif flatql
+statement ok
+CREATE TABLE emp (name varchar(10), dept integer, pay decimal(6,2))
+
+onlyif flatql
+statement ok
+INSERT INTO emp VALUES ('a',1,10),('b',1,30.5),('c',2,20),('d',2,5),('e',NULL,7),('f',2,NULL)
+
+# rows passed through: COPY of a row's mark (B205), PRUNE, an argument that is left out
+onlyif flatql
+statement ok
+CREATE PROCEDURE top_fulfill (r varchar(30), p varchar(30), o varchar(30), c varchar(30), n integer,
+  res varchar(30), INOUT status char(5))
+BEGIN ATOMIC
+  DECLARE i, got integer DEFAULT 0;
+  DECLARE mark integer;
+  GET DESCRIPTOR PTF r mark = COUNT;
+  FETCH FROM PTF c INTO DESCRIPTOR PTF r;
+  GET DIAGNOSTICS got = ROW_COUNT;
+  WHILE got = 1 AND i < n DO
+    COPY PTF r VALUE mark (DATA) TO PTF res VALUE 1;
+    PIPE ROW PTF res;
+    SET i = i + 1;
+    FETCH FROM PTF c INTO DESCRIPTOR PTF r;
+    GET DIAGNOSTICS got = ROW_COUNT;
+  END WHILE;
+END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION top (t TABLE PASS THROUGH WITH SET SEMANTICS PRUNE ON EMPTY, n integer DEFAULT 1)
+  RETURNS ONLY PASS THROUGH FULFILL WITH PROCEDURE top_fulfill
+
+onlyif flatql
+query
+SELECT * FROM TABLE (top(TABLE (emp) PARTITION BY dept ORDER BY pay DESC, 2))
+----
+'e',NULL,7.00
+'b',1,30.50
+'a',1,10.00
+'c',2,20.00
+'d',2,5.00
+
+onlyif flatql
+query
+SELECT e.name, pay FROM TABLE (top(t => TABLE (emp) AS e PARTITION BY dept ORDER BY pay DESC NULLS LAST)) ORDER BY name
+----
+'b',30.50
+'c',20.00
+'e',7.00
+
+onlyif flatql
+query
+SELECT * FROM top(TABLE (SELECT * FROM emp WHERE false), 3)
+----
+
+onlyif flatql
+query
+SELECT * FROM (VALUES (1), (2)) AS v (n), TABLE (top(TABLE (emp) AS e ORDER BY name, v.n)) ORDER BY n, name
+----
+1,'a',1,10.00
+2,'a',1,10.00
+2,'b',1,30.50
+
+onlyif flatql
+query
+SELECT e.name FROM TABLE (top(TABLE (top(TABLE (emp) ORDER BY pay NULLS LAST, 3)) AS e ORDER BY pay DESC))
+----
+'a'
+
+# the same function in Lua gives the same rows
+onlyif flatql
+statement ok
+CREATE EXTENSION ptfkit
+
+onlyif flatql
+query
+SELECT * FROM TABLE (top_rows(TABLE (emp) PARTITION BY dept ORDER BY pay, 2)) EXCEPT ALL SELECT * FROM TABLE (top(TABLE (emp) PARTITION BY dept ORDER BY pay, 2))
+----
+
+onlyif flatql
+query
+SELECT * FROM TABLE (top(TABLE (emp) PARTITION BY dept ORDER BY pay, 2)) EXCEPT ALL SELECT * FROM TABLE (top_rows(TABLE (emp) PARTITION BY dept ORDER BY pay, 2))
+----
+
+# columns that DESCRIBE gives, from the table's and a descriptor's (B206); private data goes from it on
+onlyif flatql
+statement ok
+CREATE PROCEDURE melt_describe (INOUT given integer, r varchar(30), p varchar(30), o varchar(30),
+  cols varchar(30), res varchar(30), INOUT status char(5))
+BEGIN ATOMIC
+  DECLARE i integer DEFAULT 1;
+  GET DESCRIPTOR PTF cols given = COUNT;
+  IF given = 0 THEN
+    SET status = '22023';
+  END IF;
+  SET DESCRIPTOR PTF res VALUE 1 NAME = 'title', TYPE = 12, LENGTH = 20;
+  COPY PTF r VALUE 2 (TYPE) TO PTF res VALUE 2;
+  SET DESCRIPTOR PTF res VALUE 2 NAME = 'value';
+  SET DESCRIPTOR PTF res COUNT = 2;
+END
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE melt_fulfill (INOUT given integer, r varchar(30), p varchar(30), o varchar(30),
+  c varchar(30), cols varchar(30), res varchar(30), INOUT status char(5))
+BEGIN ATOMIC
+  DECLARE i, k, got, width integer DEFAULT 0;
+  DECLARE want, has varchar(20);
+  GET DESCRIPTOR PTF r width = COUNT;
+  FETCH FROM PTF c INTO DESCRIPTOR PTF r;
+  GET DIAGNOSTICS got = ROW_COUNT;
+  WHILE got = 1 DO
+    SET i = 1;
+    WHILE i <= given DO
+      GET DESCRIPTOR PTF cols VALUE i want = NAME;
+      SET k = 1;
+      WHILE k <= width DO
+        GET DESCRIPTOR PTF r VALUE k has = NAME;
+        IF has = want THEN
+          SET DESCRIPTOR PTF res VALUE 1 DATA = has;
+          COPY PTF r VALUE k (DATA) TO PTF res VALUE 2;
+          PIPE ROW PTF res;
+        END IF;
+        SET k = k + 1;
+      END WHILE;
+      SET i = i + 1;
+    END WHILE;
+    FETCH FROM PTF c INTO DESCRIPTOR PTF r;
+    GET DIAGNOSTICS got = ROW_COUNT;
+  END WHILE;
+END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION melt (t TABLE, cols DESCRIPTOR) RETURNS TABLE PRIVATE DATA (given integer)
+  DESCRIBE WITH PROCEDURE melt_describe FULFILL WITH PROCEDURE melt_fulfill
+
+onlyif flatql
+statement ok
+CREATE TABLE m (id integer, a numeric(5,1), b numeric(5,1))
+
+onlyif flatql
+statement ok
+INSERT INTO m VALUES (1, 1.5, 2.5), (2, 3.5, NULL)
+
+onlyif flatql
+query
+SELECT * FROM TABLE (melt(TABLE (m) PARTITION BY id, DESCRIPTOR (b, a)))
+----
+'b',2.5,1
+'a',1.5,1
+'b',NULL,2
+'a',3.5,2
+
+onlyif flatql
+query
+SELECT v.v, id FROM TABLE (melt(cols => DESCRIPTOR (a), t => TABLE (m) PARTITION BY id)) AS v (w, v)
+----
+1.5,1
+3.5,2
+
+onlyif flatql
+statement ok
+CREATE TABLE mm AS SELECT value FROM TABLE (melt(TABLE (m), DESCRIPTOR (a))) WITH NO DATA
+
+onlyif flatql
+query
+SELECT data_type, numeric_precision, numeric_scale FROM information_schema.columns WHERE table_name = 'mm'
+----
+'numeric',NULL,NULL
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (melt(TABLE (m), CAST (NULL AS DESCRIPTOR)))
+----
+invalid SQL descriptor name "NULL"
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (melt(TABLE (m)))
+----
+melt() needs an argument for cols
+
+# START and FINISH, and private data of a processor's own; the columns are declared
+onlyif flatql
+statement ok
+CREATE PROCEDURE sums_start (INOUT total decimal(9,2), INOUT n integer, INOUT status char(5))
+BEGIN ATOMIC
+  SET total = total + 100;
+END
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE sums_fulfill (INOUT total decimal(9,2), INOUT n integer, r varchar(30), p varchar(30),
+  o varchar(30), c varchar(30), res varchar(30), INOUT status char(5))
+BEGIN ATOMIC
+  DECLARE got integer;
+  DECLARE v decimal(6,2);
+  FETCH FROM PTF c INTO v;
+  GET DIAGNOSTICS got = ROW_COUNT;
+  WHILE got = 1 DO
+    SET n = n + 1;
+    SET total = total + coalesce(v, 0);
+    FETCH NEXT FROM PTF c INTO v;
+    GET DIAGNOSTICS got = ROW_COUNT;
+  END WHILE;
+  SET DESCRIPTOR PTF res VALUE 1 DATA = n;
+  SET DESCRIPTOR PTF res VALUE 2 DATA = total;
+  PIPE ROW PTF res;
+  SET DESCRIPTOR PTF res VALUE 2 DATA = NULL;
+  PIPE ROW PTF res;
+END
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE sums_finish (INOUT total decimal(9,2), INOUT n integer, INOUT status char(5))
+BEGIN ATOMIC
+  IF n = 0 THEN
+    SET status = '02000';
+  ELSEIF n > 3 THEN
+    SET status = '22023';
+  END IF;
+END
+
+onlyif flatql
+statement error
+CREATE FUNCTION sums (t TABLE KEEP ON EMPTY) RETURNS TABLE (n integer, total decimal(9,2))
+  FULFILL WITH PROCEDURE sums_fulfill
+----
+near "KEEP": syntax error
+
+onlyif flatql
+statement ok
+CREATE FUNCTION sums (t TABLE WITH SET SEMANTICS KEEP ON EMPTY) RETURNS TABLE (n integer, total decimal(9,2))
+  PRIVATE (total decimal(9,2) DEFAULT 0, n integer DEFAULT 0)
+  START WITH PROCEDURE sums_start FULFILL WITH PROCEDURE sums_fulfill FINISH WITH PROCEDURE sums_finish
+
+onlyif flatql
+query
+SELECT * FROM TABLE (sums(TABLE (SELECT pay FROM emp WHERE dept = 1)))
+----
+2,140.50
+2,NULL
+
+onlyif flatql
+query
+SELECT * FROM TABLE (sums(TABLE (SELECT pay FROM emp WHERE false)))
+----
+0,100.00
+0,NULL
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (sums(TABLE (SELECT pay FROM emp)))
+----
+sums: FINISH procedure sums_finish gave the status 22023
+
+onlyif flatql
+query
+SELECT * FROM TABLE (sums(TABLE (SELECT pay FROM emp WHERE false) PRUNE WHEN EMPTY))
+----
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (sums(TABLE (SELECT pay, name FROM emp)))
+----
+FETCH ... INTO has 1 targets for 2 columns
+
+# two tables: cross products (B201, B207), COPARTITION (B202); a join in the paper's form
+onlyif flatql
+statement ok
+CREATE PROCEDURE join_fulfill (r1 varchar(30), p1 varchar(30), o1 varchar(30), c1 varchar(30),
+  r2 varchar(30), p2 varchar(30), o2 varchar(30), c2 varchar(30), res varchar(30), INOUT status char(5))
+BEGIN ATOMIC
+  DECLARE m1, m2, got integer;
+  DECLARE seen integer ARRAY DEFAULT ARRAY[];
+  DECLARE i integer;
+  GET DESCRIPTOR PTF r1 m1 = COUNT;
+  GET DESCRIPTOR PTF r2 m2 = COUNT;
+  FETCH FROM PTF c2 INTO DESCRIPTOR PTF r2;
+  GET DIAGNOSTICS got = ROW_COUNT;
+  WHILE got = 1 DO
+    SET seen[cardinality(seen) + 1] = cardinality(seen) + 1;
+    FETCH FROM PTF c2 INTO DESCRIPTOR PTF r2;
+    GET DIAGNOSTICS got = ROW_COUNT;
+  END WHILE;
+  FETCH FROM PTF c1 INTO DESCRIPTOR PTF r1;
+  GET DIAGNOSTICS got = ROW_COUNT;
+  WHILE got = 1 DO
+    COPY PTF r1 VALUE m1 (DATA) TO PTF res VALUE 1;
+    SET i = 1;
+    IF cardinality(seen) = 0 THEN
+      SET DESCRIPTOR PTF res VALUE 2 DATA = NULL;
+      PIPE ROW PTF res;
+    END IF;
+    WHILE i <= cardinality(seen) DO
+      SET DESCRIPTOR PTF res VALUE 2 DATA = seen[i];
+      PIPE ROW PTF res;
+      SET i = i + 1;
+    END WHILE;
+    FETCH FROM PTF c1 INTO DESCRIPTOR PTF r1;
+    GET DIAGNOSTICS got = ROW_COUNT;
+  END WHILE;
+END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION udjoin (t1 TABLE PASS THROUGH WITH SET SEMANTICS PRUNE ON EMPTY,
+    t2 TABLE PASS THROUGH WITH SET SEMANTICS KEEP ON EMPTY)
+  RETURNS ONLY PASS THROUGH FULFILL WITH PROCEDURE join_fulfill
+
+onlyif flatql
+statement ok
+CREATE TABLE dept (dept integer, title varchar(10))
+
+onlyif flatql
+statement ok
+INSERT INTO dept VALUES (1, 'one'), (2, 'two'), (2, 'zwei'), (4, 'four')
+
+onlyif flatql
+query
+SELECT * FROM TABLE (udjoin(TABLE (emp) AS e PARTITION BY dept ORDER BY name, TABLE (dept) AS d PARTITION BY dept ORDER BY title COPARTITION (e, d)))
+----
+'e',NULL,7.00,NULL,NULL
+'a',1,10.00,1,'one'
+'b',1,30.50,1,'one'
+'c',2,20.00,2,'two'
+'c',2,20.00,2,'zwei'
+'d',2,5.00,2,'two'
+'d',2,5.00,2,'zwei'
+'f',2,NULL,2,'two'
+'f',2,NULL,2,'zwei'
+
+onlyif flatql
+query
+SELECT e.name, d.title FROM emp e LEFT JOIN dept d USING (dept) EXCEPT ALL SELECT e.name, d.title FROM TABLE (udjoin(TABLE (emp) AS e PARTITION BY dept, TABLE (dept) AS d PARTITION BY dept COPARTITION (e, d)))
+----
+
+onlyif flatql
+query
+SELECT count(*) FROM TABLE (udjoin(TABLE (emp) PARTITION BY dept, TABLE (dept) PARTITION BY dept))
+----
+24
+
+# a table of row semantics, and a function without tables that reads a text (the paper's CSVreader)
+onlyif flatql
+statement ok
+CREATE FUNCTION part (s varchar(200), sep varchar(1), n integer) RETURNS varchar(200)
+  RETURN CASE WHEN n = 1 THEN substring(s || sep FROM 1 FOR position(sep IN s || sep) - 1)
+    WHEN position(sep IN s) = 0 THEN ''
+    ELSE part(substring(s FROM position(sep IN s) + 1), sep, n - 1) END
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE csv_describe (INOUT width integer, doc varchar(200), res varchar(30),
+  INOUT status char(5))
+BEGIN ATOMIC
+  DECLARE line varchar(200) DEFAULT part(doc, ';', 1);
+  SET width = 0;
+  WHILE part(line, ',', width + 1) <> '' DO
+    SET width = width + 1;
+    SET DESCRIPTOR PTF res VALUE width NAME = part(line, ',', width), TYPE = 12, LENGTH = 20;
+  END WHILE;
+  SET DESCRIPTOR PTF res COUNT = width;
+END
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE csv_fulfill (INOUT width integer, doc varchar(200), res varchar(30),
+  INOUT status char(5))
+BEGIN ATOMIC
+  DECLARE n integer DEFAULT 2;
+  DECLARE i integer;
+  WHILE part(doc, ';', n) <> '' DO
+    SET i = 1;
+    WHILE i <= width DO
+      SET DESCRIPTOR PTF res VALUE i DATA = part(part(doc, ';', n), ',', i);
+      SET i = i + 1;
+    END WHILE;
+    PIPE ROW PTF res;
+    SET n = n + 1;
+  END WHILE;
+END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION csv (doc varchar(200)) RETURNS TABLE PRIVATE DATA (width integer)
+  DESCRIBE WITH PROCEDURE csv_describe (integer, varchar, varchar, char)
+  FULFILL WITH SPECIFIC PROCEDURE csv_fulfill
+
+onlyif flatql
+query
+SELECT * FROM TABLE (csv('id,title;1,one;2,two')) ORDER BY id DESC
+----
+'2','two'
+'1','one'
+
+onlyif flatql
+query
+SELECT title FROM csv(doc => 'id,title;1,one') AS x
+----
+'one'
+
+onlyif flatql
+statement error
+SELECT * FROM (VALUES ('a;1')) AS v (d), TABLE (csv(v.d))
+----
+csv() gives no columns
+
+# what a component procedure sees: names, types, order
+onlyif flatql
+statement ok
+CREATE PROCEDURE look_fulfill (r varchar(30), p varchar(30), o varchar(30), c varchar(30),
+  res varchar(30), INOUT status char(5))
+BEGIN ATOMIC
+  DECLARE n, i, k, t, l, d, u integer DEFAULT 1;
+  DECLARE a, area varchar(20);
+  WHILE k <= 3 DO
+    SET area = CASE k WHEN 1 THEN r WHEN 2 THEN p ELSE o END;
+    GET DESCRIPTOR PTF area n = COUNT;
+    SET i = 1;
+    WHILE i <= n DO
+      GET DESCRIPTOR PTF area VALUE i a = NAME, t = TYPE, l = LENGTH, d = SORT_DIRECTION, u = NULL_ORDERING;
+      SET DESCRIPTOR PTF res VALUE 1 DATA = area;
+      SET DESCRIPTOR PTF res VALUE 2 DATA = a;
+      SET DESCRIPTOR PTF res VALUE 3 DATA = t;
+      SET DESCRIPTOR PTF res VALUE 4 DATA = l;
+      SET DESCRIPTOR PTF res VALUE 5 DATA = d;
+      SET DESCRIPTOR PTF res VALUE 6 DATA = u;
+      PIPE ROW PTF res;
+      SET i = i + 1;
+    END WHILE;
+    SET k = k + 1;
+  END WHILE;
+END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION look (t TABLE) RETURNS TABLE (area varchar(20), name varchar(20), type integer,
+    length integer, direction integer, nulls integer)
+  FULFILL WITH PROCEDURE look_fulfill
+
+onlyif flatql
+query
+SELECT * FROM TABLE (look(TABLE (SELECT name, dept, DATE '2020-01-01' AS d, ARRAY[1] AS x FROM emp LIMIT 1) PARTITION BY dept ORDER BY (d DESC, name)))
+----
+'row_1','name',12,10,NULL,NULL,1
+'row_1','dept',4,NULL,NULL,NULL,1
+'row_1','d',9,10,NULL,NULL,1
+'row_1','x',50,NULL,NULL,NULL,1
+'row_1','element',4,NULL,NULL,NULL,1
+'partition_1','dept',4,NULL,NULL,NULL,1
+'order_1','d',9,10,-1,-1,1
+'order_1','name',12,10,1,1,1
+
+# dynamic SQL of a procedure with the areas
+onlyif flatql
+statement ok
+CREATE PROCEDURE dyn_fulfill (r varchar(30), p varchar(30), o varchar(30), c varchar(30),
+  res varchar(30), INOUT status char(5))
+BEGIN ATOMIC
+  FETCH FROM PTF c INTO DESCRIPTOR PTF r;
+  PREPARE s FROM 'SELECT ? || ''!'', ? + 1';
+  EXECUTE s INTO SQL DESCRIPTOR PTF res USING SQL DESCRIPTOR PTF r;
+  PIPE ROW PTF res;
+END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION dyn (t TABLE) RETURNS TABLE (a varchar(20), b integer) FULFILL WITH PROCEDURE dyn_fulfill
+
+onlyif flatql
+query
+SELECT * FROM TABLE (dyn(TABLE (SELECT name, dept FROM emp) PARTITION BY dept))
+----
+'e!',NULL,NULL
+'a!',2,1
+'c!',3,2
+
+# procedures read and write nothing: a function calls itself, too deep in the end
+onlyif flatql
+statement ok
+CREATE PROCEDURE log_call () BEGIN ATOMIC INSERT INTO m VALUES (9, 9, 9); END
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE w1 (res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET status = '00000'; INSERT INTO m VALUES (9, 9, 9); END
+
+onlyif flatql
+statement error
+CREATE FUNCTION fw1 () RETURNS TABLE (a integer) FULFILL WITH PROCEDURE w1
+----
+w1 cannot FULFILL fw1: INSERT is in it, and a query writes nothing
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE w2 (res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET status = '00000'; IF true THEN SAVEPOINT x; END IF; END
+
+onlyif flatql
+statement error
+CREATE FUNCTION fw2 () RETURNS TABLE (a integer) FULFILL WITH PROCEDURE w2
+----
+w2 cannot FULFILL fw2: SAVEPOINT is in it, and a query writes nothing
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE w3 (res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET status = '00000'; CREATE TABLE zz (a integer); END
+
+onlyif flatql
+statement error
+CREATE FUNCTION fw3 () RETURNS TABLE (a integer) FULFILL WITH PROCEDURE w3
+----
+w3 cannot FULFILL fw3: CREATE TABLE is in it, and a query writes nothing
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE w4 (res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET status = '00000'; CALL log_call(); END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION fw4 () RETURNS TABLE (a integer) FULFILL WITH PROCEDURE w4
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (fw4())
+----
+INSERT cannot be used in a component procedure of a table function
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE w5 (res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET status = '00000'; EXECUTE IMMEDIATE 'DELETE FROM m'; END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION fw5 () RETURNS TABLE (a integer) FULFILL WITH PROCEDURE w5
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (fw5())
+----
+DELETE cannot be used in a component procedure of a table function
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE w6 (res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET status = '00000'; SELECT a FROM FINAL TABLE (INSERT INTO m VALUES (1, 1, 1)); END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION fw6 () RETURNS TABLE (a integer) FULFILL WITH PROCEDURE w6
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (fw6())
+----
+INSERT cannot be used in a component procedure of a table function
+
+onlyif flatql
+query
+SELECT count(*) FROM m
+----
+2
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE deep_1 (res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET status = '00000'; END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION deep () RETURNS TABLE (a integer) FULFILL WITH PROCEDURE deep_1
+
+onlyif flatql
+query
+SELECT * FROM deep()
+----
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE deep_1 (res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET status = (SELECT count(*) FROM deep()); END
+
+onlyif flatql
+statement error
+SELECT * FROM deep()
+----
+stack depth limit exceeded
+
+# statuses
+onlyif flatql
+statement ok
+CREATE PROCEDURE st (s varchar(9), res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET status = s; END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION fst (s varchar(9)) RETURNS TABLE (a integer) FULFILL WITH PROCEDURE st
+
+onlyif flatql
+query
+SELECT * FROM fst('01000')
+----
+
+onlyif flatql
+query
+SELECT * FROM fst('02000')
+----
+
+onlyif flatql
+statement error
+SELECT * FROM fst('22012')
+----
+fst: FULFILL procedure st gave the status 22012
+
+onlyif flatql
+statement error
+SELECT * FROM fst('x')
+----
+fst: st gave the status x    
+
+onlyif flatql
+statement error
+SELECT * FROM fst(NULL)
+----
+fst: st gave the status NULL
+
+# PIPE ROW and marks
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE pp (r varchar(30), p varchar(30), o varchar(30), c varchar(30), res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET DESCRIPTOR PTF res VALUE 2 DATA = 3; PIPE ROW PTF res; END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION fpp (t TABLE PASS THROUGH) RETURNS TABLE (a integer) FULFILL WITH PROCEDURE pp
+
+onlyif flatql
+query
+SELECT * FROM fpp(TABLE (emp) ORDER BY name)
+----
+NULL,'c',2,20.00
+
+onlyif flatql
+statement error
+SELECT * FROM fpp(TABLE (m))
+----
+PIPE ROW: 3 is no mark of a row of t
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE pp (r varchar(30), p varchar(30), o varchar(30), c varchar(30), res varchar(30), INOUT status char(5)) BEGIN ATOMIC PIPE ROW PTF res; END
+
+onlyif flatql
+query
+SELECT * FROM fpp(TABLE (m))
+----
+NULL,NULL,NULL,NULL
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE pp (r varchar(30), p varchar(30), o varchar(30), c varchar(30), res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET DESCRIPTOR PTF res VALUE 1 DATA = 'x'; END
+
+onlyif flatql
+statement error
+SELECT * FROM fpp(TABLE (m))
+----
+error in assignment: DATA is no value of the type of item 1
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE pp (r varchar(30), p varchar(30), o varchar(30), c varchar(30), res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET DESCRIPTOR PTF res COUNT = 1; PIPE ROW PTF res; END
+
+onlyif flatql
+statement error
+SELECT * FROM fpp(TABLE (m))
+----
+PIPE ROW: the area has 1 columns, not 2
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE pp (r varchar(30), p varchar(30), o varchar(30), c varchar(30), res varchar(30), INOUT status char(5)) BEGIN ATOMIC PIPE ROW PTF r; END
+
+onlyif flatql
+statement error
+SELECT * FROM fpp(TABLE (m))
+----
+PIPE ROW: "row_1" is not the area for the rows of FULFILL
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE pp (r varchar(30), p varchar(30), o varchar(30), c varchar(30), res varchar(30), INOUT status char(5)) BEGIN ATOMIC FETCH FROM PTF 'nowhere' INTO DESCRIPTOR PTF r; END
+
+onlyif flatql
+statement error
+SELECT * FROM fpp(TABLE (m))
+----
+cursor "nowhere" does not exist
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE pp (r varchar(30), p varchar(30), o varchar(30), c varchar(30), res varchar(30), INOUT status char(5)) BEGIN ATOMIC FETCH FROM PTF c INTO DESCRIPTOR PTF r; FETCH PRIOR FROM PTF c INTO DESCRIPTOR PTF r; END
+
+onlyif flatql
+statement error
+SELECT * FROM fpp(TABLE (m))
+----
+cursor can only scan forward
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE outside (INOUT a varchar(30)) BEGIN ATOMIC PIPE ROW PTF a; END
+
+onlyif flatql
+statement error
+CALL outside('output_x')
+----
+SQL descriptor area "output_x" does not exist
+
+# DESCRIBE that gives no columns, or bad ones
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE dd (res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET DESCRIPTOR PTF res COUNT = 0; END
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE none (res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET status = '00000'; END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION fdd () RETURNS TABLE DESCRIBE WITH PROCEDURE dd FULFILL WITH PROCEDURE none
+
+onlyif flatql
+statement error
+SELECT * FROM fdd()
+----
+fdd() gives no columns
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE dd (res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET DESCRIPTOR PTF res COUNT = 1; END
+
+onlyif flatql
+statement error
+SELECT * FROM fdd()
+----
+invalid descriptor: item 1 of the descriptor has no valid type
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE dd (res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET DESCRIPTOR PTF res COUNT = 1; SET DESCRIPTOR PTF res VALUE 1 TYPE = 4; END
+
+onlyif flatql
+statement error
+SELECT * FROM fdd()
+----
+fdd: DESCRIBE gave column 1 no name
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE dd (res varchar(30), INOUT status char(5)) BEGIN ATOMIC SET DESCRIPTOR PTF res COUNT = 2; SET DESCRIPTOR PTF res VALUE 1 TYPE = 4, NAME = 'a'; SET DESCRIPTOR PTF res VALUE 2 TYPE = 4, NAME = 'a'; END
+
+onlyif flatql
+statement error
+SELECT * FROM fdd()
+----
+fdd() gives two columns named a
+
+# definitions that are refused
+onlyif flatql
+statement error
+CREATE FUNCTION e1 (t TABLE) RETURNS TABLE (a integer) RETURN TABLE (SELECT 1)
+----
+a polymorphic table function's body is FULFILL WITH PROCEDURE p
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 (t TABLE) RETURNS TABLE FULFILL WITH PROCEDURE none
+----
+a function that RETURNS TABLE without columns needs DESCRIBE WITH
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 (t TABLE) RETURNS ONLY PASS THROUGH FULFILL WITH PROCEDURE pp
+----
+a function that RETURNS ONLY PASS THROUGH has a table that is passed through
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 (t TABLE WITH ROW SEMANTICS, u TABLE WITH ROW SEMANTICS) RETURNS TABLE (a integer) FULFILL WITH PROCEDURE pp
+----
+one table of a function may have row semantics
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 (t TABLE WITH ROW SEMANTICS KEEP ON EMPTY) RETURNS TABLE (a integer) FULFILL WITH PROCEDURE pp
+----
+near "KEEP": syntax error
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 (t TABLE DEFAULT NULL) RETURNS TABLE (a integer) FULFILL WITH PROCEDURE pp
+----
+a table parameter has no default value
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 (TABLE) RETURNS TABLE (a integer) FULFILL WITH PROCEDURE pp
+----
+a parameter of type TABLE has a name
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 (t TABLE, T DESCRIPTOR) RETURNS TABLE (a integer) FULFILL WITH PROCEDURE pp
+----
+parameter name "T" used more than once
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 (integer) RETURNS TABLE (a integer) FULFILL WITH PROCEDURE pp
+----
+a parameter of a polymorphic table function has a name
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 () RETURNS TABLE (a integer) FULFILL WITH PROCEDURE nowhere
+----
+procedure nowhere does not exist
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 () RETURNS TABLE (a integer) FULFILL WITH PROCEDURE pp
+----
+pp cannot FULFILL e1: it has 6 parameters, not 2 (the area of the function's rows, the status)
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 () RETURNS TABLE (a integer) START WITH PROCEDURE none
+----
+incomplete input
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 () RETURNS TABLE (a integer) FINISH WITH PROCEDURE none FULFILL WITH PROCEDURE none
+----
+near "FINISH": syntax error
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 () RETURNS TABLE (a integer) PRIVATE (x TABLE) FULFILL WITH PROCEDURE none
+----
+private data is no table and no descriptor
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 (a integer) RETURNS TABLE (b integer) RETURNS NULL ON NULL INPUT FULFILL WITH PROCEDURE none
+----
+a polymorphic table function cannot be RETURNS NULL ON NULL INPUT
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE e2 (a varchar(30), status char(5)) BEGIN ATOMIC PIPE ROW PTF a; END
+
+onlyif flatql
+statement error
+CREATE FUNCTION e1 () RETURNS TABLE (a integer) FULFILL WITH PROCEDURE e2
+----
+e2 cannot FULFILL e1: its parameter 2 (the status) is IN, not INOUT
+
+onlyif flatql
+statement error
+CREATE FUNCTION top (a integer) RETURNS integer RETURN a
+----
+function top already exists: a polymorphic table function shares its name with no routine
+
+onlyif flatql
+statement error
+CREATE FUNCTION csv (doc varchar(200)) RETURNS TABLE (a integer) FULFILL WITH PROCEDURE none
+----
+function csv already exists: a polymorphic table function shares its name with no routine
+
+onlyif flatql
+statement error
+CREATE PROCEDURE e3 (t TABLE) BEGIN ATOMIC SELECT 1; END
+----
+a table is a parameter of a function only
+
+onlyif flatql
+statement error
+SELECT top(1)
+----
+top returns a table: use it in FROM
+
+onlyif flatql
+statement error
+ALLOCATE DESCRIPTOR PTF 'x'
+----
+near "'x'": syntax error
+
+onlyif flatql
+statement error
+COPY PTF 'x' TO y
+----
+COPY copies a descriptor area to a PTF one: TO PTF name
+
+onlyif flatql
+statement error
+COPY PTF 'x' VALUE 1 (NAME, DATA) TO PTF 'y' VALUE 1
+----
+near "DATA": syntax error
+
+onlyif flatql
+statement error
+COPY PTF 'x' TO PTF 'y'
+----
+SQL descriptor area "x" does not exist
+
+onlyif flatql
+statement error
+PIPE ROW x
+----
+near "x": syntax error
+
+onlyif flatql
+statement error
+SET DESCRIPTOR x VALUE 1 NAME = 'a'
+----
+near "NAME": syntax error
+
+# descriptors named ptf are what they were; COPY from an area of one's own
+onlyif flatql
+statement ok
+ALLOCATE DESCRIPTOR ptf WITH MAX 2
+
+onlyif flatql
+statement ok
+SET DESCRIPTOR ptf VALUE 1 TYPE = 4, DATA = 5
+
+onlyif flatql
+statement ok
+SET DESCRIPTOR ptf COUNT = 1
+
+onlyif flatql
+statement ok
+DEALLOCATE DESCRIPTOR ptf
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE own_f (res varchar(30), INOUT status char(5))
+BEGIN ATOMIC
+  DECLARE a varchar(9);
+  ALLOCATE DESCRIPTOR d;
+  PREPARE s FROM 'SELECT 7 AS a, CAST (''z'' AS varchar(5)) AS b';
+  DESCRIBE s USING DESCRIPTOR d;
+  EXECUTE s INTO DESCRIPTOR d;
+  COPY d TO PTF res;
+  PIPE ROW PTF res;
+  COPY d VALUE 2 (DATA) TO PTF res VALUE 1;
+END
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE own_g (res varchar(30), INOUT status char(5))
+BEGIN ATOMIC
+  ALLOCATE DESCRIPTOR d WITH MAX 1;
+  SET DESCRIPTOR d VALUE 1 TYPE = 4, DATA = 5;
+  SET DESCRIPTOR d COUNT = 1;
+  COPY d VALUE 1 (DATA) TO PTF res VALUE 1;
+  PIPE ROW PTF res;
+  SET DESCRIPTOR d VALUE 1 INDICATOR = -1;
+  COPY d VALUE 1 (DATA) TO PTF res VALUE 1;
+  PIPE ROW PTF res;
+  COPY d VALUE 1 (NAME, TYPE) TO PTF res VALUE 1;
+END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION own2 () RETURNS TABLE (a integer) FULFILL WITH PROCEDURE own_g
+
+onlyif flatql
+query
+SELECT * FROM own2()
+----
+5
+NULL
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE own_g (res varchar(30), INOUT status char(5))
+BEGIN ATOMIC
+  ALLOCATE DESCRIPTOR d WITH MAX 1;
+  SET DESCRIPTOR d VALUE 1 TYPE = 4, DATA = 5;
+  SET DESCRIPTOR d COUNT = 1;
+  COPY d VALUE 1 (DATA) TO PTF res VALUE 1;
+  PIPE ROW PTF res;
+  SET DESCRIPTOR d VALUE 1 INDICATOR = -1;
+  COPY d VALUE 1 (DATA) TO PTF res VALUE 1;
+  PIPE ROW PTF res;
+  COPY d VALUE 2 (DATA) TO PTF res VALUE 1;
+END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION own () RETURNS TABLE (a integer, b varchar(5)) FULFILL WITH PROCEDURE own_f
+
+onlyif flatql
+statement error
+SELECT * FROM own()
+----
+error in assignment: DATA is no value of the type of item 1
+
+onlyif flatql
+statement error
+SELECT * FROM own2()
+----
+invalid descriptor index 2: the area has 1 items

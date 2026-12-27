@@ -647,7 +647,24 @@ function M.fetch(session, s, param)
   if c.prepared then
     groups = c.prepared.transforms or false
   end
-  return { names = c.names, rows = out, last = c.last, transforms = groups }
+  return { names = c.names, rows = out, last = c.last, transforms = groups, source = c.source }
+end
+
+---A cursor for a component procedure of a polymorphic table function (sqlptf.lua), named PTF name:
+---over rows that are there, to FETCH the next of.
+---@param session table
+---@param name string
+---@param names string[]
+---@param last table[] as a plan's
+---@param rows table[]
+---@param source any what a descriptor area of the same columns has too (descriptor.lua into)
+---@return string key among a body's cursors
+---@return table cursor
+function M.over(session, name, names, last, rows, source)
+  local c = { name = extended("ptf", name), names = names, last = last, rows = rows }
+  c.source, c.no_scroll, c.savepoints = source, true, #session.savepoints
+  c.cur, c.pos, c.at_start, c.at_end = 0, 0, true, false
+  return c.name, c
 end
 
 -- A received cursor has the next result set of its sequence.

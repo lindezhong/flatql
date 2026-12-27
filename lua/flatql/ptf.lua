@@ -424,12 +424,17 @@ function M.def(cx, f, d, outer, planner)
   realm.table_check(d, ctx, told)
   for k, p in ipairs(params) do
     local a = given[k]
+    if d.made then -- by CREATE FUNCTION (sqlptf.lua)
+      a = d.made(k, a)
+      given[k] = a
+    end
     if p.table then
       if not a then
         E.raise("ERROR", "%s() needs a table for %s", f.name, p.name)
       end
       inputs[k] = table_input(cx, f, p, table_node(f, p, a), outer, planner)
       args[k] = described(inputs[k])
+      args[k].input = d.made and inputs[k] or nil
     elseif p.descriptor and (a or p.default ~= nil) then
       local list = a and descriptor(f, p, a) or p.default
       descriptors[k] = list
@@ -534,6 +539,7 @@ function M.def(cx, f, d, outer, planner)
           local x = inputs[k]
           if x then
             now[k] = described(x)
+            now[k].input = d.made and x or nil
             now[k].rows = {}
             for i, r in ipairs(parts[k].rows) do
               local c = copy(r, #x.names)

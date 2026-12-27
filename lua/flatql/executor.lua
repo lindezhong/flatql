@@ -5515,7 +5515,7 @@ trigger.exec = function(session, st)
   elseif k == "merge" then
     counted(session, run_merge(session, st, no_param).changes)
   elseif k == "call" then
-    require("flatql.routine").run(session, st, no_param, function(x, param, cache)
+    return require("flatql.routine").run(session, st, no_param, function(x, param, cache)
       -- The procedure sees none of the trigger's NEW and OLD, nor its transition tables.
       local tr, ctes = session.trigger, session.ctes
       session.trigger, session.ctes = nil, nil
@@ -5645,6 +5645,8 @@ local DESCRIPTORS = {
   get_descriptor = true,
   set_descriptor = true,
   describe = true,
+  copy_descriptor = true,
+  pipe_row = true,
 }
 
 function dispatch(session, s, param, cache, autocommit)

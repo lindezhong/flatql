@@ -586,3 +586,878 @@ query
 get descriptor 'd' value 1 t = type, o = nullable, u = unnamed
 ----
 4,1,1
+
+feature B200
+# PostgreSQL has no polymorphic table functions: by hand, from the grammar of SQL:2016 (7.6, 10.4,
+# 11.60, 20.6, 20.28). The parameters of the component procedures are flatql's own, not compared
+# with the standard's text (B208)
+skipif postgresql
+statement ok
+create table emp (name varchar(5), dept integer, pay integer)
+
+skipif postgresql
+statement ok
+insert into emp values ('a', 1, 10), ('b', 1, 30), ('c', 2, 20)
+
+skipif postgresql
+statement ok
+create procedure ranks_d (r varchar(30), p varchar(30), o varchar(30), res varchar(30),
+  inout status char(5))
+begin atomic
+  copy ptf r value 1 (name, type) to ptf res value 1;
+  set descriptor ptf res value 2 name = 'place', type = 4;
+  set descriptor ptf res count = 2;
+end
+
+skipif postgresql
+statement ok
+create procedure ranks_f (r varchar(30), p varchar(30), o varchar(30), c varchar(30), res varchar(30),
+  inout status char(5))
+begin atomic
+  declare n, k integer default 0;
+  fetch from ptf c into descriptor ptf r;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    copy ptf r value 1 (data) to ptf res value 1;
+    set descriptor ptf res value 2 data = k;
+    pipe row ptf res;
+    fetch from ptf c into descriptor ptf r;
+    get diagnostics n = row_count;
+  end while;
+end
+
+skipif postgresql
+statement ok
+create function ranks (t table) returns table
+  describe with procedure ranks_d fulfill with procedure ranks_f
+
+# one table argument, partitioned and ordered: a virtual processor for each partition
+skipif postgresql
+query
+select * from table (ranks(table (emp) partition by dept order by pay desc)) order by name
+----
+'a',2,1
+'b',1,1
+'c',1,2
+
+# its columns are the argument's
+skipif postgresql
+query
+select pay, place from table (ranks(t => table (select pay from emp) order by pay)) as x order by place
+----
+10,1
+20,2
+30,3
+
+skipif postgresql
+query
+select x.n, e.dept from table (ranks(table (emp) as e partition by dept order by pay)) as x (n, k) where k = 1 order by dept
+----
+'a',1
+'c',2
+
+# row semantics
+skipif postgresql
+statement ok
+create function numbers (t table with row semantics) returns table
+  describe with procedure ranks_d fulfill with procedure ranks_f
+
+skipif postgresql
+query
+select count(*) from table (numbers(table (emp)))
+----
+3
+
+# 10.4: a table with row semantics is not partitioned
+skipif postgresql
+statement error
+select * from table (numbers(table (emp) partition by dept))
+----
+42000
+
+# 11.60: RETURNS TABLE without columns has a DESCRIBE
+skipif postgresql
+statement error
+create function bad (t table) returns table fulfill with procedure ranks_f
+----
+42601
+
+# the component procedures have private data, arguments, and a status
+skipif postgresql
+statement ok
+create procedure steps_d (inout k integer, r varchar(30), p varchar(30), o varchar(30), n integer,
+  res varchar(30), inout status char(5))
+begin atomic
+  set k = n;
+  set descriptor ptf res value 1 name = 'k', type = 4;
+  set descriptor ptf res count = 1;
+end
+
+skipif postgresql
+statement ok
+create procedure steps_s (inout k integer, n integer, inout status char(5))
+begin atomic
+  set k = k * 10;
+end
+
+skipif postgresql
+statement ok
+create procedure steps_f (inout k integer, r varchar(30), p varchar(30), o varchar(30), c varchar(30),
+  n integer, res varchar(30), inout status char(5))
+begin atomic
+  set k = k + 1;
+  set descriptor ptf res value 1 data = k;
+  pipe row ptf res;
+end
+
+skipif postgresql
+statement ok
+create procedure steps_e (inout k integer, n integer, inout status char(5))
+begin atomic
+  if k > 50 then
+    set status = '22023';
+  end if;
+end
+
+skipif postgresql
+statement ok
+create function steps (t table, n integer) returns table
+  private data (k integer)
+  describe with procedure steps_d start with procedure steps_s
+  fulfill with procedure steps_f finish with procedure steps_e
+
+# the private data goes from DESCRIBE to each processor, and from START to FINISH
+skipif postgresql
+query
+select dept, k from table (steps(table (emp) partition by dept, 3)) order by dept
+----
+1,31
+2,31
+
+# a status of another class than 00, 01 and 02 is an error
+skipif postgresql
+statement error
+select dept, k from table (steps(table (emp) partition by dept, 5)) order by dept
+----
+22023
+
+# they write nothing
+skipif postgresql
+statement ok
+create procedure writes_f (res varchar(30), inout status char(5))
+begin atomic
+  set status = '00000';
+  insert into emp values ('z', 9, 9);
+end
+
+skipif postgresql
+statement error
+create function writes () returns table (a integer) fulfill with procedure writes_f
+----
+42000
+
+skipif postgresql
+statement ok
+create procedure late_f (res varchar(30), inout status char(5))
+begin atomic
+  set status = '00000';
+  execute immediate 'insert into emp values (''z'', 9, 9)';
+end
+
+skipif postgresql
+statement ok
+create function late () returns table (a integer) fulfill with procedure late_f
+
+skipif postgresql
+statement error
+select * from table (late())
+----
+2F002
+
+feature B201
+skipif postgresql
+statement ok
+create table emp (name varchar(5), dept integer, pay integer)
+
+skipif postgresql
+statement ok
+insert into emp values ('a', 1, 10), ('b', 1, 30), ('c', 2, 20)
+
+skipif postgresql
+statement ok
+create table dept (dept integer, title varchar(5))
+
+skipif postgresql
+statement ok
+insert into dept values (1, 'one'), (2, 'two'), (2, 'zwei'), (3, 'three')
+
+skipif postgresql
+statement ok
+create procedure counts_f (r1 varchar(30), p1 varchar(30), o1 varchar(30), c1 varchar(30),
+  r2 varchar(30), p2 varchar(30), o2 varchar(30), c2 varchar(30),
+  res varchar(30), inout status char(5))
+begin atomic
+  declare n, k integer;
+  set k = 0;
+  fetch from ptf c1 into descriptor ptf r1;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c1 into descriptor ptf r1;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 1 data = k;
+  set k = 0;
+  fetch from ptf c2 into descriptor ptf r2;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c2 into descriptor ptf r2;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 2 data = k;
+  pipe row ptf res;
+end
+
+skipif postgresql
+statement ok
+create function counts (t1 table with set semantics keep on empty,
+    t2 table with set semantics keep on empty)
+  returns table (n1 integer, n2 integer) fulfill with procedure counts_f
+
+# two tables, each as a whole
+skipif postgresql
+query
+select * from table (counts(table (emp), table (dept)))
+----
+3,4
+
+skipif postgresql
+query
+select * from table (counts(t2 => table (emp), t1 => table (select * from dept where dept = 2)))
+----
+2,3
+
+# 11.60: at most one of them has row semantics
+skipif postgresql
+statement error
+create function twice (t1 table with row semantics,
+    t2 table with row semantics)
+  returns table (n1 integer, n2 integer) fulfill with procedure counts_f
+----
+42000
+
+feature B202
+skipif postgresql
+statement ok
+create table emp (name varchar(5), dept integer, pay integer)
+
+skipif postgresql
+statement ok
+insert into emp values ('a', 1, 10), ('b', 1, 30), ('c', 2, 20)
+
+skipif postgresql
+statement ok
+create table dept (dept integer, title varchar(5))
+
+skipif postgresql
+statement ok
+insert into dept values (1, 'one'), (2, 'two'), (2, 'zwei'), (3, 'three')
+
+skipif postgresql
+statement ok
+create procedure counts_f (r1 varchar(30), p1 varchar(30), o1 varchar(30), c1 varchar(30),
+  r2 varchar(30), p2 varchar(30), o2 varchar(30), c2 varchar(30),
+  res varchar(30), inout status char(5))
+begin atomic
+  declare n, k integer;
+  set k = 0;
+  fetch from ptf c1 into descriptor ptf r1;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c1 into descriptor ptf r1;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 1 data = k;
+  set k = 0;
+  fetch from ptf c2 into descriptor ptf r2;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c2 into descriptor ptf r2;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 2 data = k;
+  pipe row ptf res;
+end
+
+skipif postgresql
+statement ok
+create function counts (t1 table with set semantics keep on empty,
+    t2 table with set semantics keep on empty)
+  returns table (n1 integer, n2 integer) fulfill with procedure counts_f
+
+# the partitions of the two with the same key together; a key that one has not: none of its rows
+skipif postgresql
+query
+select e.dept, d.dept, n1, n2 from table (counts(
+  table (emp) as e partition by dept, table (dept) as d partition by dept
+  copartition (e, d))) order by d.dept
+----
+1,1,2,1
+2,2,1,2
+NULL,3,0,1
+
+# 10.4: both are partitioned, by as many columns
+skipif postgresql
+statement error
+select * from table (counts(table (emp) as e, table (dept) as d partition by dept copartition (e, d)))
+----
+42000
+
+skipif postgresql
+statement error
+select * from table (counts(table (emp) as e partition by (dept, pay), table (dept) as d partition by dept
+  copartition (e, d)))
+----
+42000
+
+skipif postgresql
+statement error
+select * from table (counts(table (emp) as e partition by dept, table (dept) as d partition by dept
+  copartition (e, x)))
+----
+42000
+
+feature B203
+skipif postgresql
+statement ok
+create table emp (name varchar(5), dept integer, pay integer)
+
+skipif postgresql
+statement ok
+insert into emp values ('a', 1, 10), ('b', 1, 30), ('c', 2, 20)
+
+skipif postgresql
+statement ok
+create table dept (dept integer, title varchar(5))
+
+skipif postgresql
+statement ok
+insert into dept values (1, 'one'), (2, 'two'), (2, 'zwei'), (3, 'three')
+
+skipif postgresql
+statement ok
+create procedure counts_f (r1 varchar(30), p1 varchar(30), o1 varchar(30), c1 varchar(30),
+  r2 varchar(30), p2 varchar(30), o2 varchar(30), c2 varchar(30),
+  r3 varchar(30), p3 varchar(30), o3 varchar(30), c3 varchar(30),
+  r4 varchar(30), p4 varchar(30), o4 varchar(30), c4 varchar(30),
+  res varchar(30), inout status char(5))
+begin atomic
+  declare n, k integer;
+  set k = 0;
+  fetch from ptf c1 into descriptor ptf r1;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c1 into descriptor ptf r1;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 1 data = k;
+  set k = 0;
+  fetch from ptf c2 into descriptor ptf r2;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c2 into descriptor ptf r2;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 2 data = k;
+  set k = 0;
+  fetch from ptf c3 into descriptor ptf r3;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c3 into descriptor ptf r3;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 3 data = k;
+  set k = 0;
+  fetch from ptf c4 into descriptor ptf r4;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c4 into descriptor ptf r4;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 4 data = k;
+  pipe row ptf res;
+end
+
+skipif postgresql
+statement ok
+create function counts (t1 table with set semantics keep on empty,
+    t2 table with set semantics keep on empty,
+    t3 table with set semantics keep on empty,
+    t4 table with set semantics keep on empty)
+  returns table (n1 integer, n2 integer, n3 integer, n4 integer) fulfill with procedure counts_f
+
+# two lists of tables: the combinations of what each gives
+skipif postgresql
+query
+select a.dept, c.dept, n1, n2, n3, n4 from table (counts(
+  table (emp) as a partition by dept, table (dept) as b partition by dept,
+  table (emp) as c partition by dept, table (dept) as d partition by dept
+  copartition (a, b), (c, d))) where b.dept = 2 order by d.dept
+----
+2,1,1,2,2,1
+2,2,1,2,1,2
+2,NULL,1,2,0,1
+
+skipif postgresql
+query
+select count(*) from table (counts(
+  table (emp) as a partition by dept, table (dept) as b partition by dept,
+  table (emp) as c partition by dept, table (dept) as d partition by dept
+  copartition (a, b), (c, d)))
+----
+9
+
+# 10.4: a table is in one list
+skipif postgresql
+statement error
+select * from table (counts(
+  table (emp) as a partition by dept, table (dept) as b partition by dept,
+  table (emp) as c partition by dept, table (dept) as d partition by dept
+  copartition (a, b), (a, d)))
+----
+42000
+
+feature B204
+skipif postgresql
+statement ok
+create table emp (name varchar(5), dept integer, pay integer)
+
+skipif postgresql
+statement ok
+insert into emp values ('a', 1, 10), ('b', 1, 30), ('c', 2, 20)
+
+skipif postgresql
+statement ok
+create table dept (dept integer, title varchar(5))
+
+skipif postgresql
+statement ok
+insert into dept values (1, 'one'), (2, 'two'), (2, 'zwei'), (3, 'three')
+
+skipif postgresql
+statement ok
+create procedure count_f (r varchar(30), p varchar(30), o varchar(30), c varchar(30), res varchar(30),
+  inout status char(5))
+begin atomic
+  declare n, k integer default 0;
+  fetch from ptf c into descriptor ptf r;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c into descriptor ptf r;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 1 data = k;
+  pipe row ptf res;
+end
+
+skipif postgresql
+statement ok
+create function counted (t table with set semantics keep on empty) returns table (n integer)
+  fulfill with procedure count_f
+
+skipif postgresql
+statement ok
+create function pruned (t table with set semantics prune on empty) returns table (n integer)
+  fulfill with procedure count_f
+
+# an empty table: one processor, or none
+skipif postgresql
+query
+select * from table (counted(table (select * from emp where false)))
+----
+0
+
+skipif postgresql
+query
+select * from table (counted(table (select * from emp where false) prune when empty))
+----
+
+skipif postgresql
+query
+select * from table (pruned(table (select * from emp where false)))
+----
+
+skipif postgresql
+query
+select * from table (pruned(table (select * from emp where false) keep when empty))
+----
+0
+
+skipif postgresql
+statement ok
+create procedure counts_f (r1 varchar(30), p1 varchar(30), o1 varchar(30), c1 varchar(30),
+  r2 varchar(30), p2 varchar(30), o2 varchar(30), c2 varchar(30),
+  res varchar(30), inout status char(5))
+begin atomic
+  declare n, k integer;
+  set k = 0;
+  fetch from ptf c1 into descriptor ptf r1;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c1 into descriptor ptf r1;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 1 data = k;
+  set k = 0;
+  fetch from ptf c2 into descriptor ptf r2;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c2 into descriptor ptf r2;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 2 data = k;
+  pipe row ptf res;
+end
+
+skipif postgresql
+statement ok
+create function counts (t1 table with set semantics keep on empty,
+    t2 table with set semantics keep on empty)
+  returns table (n1 integer, n2 integer) fulfill with procedure counts_f
+
+# with COPARTITION: a join's sides
+skipif postgresql
+query
+select d.dept, n1, n2 from table (counts(
+  table (emp) as e partition by dept prune when empty, table (dept) as d partition by dept
+  copartition (e, d))) order by d.dept
+----
+1,2,1
+2,1,2
+
+feature B205
+skipif postgresql
+statement ok
+create table emp (name varchar(5), dept integer, pay integer)
+
+skipif postgresql
+statement ok
+insert into emp values ('a', 1, 10), ('b', 1, 30), ('c', 2, 20)
+
+skipif postgresql
+statement ok
+create procedure pass_f (r varchar(30), p varchar(30), o varchar(30), c varchar(30), res varchar(30),
+  inout status char(5))
+begin atomic
+  declare n, m integer;
+  get descriptor ptf r m = count;
+  fetch from ptf c into descriptor ptf r;
+  get diagnostics n = row_count;
+  while n = 1 do
+    copy ptf r value m (data) to ptf res value 1;
+    pipe row ptf res;
+    fetch from ptf c into descriptor ptf r;
+    get diagnostics n = row_count;
+  end while;
+end
+
+skipif postgresql
+statement ok
+create function pass (t table pass through) returns only pass through fulfill with procedure pass_f
+
+# every column of the argument, by the name of its table
+skipif postgresql
+query
+select * from table (pass(table (emp) order by name)) order by name
+----
+'a',1,10
+'b',1,30
+'c',2,20
+
+skipif postgresql
+query
+select e.name, e.pay from table (pass(table (emp) as e partition by dept)) where e.dept = 1 order by name
+----
+'a',10
+'b',30
+
+skipif postgresql
+statement ok
+create procedure count_f (r varchar(30), p varchar(30), o varchar(30), c varchar(30), res varchar(30),
+  inout status char(5))
+begin atomic
+  declare n, k integer default 0;
+  fetch from ptf c into descriptor ptf r;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c into descriptor ptf r;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 1 data = k;
+  pipe row ptf res;
+end
+
+# no pass through: what it is partitioned by only
+skipif postgresql
+statement ok
+create function counted (t table no pass through) returns table (n integer) fulfill with procedure count_f
+
+skipif postgresql
+query
+select * from table (counted(table (emp) partition by dept)) order by dept
+----
+2,1
+1,2
+
+skipif postgresql
+statement error
+select e.name from table (counted(table (emp) as e partition by dept))
+----
+42703
+
+# 11.60: one table at least is passed through
+skipif postgresql
+statement error
+create function bad (t table) returns only pass through fulfill with procedure pass_f
+----
+42000
+
+feature B206
+skipif postgresql
+statement ok
+create table emp (name varchar(5), dept integer, pay integer)
+
+skipif postgresql
+statement ok
+insert into emp values ('a', 1, 10), ('b', 1, 30), ('c', 2, 20)
+
+skipif postgresql
+statement ok
+create procedure cut_d (r varchar(30), p varchar(30), o varchar(30), cols varchar(30),
+  res varchar(30), inout status char(5))
+begin atomic
+  copy ptf cols to ptf res;
+end
+
+skipif postgresql
+statement ok
+create procedure cut_f (r varchar(30), p varchar(30), o varchar(30), c varchar(30),
+  cols varchar(30), res varchar(30), inout status char(5))
+begin atomic
+  declare n integer;
+  fetch from ptf c into descriptor ptf r;
+  get diagnostics n = row_count;
+  while n = 1 do
+    copy ptf r value 1 (data) to ptf res value 1;
+    pipe row ptf res;
+    fetch from ptf c into descriptor ptf r;
+    get diagnostics n = row_count;
+  end while;
+end
+
+skipif postgresql
+statement ok
+create function cut (t table, cols descriptor) returns table
+  describe with procedure cut_d fulfill with procedure cut_f
+
+skipif postgresql
+query
+select who from table (cut(table (emp), descriptor (who varchar(9)))) order by who
+----
+'a'
+'b'
+'c'
+
+skipif postgresql
+query
+select * from table (cut(cols => descriptor (a varchar(9), b integer), t => table (emp))) order by a
+----
+'a',NULL
+'b',NULL
+'c',NULL
+
+skipif postgresql
+statement ok
+create procedure null_f (cols varchar(30), res varchar(30), inout status char(5))
+begin atomic
+  set descriptor ptf res value 1 data = case when cols is null then 'none' else 'some' end;
+  pipe row ptf res;
+end
+
+skipif postgresql
+statement ok
+create function given (cols descriptor default null) returns table (a varchar(9))
+  fulfill with procedure null_f
+
+# 10.4: CAST (NULL AS DESCRIPTOR), and a default
+skipif postgresql
+query
+select * from table (given(descriptor (x)))
+----
+'some'
+
+skipif postgresql
+query
+select * from table (given(cast(null as descriptor)))
+----
+'none'
+
+skipif postgresql
+query
+select * from table (given())
+----
+'none'
+
+skipif postgresql
+statement error
+select * from table (given(5))
+----
+42000
+
+feature B207
+skipif postgresql
+statement ok
+create table emp (name varchar(5), dept integer, pay integer)
+
+skipif postgresql
+statement ok
+insert into emp values ('a', 1, 10), ('b', 1, 30), ('c', 2, 20)
+
+skipif postgresql
+statement ok
+create table dept (dept integer, title varchar(5))
+
+skipif postgresql
+statement ok
+insert into dept values (1, 'one'), (2, 'two'), (2, 'zwei'), (3, 'three')
+
+skipif postgresql
+statement ok
+create procedure counts_f (r1 varchar(30), p1 varchar(30), o1 varchar(30), c1 varchar(30),
+  r2 varchar(30), p2 varchar(30), o2 varchar(30), c2 varchar(30),
+  res varchar(30), inout status char(5))
+begin atomic
+  declare n, k integer;
+  set k = 0;
+  fetch from ptf c1 into descriptor ptf r1;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c1 into descriptor ptf r1;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 1 data = k;
+  set k = 0;
+  fetch from ptf c2 into descriptor ptf r2;
+  get diagnostics n = row_count;
+  while n = 1 do
+    set k = k + 1;
+    fetch from ptf c2 into descriptor ptf r2;
+    get diagnostics n = row_count;
+  end while;
+  set descriptor ptf res value 2 data = k;
+  pipe row ptf res;
+end
+
+skipif postgresql
+statement ok
+create function counts (t1 table with set semantics keep on empty,
+    t2 table with set semantics keep on empty)
+  returns table (n1 integer, n2 integer) fulfill with procedure counts_f
+
+# each partition of one with each of the other
+skipif postgresql
+query
+select e.dept, d.dept, n1, n2 from table (counts(
+  table (emp) as e partition by dept, table (dept) as d partition by dept)) order by e.dept, d.dept
+----
+1,1,2,1
+1,2,2,2
+1,3,2,1
+2,1,1,1
+2,2,1,2
+2,3,1,1
+
+feature B209
+# PTF and a value: the names of descriptor areas and of a cursor that a procedure is given
+skipif postgresql
+statement ok
+create table emp (name varchar(5), dept integer, pay integer)
+
+skipif postgresql
+statement ok
+insert into emp values ('a', 1, 10), ('b', 1, 30), ('c', 2, 20)
+
+skipif postgresql
+statement ok
+create procedure pass_f (r varchar(30), p varchar(30), o varchar(30), c varchar(30), res varchar(30),
+  inout status char(5))
+begin atomic
+  declare n, m integer;
+  get descriptor ptf r m = count;
+  fetch from ptf c into descriptor ptf r;
+  get diagnostics n = row_count;
+  while n = 1 do
+    copy ptf r value m (data) to ptf res value 1;
+    pipe row ptf res;
+    fetch from ptf c into descriptor ptf r;
+    get diagnostics n = row_count;
+  end while;
+end
+
+skipif postgresql
+statement ok
+create function pass (t table pass through) returns only pass through fulfill with procedure pass_f
+
+skipif postgresql
+query
+select name from table (pass(table (emp))) where dept = 2
+----
+'c'
+
+skipif postgresql
+statement ok
+create procedure names_f (r varchar(30), p varchar(30), o varchar(30), c varchar(30),
+  res varchar(30), inout status char(5))
+begin atomic
+  declare a varchar(9);
+  get descriptor ptf r value 1 a = name;
+  set descriptor ptf res value 1 data = a;
+  pipe row ptf res;
+end
+
+skipif postgresql
+statement ok
+create function names (t table) returns table (a varchar(9)) fulfill with procedure names_f
+
+skipif postgresql
+query
+select * from table (names(table (emp)))
+----
+'name'
+
+# there is none outside
+skipif postgresql
+statement error
+get descriptor ptf 'r' value 1 a = name
+----
+33000
+
+# 20.2: ALLOCATE and DEALLOCATE take no PTF name
+skipif postgresql
+statement error
+allocate descriptor ptf 'd'
+----
+42601

@@ -32,10 +32,34 @@ function M.new(p)
     return peek(k).type == "eof" or is_op(";", k)
   end
 
+  -- Whether PTF and a value are next, not what is named ptf: a parameter's name goes before
+  -- what may follow a name.
+  local function ptf_next()
+    if not is_word("PTF") then
+      return false
+    end
+    local t = peek(1)
+    if t.type == "string" or t.type == "variable" then
+      return true
+    elseif not p.is_name(1) or is_op("=", 2) or is_op(".", 2) and is_op("=", 4) then
+      return false
+    end
+    return not (
+      is_word("VALUE", 1) and not is_kw("TO", 2) and not at_end(2)
+      or is_word("WITHOUT", 1) and is_word("NESTING", 2)
+    )
+  end
+
   -- A name: an identifier, { name }; or [GLOBAL | LOCAL] and a value, an extended name (5.4),
-  -- { value, scope }.
-  local function dynamic_name()
+  -- { value, scope }; or PTF and a value, a name the component procedures of a polymorphic table
+  -- function are given (SQL:2016 5.4), { value, scope = "ptf" }, where one may be (ptf).
+  local function dynamic_name(ptf)
     local x, t = {}, peek()
+    if ptf and ptf_next() then
+      advance(1)
+      x.value, x.scope = p.parse_expr(TIGHT), "ptf"
+      return x
+    end
     if (is_word("GLOBAL") or is_word("LOCAL")) and not at_end(1) then
       local u = peek(1)
       local value = u.type == "id" and not is_word("ATTRIBUTES", 1)
@@ -104,10 +128,10 @@ function M.new(p)
   end
 
   -- The name after [SQL] DESCRIPTOR.
-  local function descriptor_name()
+  local function descriptor_name(ptf)
     p.accept_word("SQL")
     p.expect_word("DESCRIPTOR")
-    return dynamic_name()
+    return dynamic_name(ptf)
   end
 
   -- USING value, ... | USING [SQL] DESCRIPTOR name of EXECUTE and OPEN, into s.
@@ -115,7 +139,7 @@ function M.new(p)
     if not p.accept_kw("USING") then
       return
     elseif descriptor_at(0) then
-      s.using_descriptor = descriptor_name()
+      s.using_descriptor = descriptor_name(true)
       return
     end
     s.using = {}
@@ -163,7 +187,7 @@ function M.new(p)
     else
       if p.accept_kw("INTO") then
         if descriptor_at(0) then
-          s.into_descriptor = descriptor_name()
+          s.into_descriptor = descriptor_name(true)
         else
           s.into = targets()
         end
@@ -186,7 +210,7 @@ function M.new(p)
   -- GET | SET [SQL] DESCRIPTOR name [VALUE n] item, ...: target = ITEM of GET (20.4), ITEM = value
   -- of SET (20.5).
   local function descriptor_items(kind)
-    local s = { kind = kind, name = descriptor_name(), items = {} }
+    local s = { kind = kind, name = descriptor_name(true), items = {} }
     if is_word("VALUE") and not is_op("=", 1) and not is_op(".", 1) then
       advance(1)
       s.number = p.parse_expr(TIGHT)
@@ -196,7 +220,8 @@ function M.new(p)
     local function item()
       local t = peek()
       local word = tostring(t.value):upper()
-      if t.quoted or not is_item(word, s.number ~= nil, set) or set and seen[word] then
+      local ptf = s.name.scope == "ptf"
+      if t.quoted or not is_item(word, s.number ~= nil, set, ptf) or set and seen[word] then
         p.syntax(t)
       end
       advance(1)
@@ -221,6 +246,61 @@ function M.new(p)
     return s
   end
 
+  -- An item's number before "(": a name, not a call of a function.
+  local function item_number()
+    local t = peek()
+    if not p.is_name(0) then
+      return p.parse_expr(TIGHT)
+    end
+    local of, n = p.qualified()
+    return { kind = "column", table = of, name = n, line = t.line, col = t.col }
+  end
+
+  -- COPY name [VALUE n (NAME | TYPE | NAME, TYPE | DATA)] TO PTF name [VALUE n] (SQL:2016 20.6), of
+  -- descriptor areas.
+  local function copy_descriptor()
+    advance(1)
+    local s = { kind = "copy_descriptor", name = dynamic_name(true) }
+    if p.accept_word("VALUE") then
+      s.number, s.items = item_number(), {}
+      p.expect_op("(")
+      repeat
+        local t = peek()
+        local w = p.word()
+        local before = s.items[1]
+        if not (w == "TYPE" and #s.items < 2 and before ~= "TYPE" and before ~= "DATA") then
+          if (w ~= "NAME" and w ~= "DATA") or before then
+            p.syntax(t)
+          end
+        end
+        s.items[#s.items + 1] = w
+      until not p.accept_op(",")
+      p.expect_op(")")
+    end
+    p.expect_kw("TO")
+    local t = peek()
+    s.to = dynamic_name(true)
+    if s.to.scope ~= "ptf" then
+      p.fail_at(t, "SYNTAX", "COPY copies a descriptor area to a PTF one: TO PTF name")
+    end
+    if s.number then
+      p.expect_word("VALUE")
+      s.to_number = item_number()
+    end
+    return s
+  end
+
+  -- PIPE ROW PTF name (SQL:2016 20.28)
+  local function pipe_row()
+    advance(2)
+    local t = peek()
+    local s = { kind = "pipe_row", name = dynamic_name(true) }
+    if s.name.scope ~= "ptf" then
+      p.syntax(t)
+    end
+    return s
+  end
+
   -- DESCRIBE [INPUT | OUTPUT] name | CURSOR name STRUCTURE USING [SQL] DESCRIPTOR name [WITH |
   -- WITHOUT NESTING] (20.9)
   local function describe()
@@ -237,7 +317,7 @@ function M.new(p)
       s.statement = dynamic_name()
     end
     p.expect_kw("USING")
-    s.descriptor = descriptor_name()
+    s.descriptor = descriptor_name(true)
     if p.accept_kw("WITH") then
       p.expect_word("NESTING")
       s.nesting = true
@@ -272,8 +352,8 @@ function M.new(p)
   -- Cursors -----------------------------------------------------------------------------
 
   -- The name of a cursor into s: name, an identifier's; or ext, an extended one (5.4).
-  local function cursor_name(s)
-    local x = dynamic_name()
+  local function cursor_name(s, ptf)
+    local x = dynamic_name(ptf)
     s.name, s.ext = x.name and x.name:lower(), not x.name and x or nil
   end
 
@@ -422,10 +502,10 @@ function M.new(p)
     if not p.accept_kw("FROM") then
       p.accept_kw("IN")
     end
-    cursor_name(s)
+    cursor_name(s, true)
     if not s.move and is_kw("INTO") and descriptor_at(1) then
       advance(1)
-      s.into_descriptor = descriptor_name()
+      s.into_descriptor = descriptor_name(true)
     elseif not s.move and p.accept_kw("INTO") then
       s.into = targets()
     end
@@ -508,6 +588,8 @@ function M.new(p)
     OPEN = open,
     CLOSE = close,
     ALLOCATE = allocate,
+    COPY = copy_descriptor,
+    PIPE = pipe_row,
     DESCRIBE = describe,
     GET = function()
       advance(1)

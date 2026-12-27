@@ -50,19 +50,20 @@ end
 local GIVEN = set_of([[COLLATION_CATALOG COLLATION_NAME COLLATION_SCHEMA KEY_MEMBER NAME NULLABLE
   OCTET_LENGTH PARAMETER_MODE PARAMETER_ORDINAL_POSITION PARAMETER_SPECIFIC_CATALOG
   PARAMETER_SPECIFIC_NAME PARAMETER_SPECIFIC_SCHEMA RETURNED_CARDINALITY RETURNED_LENGTH
-  RETURNED_OCTET_LENGTH UNNAMED USER_DEFINED_TYPE_CODE]])
+  RETURNED_OCTET_LENGTH UNNAMED USER_DEFINED_TYPE_CODE SORT_DIRECTION NULL_ORDERING]])
 
 ---Whether a word is an item (the parser's): of an item descriptor area (VALUE n), else of the
----header; one that SET may put.
+---header; one that SET may put, a NAME into a PTF area too.
 ---@param word string in upper case
 ---@param item boolean
 ---@param set boolean
+---@param ptf boolean?
 ---@return boolean
-function M.is_item(word, item, set)
+function M.is_item(word, item, set, ptf)
   if not item then
     return HEADER[word] ~= nil and (not set or word == "COUNT")
   end
-  return SETTABLE[word] or not set and GIVEN[word] or false
+  return SETTABLE[word] or (not set or ptf and word == "NAME") and GIVEN[word] or false
 end
 
 -- Table 25's codes, and what is flatql's own (below 0); 26's and 27's.
@@ -495,6 +496,21 @@ local function subordinate(area, n)
   return (area.items[n].LEVEL or 0) > 0
 end
 
+-- A value by a CAST to a type; a PTF area keeps what does it, for the next row's.
+local function cast(session, area, v, name)
+  if not area.ptf then
+    return dynamic.cast(session, v, name)
+  end
+  area.casts = area.casts or {}
+  area.casts[name] = area.casts[name] or dynamic.caster(session, name)
+  return area.casts[name](v)
+end
+
+-- Something but a value was put into an area.
+local function changed(area)
+  area.tops, area.source, area.whole = nil, nil, nil
+end
+
 -- A value as an item has it, or nothing when it is none of the item's type (20.1 SR 7).
 local function fitting(session, area, n, v)
   local x = area.items[n]
@@ -521,7 +537,7 @@ local function fitting(session, area, n, v)
   if not fits then
     return nil
   end
-  local ok, out = pcall(dynamic.cast, session, v, name)
+  local ok, out = pcall(cast, session, area, v, name)
   if not ok then
     return nil
   elseif T.is_row(v) then
@@ -694,6 +710,7 @@ end
 local function set(session, s, param)
   local area = find(session, s.name, param)
   if not s.number then
+    changed(area)
     for _, g in ipairs(s.items) do
       area.count = whole(session, g.value, param, "COUNT") or 0
     end
@@ -712,6 +729,9 @@ local function set(session, s, param)
       end
     end
     given[g.item] = { v }
+    if g.item ~= "DATA" and g.item ~= "INDICATOR" then
+      changed(area)
+    end
   end
   for _, name in ipairs(SETTABLE) do
     local v = given[name] and given[name][1]
@@ -721,7 +741,9 @@ local function set(session, s, param)
     if given[name] and name == "LEVEL" then
       set_level(area, x, n, v or 0)
     elseif given[name] and name == "TYPE" then
+      local title = area.ptf and x.NAME
       set_type(x, v)
+      x.NAME = title or nil
     elseif given[name] and name == "DATETIME_INTERVAL_CODE" then
       set_code(x, v or -1)
     elseif given[name] and name == "DATA" then
@@ -733,10 +755,88 @@ local function set(session, s, param)
         E.raise("ERROR", "error in assignment: DATA is no value of the type of item %d", n)
       end
       x.DATA = put
+      if area.ptf and not given.INDICATOR then
+        x.INDICATOR = put == NULL and -1 or 0
+      end
     elseif given[name] then
       x[name] = v ~= NULL and v or nil
     end
   end
+  if given.NAME then -- (a PTF area's: the parser)
+    local v = given.NAME[1]
+    x.NAME, x.UNNAMED = v ~= NULL and v or nil, v == NULL and 1 or 0
+  end
+end
+
+-- COPY (SQL:2016 20.6), to an area of a polymorphic table function's: all of one, or of an item its
+-- NAME, its type (every field but its value), or its DATA.
+local function copy(session, s, param)
+  local from, to = find(session, s.name, param), find(session, s.to, param)
+  if not s.number or s.items[1] ~= "DATA" then
+    changed(to)
+  end
+  if not s.number then
+    if from.count > to.max then
+      E.raise("ERROR", "COPY: the target has %d items, not %d", to.max, from.count)
+    end
+    local items = {}
+    for k = 1, from.count do
+      items[k] = {}
+      for name, v in pairs(from.items[k]) do
+        items[k][name] = v
+      end
+    end
+    for k, x in ipairs(items) do
+      to.items[k] = x
+    end
+    to.count, to.top, to.func, to.code, to.key_type =
+      from.count, from.top, from.func, from.code, from.key_type
+    return
+  end
+  local x, n = item(session, from, s, param)
+  local y, at = item(session, to, { number = s.to_number }, param)
+  if n > from.count then
+    E.raise("ERROR", "COPY: the descriptor has %d items, not %d", from.count, n)
+  end
+  local what = set_of(table.concat(s.items, " "))
+  if what.DATA then
+    if subordinate(from, n) or subordinate(to, at) then
+      E.raise("ERROR", "COPY: the DATA of an item in an array, a multiset or a row")
+    end
+    local null = (x.INDICATOR or 0) < 0 or x.DATA == nil
+    local v = null and NULL or x.DATA ---@type any
+    local type1, type2 = type_of(from, n, from.count), type_of(to, at, to.max)
+    if not type1 or type1 ~= type2 then
+      v = fitting(session, to, at, v)
+    end
+    if v == nil then
+      E.raise("ERROR", "error in assignment: DATA is no value of the type of item %d", at)
+    end
+    y.DATA, y.INDICATOR = v, v == NULL and -1 or 0
+    return
+  end
+  local old = { NAME = y.NAME, UNNAMED = y.UNNAMED }
+  if what.TYPE then
+    for k in pairs(y) do
+      y[k] = nil
+    end
+    for k, v in pairs(x) do
+      y[k] = v
+    end
+    y.DATA, y.INDICATOR, y.NAME, y.UNNAMED = nil, 0, old.NAME, old.UNNAMED
+  end
+  if what.NAME then
+    y.NAME, y.UNNAMED = x.NAME, x.UNNAMED
+  end
+end
+
+-- PIPE ROW (SQL:2016 20.28): the values of the area for a function's rows are one.
+local function pipe_row(session, s, param)
+  local area, _, key = find(session, s.name, param)
+  if not area.pipe then
+    E.raise("ERROR", 'PIPE ROW: "%s" is not the area for the rows of FULFILL', shown(key))
+  end
+  area.pipe()
 end
 
 -- DESCRIBE -----------------------------------------------------------------------------
@@ -781,6 +881,8 @@ local function fill(session, area, cols, nesting, st, key)
   local items = {}
   for i, c in ipairs(cols) do
     local x = {
+      SORT_DIRECTION = c.direction,
+      NULL_ORDERING = c.nulls,
       of = c.of,
       LEVEL = 0,
       NULLABLE = c.nullable and 1 or 0,
@@ -863,8 +965,12 @@ end
 
 -- USING and INTO DESCRIPTOR ---------------------------------------------------------------
 
--- The places of the first COUNT items at LEVEL 0, each with its type.
+-- The places of the first COUNT items at LEVEL 0, each with its type. A PTF area keeps them until
+-- something but a value is put into it (changed).
 local function tops(area, n, message)
+  if area.tops and #area.tops == (n or #area.tops) then
+    return area.tops
+  end
   if area.count < 0 or area.count > area.max then
     E.raise("ERROR", "invalid descriptor count %d: the area has %d items", area.count, area.max)
   end
@@ -880,6 +986,7 @@ local function tops(area, n, message)
   if n and #out ~= n then
     E.raise("ERROR", "%s: the descriptor has %d for %d", message, #out, n)
   end
+  area.tops = area.ptf and out or nil
   return out
 end
 
@@ -936,8 +1043,8 @@ function M.into(session, x, param)
           v = from_sql(v)
         end
       end
-      if v ~= NULL and top.type then
-        v = dynamic.cast(session, v, top.type)
+      if v ~= NULL and top.type and not (area.source and area.source == res.source) then
+        v = cast(session, area, v, top.type)
       end
       got[k] = v
     end
@@ -959,7 +1066,58 @@ function M.into(session, x, param)
   end
 end
 
+-- The areas and the cursor of a polymorphic table function's component procedures ------------
+
+---An area for a component procedure (sqlptf.lua), of columns: { name, m (one of a plan's last) or
+---type (its name), direction?, nulls? }... Its items are made as they are asked for.
+---@param session table
+---@param cols table[]
+---@param home string? the database of the types' names
+---@return table area
+function M.ptf_area(session, cols, home)
+  local area = { max = M.MAX, count = 0, top = 0, ptf = true }
+  area.items = setmetatable({}, {
+    __index = function(t, k)
+      local x = { LEVEL = 0 }
+      t[k] = x
+      return x
+    end,
+  })
+  local list = {}
+  for i, c in ipairs(cols) do
+    list[i] = {
+      of = c.m and describe(session, c.m) or c.type and by_name(session, c.type, home) or {},
+      m = c.m,
+      name = c.name,
+      nullable = true,
+      direction = c.direction,
+      nulls = c.nulls,
+    }
+  end
+  fill(session, area, list, true)
+  area.whole = true
+  M.emptied(area)
+  return area
+end
+
+---The items of a PTF area have no values: NULL, until something is put into them.
+---@param area table
+function M.emptied(area)
+  for i = 1, area.count do
+    area.items[i].DATA, area.items[i].INDICATOR = nil, -1
+  end
+end
+
+---The places of an area's columns: { at (its item), type (as SQL writes it; nil: any), x }...
+---@param area table
+---@return table[]
+function M.columns_of(area)
+  return tops(area, nil, "invalid descriptor")
+end
+
 local RUN = {
+  copy_descriptor = copy,
+  pipe_row = pipe_row,
   allocate_descriptor = allocate,
   deallocate_descriptor = deallocate,
   set_descriptor = set,

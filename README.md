@@ -90,6 +90,7 @@ SQLite lacks) over text files.
 | dynamic SQL: `PREPARE p FROM '...'`, `EXECUTE p USING 1`, `EXECUTE IMMEDIATE`; `DECLARE c CURSOR FOR p`, `OPEN c USING 1`; `DESCRIBE`, descriptor areas; in procedures `EXECUTE p INTO x`; PostgreSQL's `PREPARE p AS` | 0.13.0 |
 | updatable views of joins and of `UNION ALL` | 0.13.0 |
 | row patterns: `FROM t MATCH_RECOGNIZE (PARTITION BY ... ORDER BY ... MEASURES ... PATTERN (a b+ c+) DEFINE ...)`, a row for each match or `ALL ROWS PER MATCH`; `PATTERN` in a window, `m OVER w` | 0.13.0 |
+| [polymorphic table functions](doc/sql.md#polymorphic-table-functions): `FROM TABLE (f(TABLE (t) AS a PARTITION BY x ORDER BY y, DESCRIPTOR (c, d) COPARTITION (a, b)))`, made in Lua or in SQL: `CREATE FUNCTION f (t TABLE PASS THROUGH) RETURNS TABLE DESCRIBE WITH PROCEDURE p FULFILL WITH PROCEDURE q` | 0.13.0 |
 | nested window functions: `sum(x - VALUE_OF(x AT CURRENT_ROW)) OVER w` | 0.13.0 |
 | Assertions (`CREATE ASSERTION`), subqueries in `CHECK`, constraints `NOT ENFORCED` | 0.13.0 |
 | materialized views: `CREATE MATERIALIZED VIEW ... [WITH [NO] DATA]`, `REFRESH` (in the transaction), indexes on them; their rows a data file of the database | 0.12.0 |
