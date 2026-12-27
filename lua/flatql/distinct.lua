@@ -451,6 +451,9 @@ CHECK["call"] = function(e, cx)
   local args = e.args or {}
   local types, any = {}, false
   for k, a in ipairs(args) do
+    if e.std == "tablesample" and k > 3 then
+      break -- (the row's columns, of any type)
+    end
     types[k] = overload.type_of(a, cx)
     if COLLECTIONS[lower(e.name)] then
       types[k] = overload.collection(cx.session, types[k])
