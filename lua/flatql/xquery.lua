@@ -4,9 +4,9 @@
 --
 -- Here: FLWOR expressions (for, let, where, order by), some and every, if, or and and, comparisons,
 -- to, arithmetic, union, intersect, except, instance of, treat, castable, cast, paths with all
--- axes but namespace, predicates, literals, variables, function calls; a prolog of namespace
--- declarations. Not: typeswitch, validate, ordered { }, functions, variables, modules and schemas
--- of one's own, collations but the codepoint one; an error says so.
+-- axes but namespace, predicates, literals, variables, function calls, constructors; a prolog of
+-- namespace declarations. Not: typeswitch, validate, ordered { }, functions, variables, modules
+-- and schemas of one's own, collations but the codepoint one; an error says so.
 --
 -- A node is { op = name, ... }:
 --   literal  item            (an atomic value, xmlatomic.lua)
@@ -21,7 +21,11 @@
 --   instance, treat, castable, cast    a, type (a sequence type, or an atomic one's name), many
 --   if       a, b, c
 --   some, every    bindings { slot, expr, type }, cond
+--   element  name, attrs { { name, [1..n] } }, decls { { prefix, uri } }, [1..n]: contents
+--   attribute, pi    name, [1..n];  text, comment, document    [1..n]
 --   flwor    clauses { { op = "for", slot, at, expr }, { op = "let", ... }, where, order }, result
+-- A constructor's contents are texts and expressions (enclosed: in braces); its name is
+-- { prefix, local name, uri } or an expression.
 -- A test is { kind = "element" | "attribute" | "text" ... | "node", name, uri }: name nil for any,
 -- uri nil for any and false for none.
 local A = require("flatql.xmlatomic")
@@ -98,6 +102,9 @@ function M.parse(text, o)
   local fn_ns = M.FN_NS
   local out = { vars = {}, slots = 0, identity = false, keep_space = false }
   local scope = {}
+  -- While a tag's attributes are read for its namespaces (direct_element), a prefix need not be
+  -- declared.
+  local lenient = false
 
   local function fail(code, what, ...)
     E.raise("ERROR", "invalid XQuery expression: %s (%s)", what:format(...), code)
@@ -217,7 +224,9 @@ function M.parse(text, o)
 
   local function uri_of(prefix, code)
     local uri = ns[prefix]
-    if not uri then
+    if not uri and lenient then
+      return ""
+    elseif not uri then
       fail(code or "XPST0081", 'the namespace prefix "%s" is not declared', prefix)
     end
     return uri
@@ -257,7 +266,6 @@ function M.parse(text, o)
       end)
     )
   end
-  out.references = references
 
   local function string_literal()
     skip()
@@ -328,7 +336,8 @@ function M.parse(text, o)
     return { op = "var", slot = slot }
   end
 
-  local expr, single -- below
+  local expr, single, direct -- below
+  local depth = 0
 
   -- Sequence types ------------------------------------------------------------------------
 
@@ -336,7 +345,9 @@ function M.parse(text, o)
   local function atomic_type(code)
     local prefix, name = qname()
     local uri = prefix and uri_of(prefix) or ns[""]
-    if uri ~= M.XSD_NS or not (A.PARENT[name] or name == "anyAtomicType") then
+    if lenient then
+      return "string"
+    elseif uri ~= M.XSD_NS or not (A.PARENT[name] or name == "anyAtomicType") then
       fail(code, "there is no type %s", (prefix and prefix .. ":" or "") .. name)
     end
     return name
@@ -441,7 +452,9 @@ function M.parse(text, o)
       until not op(",")
       expect(")")
     end
-    if uri == M.XSD_NS then
+    if lenient then
+      return node
+    elseif uri == M.XSD_NS then
       if not A.PARENT[name] or #node ~= 1 then
         fail("XPST0017", "there is no function %s:%s of %d arguments", prefix or "", name, #node)
       elseif name == "QName" then
@@ -457,6 +470,262 @@ function M.parse(text, o)
         unsupported("the function " .. shown .. "()")
       end
       fail("XPST0017", "there is no function %s of %d arguments", shown, #node)
+    end
+    return node
+  end
+
+  -- Constructors --------------------------------------------------------------------------
+
+  -- { expr }, the cursor after "{", into a list of contents; nothing for { }.
+  local function enclosed(list)
+    if not op("}") then
+      list[#list + 1] = { op = "enclosed", a = expr() }
+      expect("}")
+    end
+  end
+
+  -- An attribute's value: texts and enclosed expressions, into list.
+  local function attribute_value(list)
+    skip()
+    local q = sub(text, pos, pos)
+    if q ~= '"' and q ~= "'" then
+      syntax()
+    end
+    pos = pos + 1
+    local parts = {}
+    local function flush()
+      if parts[1] then
+        list[#list + 1], parts = table.concat(parts), {}
+      end
+    end
+    while true do
+      local plain = match(text, "^[^{}&<" .. q .. "]+", pos)
+      if plain then
+        parts[#parts + 1] = plain:gsub("\r\n", " "):gsub("[\t\r\n]", " ")
+        pos = pos + #plain
+      end
+      local two = sub(text, pos, pos + 1)
+      local c = sub(two, 1, 1)
+      if two == q .. q or two == "{{" or two == "}}" then
+        parts[#parts + 1], pos = c, pos + 2
+      elseif c == q then
+        pos = pos + 1
+        flush()
+        return
+      elseif c == "&" then
+        local r = match(text, "^&[^;&<]*;", pos) or "&"
+        parts[#parts + 1], pos = references(r), pos + #r
+      elseif c == "{" then
+        pos = pos + 1
+        flush()
+        enclosed(list)
+      else
+        syntax()
+      end
+    end
+  end
+
+  -- A tag's attributes, the cursor after its name: the namespaces it declares, and the others.
+  local function attributes()
+    local decls, list = {}, {}
+    while find(text, "^[ \t\r\n]+[%a_\128-\255]", pos) do
+      skip()
+      local prefix, name = qname()
+      expect("=")
+      local value = {}
+      attribute_value(value)
+      if prefix == "xmlns" or not prefix and name == "xmlns" then
+        local uri = value[1] or ""
+        if type(uri) ~= "string" or value[2] then
+          fail("XQST0022", "a namespace declaration has an expression")
+        end
+        local key = prefix and name or ""
+        if key == "xmlns" or key == "xml" or uri == names.XML_NS or prefix and uri == "" then
+          fail("XQST0070", 'the namespace prefix "%s" cannot be declared so', key)
+        end
+        for _, d in ipairs(decls) do
+          if d[1] == key then
+            fail("XQST0071", "a namespace is declared twice")
+          end
+        end
+        decls[#decls + 1] = { key, uri }
+      else
+        value.name = { prefix, name }
+        list[#list + 1] = value
+      end
+    end
+    return decls, list
+  end
+
+  -- An element, the cursor after its "<".
+  local function direct_element()
+    local prefix, name = qname()
+    local outer, start = ns, pos
+    if not lenient and find(text, "xmlns", pos, true) then
+      lenient = true
+      local decls = attributes()
+      lenient = false
+      ns, pos = setmetatable({}, { __index = outer }), start
+      for _, d in ipairs(decls) do
+        ns[d[1]] = d[2] ~= "" and d[2] or false
+      end
+    end
+    local node = { op = "element" }
+    node.decls, node.attrs = attributes()
+    node.name = { prefix, name, prefix and uri_of(prefix) or ns[""] or nil }
+    local seen = {}
+    for _, a in ipairs(node.attrs) do
+      a.name[3] = a.name[1] and uri_of(a.name[1]) or nil
+      local key = (a.name[3] or "") .. " " .. a.name[2]
+      if seen[key] and not lenient then
+        fail("XQST0040", "two attributes have the name %s", a.name[2])
+      end
+      seen[key] = true
+    end
+    skip()
+    if op("/>") then
+      ns = outer
+      return node
+    end
+    expect(">")
+    -- texts, with what they were written as: only literal spaces are none (boundary space)
+    local parts, kept = {}, false
+    local function flush()
+      if parts[1] then
+        local s = table.concat(parts)
+        if kept or out.keep_space or find(s, "[^ \t\r\n]") then
+          node[#node + 1] = s
+        end
+      end
+      parts, kept = {}, false
+    end
+    while true do
+      local plain = match(text, "^[^{}&<]+", pos)
+      if plain then
+        parts[#parts + 1] = plain:gsub("\r\n?", "\n")
+        pos = pos + #plain
+      end
+      local two = sub(text, pos, pos + 1)
+      local c = sub(two, 1, 1)
+      if two == "{{" or two == "}}" then
+        parts[#parts + 1], pos = c, pos + 2
+      elseif c == "{" then
+        pos = pos + 1
+        flush()
+        enclosed(node)
+      elseif c == "&" then
+        local r = match(text, "^&[^;&<]*;", pos) or "&"
+        parts[#parts + 1], pos, kept = references(r), pos + #r, true
+      elseif find(text, "^<!%[CDATA%[", pos) then
+        local close = find(text, "]]>", pos, true)
+        if not close then
+          fail("XPST0003", "a CDATA section that has no end")
+        end
+        parts[#parts + 1] = sub(text, pos + 9, close - 1):gsub("\r\n?", "\n")
+        pos, kept = close + 3, true
+      elseif two == "</" then
+        flush()
+        pos = pos + 2
+        local p, n = qname()
+        if p ~= prefix or n ~= name then
+          fail("XQST0118", "the end tag %s is not %s", n, name)
+        end
+        skip()
+        expect(">")
+        ns = outer
+        return node
+      elseif c == "<" then
+        flush()
+        node[#node + 1] = direct()
+      else
+        syntax()
+      end
+    end
+  end
+
+  -- A direct constructor, the cursor at its "<".
+  function direct()
+    depth = depth + 1
+    if depth > 150 then
+      fail("XPST0003", "it is nested too deeply")
+    end
+    local node
+    if sub(text, pos, pos + 3) == "<!--" then
+      local close = find(text, "--", pos + 4, true)
+      if not close or sub(text, close + 2, close + 2) ~= ">" then
+        fail("XPST0003", "a comment that has no end, or -- in it")
+      end
+      node = { op = "comment", (sub(text, pos + 4, close - 1):gsub("\r\n?", "\n")) }
+      pos = close + 3
+    elseif sub(text, pos, pos + 1) == "<?" then
+      pos = pos + 2
+      local name = ncname()
+      local close = find(text, "?>", pos, true)
+      local value = close and match(sub(text, pos, close - 1), "^[ \t\r\n]+(.*)$") or ""
+      if not close or value == "" and pos ~= close and find(sub(text, pos, pos), "[^ \t\r\n]") then
+        fail("XPST0003", "a processing instruction that has no end")
+      end
+      node = { op = "pi", name = { nil, name }, (value:gsub("\r\n?", "\n")) }
+      pos = close + 2
+    else
+      pos = pos + 1
+      node = direct_element()
+    end
+    depth = depth - 1
+    return node
+  end
+
+  -- element name { ... }, element { name } { ... }, text { ... } and the like (XQuery 3.7.3): nil,
+  -- and nothing read, when it is none.
+  local COMPUTED = {
+    element = "element",
+    attribute = "attribute",
+    text = "text",
+    comment = "comment",
+    ["processing-instruction"] = "pi",
+    document = "document",
+  }
+  local function computed()
+    local start = pos
+    local w, after = name_at(pos)
+    local kind = w and COMPUTED[w]
+    if not kind then
+      return nil
+    end
+    pos = after
+    skip()
+    local node = { op = kind }
+    if kind == "element" or kind == "attribute" or kind == "pi" then
+      if op("{") then
+        node.name = expr()
+        expect("}")
+        node.ns, node.default = ns, kind == "element" and ns[""] or nil
+      elseif name_at(pos) then
+        local prefix, name = qname()
+        skip()
+        if sub(text, pos, pos) == "{" then -- (else it is no constructor: element eq 1)
+          node.name =
+            { prefix, name, prefix and uri_of(prefix) or kind == "element" and ns[""] or nil }
+        end
+        if kind == "pi" and prefix then
+          syntax()
+        end
+      end
+      if not node.name then
+        pos = start
+        return nil
+      end
+    end
+    if not op("{") then
+      if node.name then
+        syntax()
+      end
+      pos = start
+      return nil
+    end
+    enclosed(node)
+    if kind == "element" then
+      node.attrs, node.decls = {}, {}
     end
     return node
   end
@@ -481,8 +750,12 @@ function M.parse(text, o)
     elseif c == "." and sub(text, pos, pos + 1) ~= ".." then
       pos = pos + 1
       return { op = "context" }
-    elseif c == "<" then
-      unsupported("a constructor")
+    elseif c == "<" and find(text, "^<[%a_!?\128-\255]", pos) then
+      return direct()
+    end
+    local made = computed()
+    if made then
+      return made
     end
     local start = pos
     if name_at(pos) then
@@ -559,6 +832,7 @@ function M.parse(text, o)
   local function starts_step()
     skip()
     return find(text, "^[%a_\128-\255%*@%.%$%(\"'%d]", pos) ~= nil
+      or find(text, "^<[%a_!?\128-\255]", pos) ~= nil
   end
 
   local function any_node(axis)
@@ -820,7 +1094,6 @@ function M.parse(text, o)
     return node
   end
 
-  local depth = 0
   function single()
     depth = depth + 1
     if depth > 150 then

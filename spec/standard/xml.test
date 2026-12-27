@@ -1590,18 +1590,16 @@ select xmlserialize(content xmlforest(cast(null as integer) as "a", 1 as "b" opt
 ----
 '<b>1</b>','<b>1</b>'
 
-# by hand: 9075-14, 6.14, 6.15; no SQL/XML
+# by hand: 9075-14, 6.14, 6.15
 skipif postgresql
-xfail flatql
 query
 select xmlcast(xmlquery('string(/a/@*)' passing by value xmlelement(name "a", cast(null as integer) option nil on null returning content) returning sequence empty on empty) as varchar(10))
 ----
 'true'
 
 feature X171
-# by hand: 9075-14, 6.14; no SQL/XML
+# by hand: 9075-14, 6.14
 skipif postgresql
-xfail flatql
 query
 select xmlcast(xmlquery('count(/a/@*)' passing by value xmlelement(name "a", xmlcomment('c') option nil on no content returning content) returning sequence empty on empty) as integer), xmlserialize(content xmlelement(name "a", 'b' option nil on no content) as varchar(200))
 ----
@@ -1636,9 +1634,8 @@ select cast(xmlparse(content 'b' preserve whitespace) as xml(document(any)))
 ----
 
 feature X190
-# by hand: 9075-14, 6.1; no SQL/XML
+# by hand: 9075-14, 6.1
 skipif postgresql
-xfail flatql
 query
 select cast(xmlquery('1, 2' returning sequence by value empty on empty) as xml(sequence)) is content, xmlexists('$x[2]' passing by value cast(xmlquery('1, 2' returning sequence by value empty on empty) as xml(sequence)) as "x")
 ----
@@ -1675,9 +1672,8 @@ select cast(xmlparse(document '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSc
 ----
 
 feature X200
-# by hand: 9075-14, 6.18; no SQL/XML
+# by hand: 9075-14, 6.18
 skipif postgresql
-xfail flatql
 query
 select xmlcast(xmlquery('for $i in (3, 1, 2) order by $i return $i * 2' returning content null on empty) as varchar(20))
 ----
@@ -1690,70 +1686,62 @@ select xmlquery('1 +' returning content null on empty)
 ----
 
 feature X201
-# by hand: 9075-14, 6.18; no SQL/XML
+# by hand: 9075-14, 6.18
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlquery('<a>{1 + 1}</a>' returning content null on empty) as varchar(200)), xmlquery('<a>{1 + 1}</a>' returning content null on empty) is document
 ----
 '<a>2</a>',TRUE
 
 feature X202
-# by hand: 9075-14, 6.18; no SQL/XML
+# by hand: 9075-14, 6.18
 skipif postgresql
-xfail flatql
 query
 select xmlcast(xmlquery('1 + 1' returning sequence by value empty on empty) as integer), xmlquery('1 + 1' returning sequence by value empty on empty) is content
 ----
 2,FALSE
 
 feature X203
-# by hand: 9075-14, 6.18; no SQL/XML
+# by hand: 9075-14, 6.18
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlquery('/a/b[2]' passing by value xmlparse(document '<a><b>1</b><b>2</b></a>' preserve whitespace) returning content null on empty) as varchar(200))
 ----
 '<b>2</b>'
 
-# by hand: 9075-14, 6.18; no SQL/XML
+# by hand: 9075-14, 6.18
 skipif postgresql
-xfail flatql
 query
 select xmlquery('/a' passing by value cast(null as xml) returning content null on empty) is null
 ----
 TRUE
 
 feature X204
-# by hand: 9075-14, 6.18; no SQL/XML
+# by hand: 9075-14, 6.18
 skipif postgresql
-xfail flatql
 query
 select xmlcast(xmlquery('$x + $y' passing by value 3 as "x", 4 as "y" returning sequence empty on empty) as integer)
 ----
 7
 
-# by hand: 9075-14, 6.18; no SQL/XML
+# by hand: 9075-14, 6.18
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlquery('$d/a/b[$n]' passing by value xmlparse(document '<a><b>1</b><b>2</b></a>' preserve whitespace) as "d", 2 as "n" returning content null on empty) as varchar(200))
 ----
 '<b>2</b>'
 
 feature X205
-# by hand: 9075-14, 6.18; no SQL/XML
+# by hand: 9075-14, 6.18
 skipif postgresql
-xfail flatql
 query
 select xmlquery('()' returning sequence by value empty on empty) is null
 ----
 FALSE
 
 feature X206
-# by hand: 9075-14, 6.18; no SQL/XML
+# by hand: 9075-14, 6.18
 skipif postgresql
-xfail flatql
 query
 select xmlquery('()' returning content null on empty) is null, xmlquery('1' returning content null on empty) is null
 ----
@@ -1788,17 +1776,15 @@ select x.b from xmltable('/a/b' passing by value xmlparse(document '<a><b>1</b><
 2
 
 feature X222
-# by hand: 9075-14, 11.5; no SQL/XML
+# by hand: 9075-14, 11.5
 skipif postgresql
-xfail flatql
 query
 select xmlcast(xmlquery('$a is $b' passing by ref x as "a", x as "b" returning sequence empty on empty) as varchar(5)) from (values (xmlparse(document '<a>1</a>' preserve whitespace))) as t (x)
 ----
 'true'
 
-# by hand: 9075-14, 11.5; no SQL/XML
+# by hand: 9075-14, 11.5
 skipif postgresql
-xfail flatql
 query
 select xmlcast(xmlquery('$a is $b' passing by value x as "a", x as "b" returning sequence empty on empty) as varchar(5)) from (values (xmlparse(document '<a>1</a>' preserve whitespace))) as t (x)
 ----
@@ -1954,20 +1940,18 @@ skipif postgresql
 statement ok
 create table t (id integer, a xml(sequence))
 
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (1, xmlquery('1, 2' returning sequence by value empty on empty)), (2, null)
 
-# by hand: 9075-14, 12.1; no SQL/XML
+# by hand: 9075-14, 12.1, 6.18 GR 1 b (a NULL variable is the empty sequence)
 skipif postgresql
-xfail flatql
 query
 select id, xmlexists('$x[2]' passing by value a as "x") from t order by id
 ----
 1,TRUE
-2,NULL
+2,FALSE
 
 feature X256
 # by hand: 9075-14, 12.1; no SQL/XML

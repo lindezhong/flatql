@@ -397,7 +397,7 @@ local function passed(v, how, query, o)
       if out == items then
         out = { unpack(items) }
       end
-      out[i] = map.copy(x)
+      out[i] = map.detached(x)
     end
   end
   return out
@@ -435,6 +435,61 @@ M.xmlexists = {
   fn = function(ctx, ...)
     local items = evaluated(ctx, { ... })
     return items and (items[1] and 1 or 0) or NULL
+  end,
+}
+
+-- Items that are in no other node, and are others than the ones given (10.18).
+local function copied(items)
+  local out = {}
+  for i, x in ipairs(items) do
+    out[i] = x.kind == "atomic" and x or map.detached(x)
+  end
+  return out
+end
+
+-- XMLQUERY(query [PASSING ...] RETURNING ... {NULL | EMPTY} ON EMPTY) (6.18)
+M.xmlquery = {
+  name = "xmlquery",
+  nargs = -1,
+  clock = true,
+  trusted = true,
+  affinity = "xml",
+  plan = planned,
+  fn = function(ctx, ...)
+    local o = ctx.opts
+    local items = evaluated(ctx, { ... })
+    if not items or o.null and not items[1] then
+      return NULL
+    elseif not o.sequence then
+      return values.of_tree(values.document(items))
+    end
+    return values.of_items(o.by_ref and items or copied(items))
+  end,
+}
+
+---A value passed BY REF or BY VALUE to a target of type XML.
+---@param v any
+---@param how "ref"|"value"
+---@return any
+function M.passed_by(v, how)
+  if v == NULL then
+    return v
+  elseif not T.is_xml(v) then
+    E.raise("ERROR", "BY REF and BY VALUE are only for a value of type xml")
+  end
+  return how == "ref" and v or values.of_items(copied(values.items(v)))
+end
+
+-- CAST(x AS XML... BY {REF | VALUE}), and a parameter or a result BY VALUE: x, or a copy of it.
+M.xmlpass = {
+  name = "xmlpass",
+  nargs = 1,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  affinity = "xml",
+  fn = function(ctx, x)
+    return M.passed_by(x, ctx.opts.by_ref and "ref" or "value")
   end,
 }
 
@@ -493,6 +548,7 @@ local function cast_plan(e, args, cx)
     xs = xs,
     document = aff == "XML" and base:upper():find("DOCUMENT") ~= nil,
     param = x.param,
+    copy = o.how == "value",
     hex = o.hex,
     sequence = aff == "XML" and base:upper():find("SEQUENCE") ~= nil,
   }
@@ -541,7 +597,9 @@ M.xmlcast = {
   fn = function(ctx, x)
     local o = ctx.opts
     if o.aff == "XML" then
-      if T.is_xml(x) or o.param then
+      if o.copy and T.is_xml(x) then
+        return values.of_items(copied(values.items(x)))
+      elseif T.is_xml(x) or o.param then
         return x
       elseif T.is_collection(x) or T.is_row(x) then
         E.raise("ERROR", "XMLCAST cannot take a value of type %s", T.type_name(x))

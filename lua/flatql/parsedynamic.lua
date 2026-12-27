@@ -137,6 +137,7 @@ function M.new(p)
         x.index, b.accessor = q[1].columns[1].expr, true
         advance(1)
       end
+      x.by = p.mechanism() -- (of an XML value: 9075-14 14.1)
       list[#list + 1] = x
     until not p.accept_op(",")
     return list

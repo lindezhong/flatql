@@ -2299,6 +2299,10 @@ SELECT id FROM orders
 -- 2
 SELECT XMLCAST(XML '<n>12</n>' AS INTEGER) + 1, XMLCAST('a < b' AS XML);
 -- 13 | a &lt; b
+SELECT id, XMLQUERY('for $i in /order/item order by $i return <i p="{$i/@price}">{string($i)}</i>'
+  PASSING BY REF doc RETURNING CONTENT NULL ON EMPTY) FROM orders;
+-- 1 | <i p="8">pot</i><i p="2.50">tea</i>
+-- 2 | <i p="3">jam</i>
 ```
 
 - **`XMLEXISTS('query' [PASSING BY {REF | VALUE} x [AS name], ...])`** is true when an XQuery
@@ -2309,11 +2313,21 @@ SELECT XMLCAST(XML '<n>12</n>' AS INTEGER) + 1, XMLCAST('a < b' AS XML);
   REF` or `BY VALUE` of its own, for XML: `BY VALUE` its nodes are copies, others than those of
   another value (`$a is $b` is false). PostgreSQL ignores the words, and has neither variables nor
   XQuery.
+- **`XMLQUERY('query' [PASSING ...] [RETURNING {CONTENT | SEQUENCE [BY {REF | VALUE}]}] {NULL |
+  EMPTY} ON EMPTY)`** is what the expression gives (6.18, `X200` to `X206`): with `CONTENT`, or
+  without the clause, in a document node, where values such as numbers become texts with spaces
+  between them; with `SEQUENCE` as it is, of the type `XML(SEQUENCE)`. `BY REF` its nodes are those
+  of what was passed, with what they are in: `..` goes up from them. No item is NULL, or with `EMPTY
+  ON EMPTY` a value without any. PostgreSQL has nothing like it.
 - **`XMLCAST(x AS type)`** is a value of XML as one of SQL, or the reverse (6.6, `X025`): the text
   of its nodes read as XML Schema writes the type's values, without the spaces around it. No node is
   NULL, more than one an error, and so is what is no value of the type (`10000`): `1.5` as an
   `INTEGER`. A `TIMESTAMP`, a `TIME` or a `DATE` with an offset is the one in UTC. A `CAST` from
   XML, PostgreSQL's, gives the XML's own text instead, tags and all.
+- **`BY REF`** and **`BY VALUE`** may also follow the type of a `CAST` or an `XMLCAST` to XML, that
+  of a routine's parameter or result (`CREATE FUNCTION f (x XML BY VALUE) RETURNS XML BY REF ...`)
+  and a target of `FETCH ... INTO` (`X221`, `X222`). `BY REF` is what there is without them. A
+  column has copies always.
 
 **The expressions** are a subset of XQuery 1.0, which has XPath 2.0 in it:
 
@@ -2322,9 +2336,10 @@ SELECT XMLCAST(XML '<n>12</n>' AS INTEGER) + 1, XMLCAST('a < b' AS XML);
 | paths | `/a/b`, `//b`, `@x`, `.`, `..`, `*`, `p:*`, `*:b`, all axes but `namespace`, `[predicates]`, the tests `node()`, `text()`, `comment()`, `processing-instruction()`, `element()`, `attribute()`, `document-node()` |
 | operators | `=` `!=` `<` `<=` `>` `>=` (some pair of the items), `eq` `ne` `lt` `le` `gt` `ge` (one value each), `is` `<<` `>>`, `and` `or`, `+` `-` `*` `div` `idiv` `mod`, `to`, `union` `\|` `intersect` `except`, `instance of`, `treat as`, `cast as`, `castable as` |
 | other forms | `for $x at $i in ... let $y := ... where ... order by ... return ...`, `some` and `every ... satisfies`, `if (...) then ... else ...`, sequences `(1, 2)`, comments `(: ... :)` |
+| constructors | `<a b="{1 + 1}">text {//x}</a>`, `<!-- -->`, `<?pi ?>`, `<![CDATA[ ]]>`, `element n { }`, `attribute n { }`, `text { }`, `comment { }`, `processing-instruction n { }`, `document { }` |
 | types | the atomic ones of XML Schema: `xs:integer("1")`, `xs:date`, `xs:dayTimeDuration` ... |
 | functions | those of XPath 2.0: `count` `sum` `avg` `min` `max`, `position` `last`, `string` `data` `number` `name` `local-name`, `contains` `substring` `concat` `string-join` `matches` `replace` `tokenize`, `not` `empty` `exists` `distinct-values` `deep-equal`, `round` `floor`, `year-from-date` `current-date` ... |
-| before it | `declare namespace p = "uri";`, `declare default element namespace "uri";` |
+| before it | `declare namespace p = "uri";`, `declare default element namespace "uri";`, `declare boundary-space preserve;` |
 
 - What XQuery has and is not there is an error that says so: functions and variables of one's own,
   `typeswitch`, `validate`, modules, `doc()` and what else reads a file or an address.

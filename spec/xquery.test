@@ -399,9 +399,6 @@ a:b
 typeswitch (1) default return 2
 => !! XQuery: typeswitch is not supported
 
-<a/>
-=> !! XQuery: a constructor is not supported
-
 xs:QName("a")
 => !! XQuery: xs:QName() is not supported
 
@@ -439,3 +436,113 @@ concat("a", (), 1, true()), concat("a")
 
 1 (: c :) + (: d :) 2
 => integer:3
+
+# constructors
+
+<a/>, <a b="1" c='x{1+1}y'>t{1, 2}{3}u</a>
+=> <a/> | <a b="1" c="x2y">t1 23u</a>
+
+<a>  <b/>  x </a>, <a>{ " " }</a>, <a> &#x20; </a>, <a><![CDATA[ <x> ]]></a>, <a>{{}}</a>
+=> <a><b/>  x </a> | <a> </a> | <a>   </a> | <a> &lt;x&gt; </a> | <a>{}</a>
+
+declare boundary-space preserve; <a> <b/> </a>
+=> <a> <b/> </a>
+
+<p:a xmlns:p="http://p" xmlns="http://d"><b p:c="1"/>{count(//p:note)}</p:a>
+=> <p:a xmlns="http://d"><b p:c="1"/>1</p:a>
+
+<a x="{//p:note}" xmlns:p="http://p"/>, <a x="{(1,2)}{3}" y="a""b{{"/>
+=> <a x="n"/> | <a x="1 23" y="a&quot;b{"/>
+
+<r>{//book[1]/title, //book/@id[. = "b3"]}</r>
+=> !! XQuery error: an attribute after an element's other content (XQTY0024)
+
+<r>{//book/@id[. = "b3"], //book[1]/title}</r>, <r>{//book/@id[. = "b3"]}{//book[2]/note}</r>
+=> <r id="b3"><title>Zeta</title></r> | <r id="b3"/>
+
+<r>{//@id[1]}</r>
+=> !! XQuery error: two attributes with the name id (XQDY0025)
+
+for $b in //book order by $b/title return <t n="{$b/@id}">{$b/title/text()}</t>
+=> <t n="b2">Alpha </t> | <t n="b3">Mid</t> | <t n="b1">Zeta</t>
+
+element x {1, 2, attribute y {3}}
+=> !! XQuery error: an attribute after an element's other content (XQTY0024)
+
+element {concat("a", "b")} {attribute {"c"} {1, 2}, text {"x", "y"}, comment {"z"}, processing-instruction q {"v"}}
+=> <ab c="1 2">x y<!--z--><?q v?></ab>
+
+element x {attribute y {3}, 1, 2}, document {<a/>}, text {()}, text {""}
+=> <x y="3">1 2</x> | <a/> | 
+
+element {"p:a"} {}
+=> !! XQuery error: the namespace prefix "p" is not declared (XQDY0074)
+
+declare namespace p = "http://p"; element p:a {attribute p:b {1}}, element {"p:c"} {}, element {QName("http://q", "q:d")} {}
+=> <p:a p:b="1"/> | <p:c/> | <q:d xmlns:q="http://q"/>
+
+<!-- c -->, <?pi  some thing?>, <?e?>, <a><!--c--><?p x?></a>
+=> <!-- c --> | <?pi some thing?> | <?e?> | <a><!--c--><?p x?></a>
+
+<a>{<b><c/></b>}<d>{<e/>}</d></a>/d/e/ancestor::a/b/c
+=> <c/>
+
+let $a := <a><b/></a> return ($a is $a, $a/b is $a/b, $a is <a/>, <x>{$a}</x>/a is $a)
+=> boolean:true | boolean:true | boolean:false | boolean:false
+
+<a></b>
+=> !! invalid XQuery expression: the end tag b is not a (XQST0118)
+
+<a
+=> !! invalid XQuery expression: it ends too early (XPST0003)
+
+<a b="1" b="2"/>
+=> !! invalid XQuery expression: two attributes have the name b (XQST0040)
+
+<a>{1</a>
+=> !! invalid XQuery expression: syntax error at ">" (XPST0003)
+
+<a b="<"/>
+=> !! invalid XQuery expression: syntax error at "<" (XPST0003)
+
+<a>}</a>
+=> !! invalid XQuery expression: syntax error at "}" (XPST0003)
+
+<a xmlns:xml="u"/>
+=> !! invalid XQuery expression: the namespace prefix "xml" cannot be declared so (XQST0070)
+
+<a xmlns:p="{1}"/>
+=> !! invalid XQuery expression: a namespace declaration has an expression (XQST0022)
+
+comment {"a--b"}
+=> !! XQuery error: a comment cannot have -- in it, nor - at its end (XQDY0072)
+
+attribute xmlns {1}
+=> !! XQuery error: an attribute cannot have the name xmlns (XQDY0044)
+
+document {//@id}
+=> !! XQuery error: an attribute cannot be in a document node (XPTY0004)
+
+element {1} {}
+=> !! XQuery error: an element's name is a string or an xs:QName (XPTY0004)
+
+<a b="  x	y &#10;"/>
+=> <a b="  x y &#10;"/>
+
+element, text, /lib/element/text
+=>
+
+1 < 2, (1)<2, count(<a/>)<2
+=> boolean:true | boolean:true | boolean:true
+
+<x>{//i/..}</x>, <x>{//*:note}</x>
+=> <x><title>Alpha <i>x</i></title></x> | <x><p:note>n</p:note></x>
+
+string(<a>x<b>y</b></a>), data(<a>1</a>) + 1, <a>1</a> = 1, <a/>/.., root(<a><b/></a>/b) instance of element(a)
+=> string:xy | double:2 | boolean:true | boolean:true
+
+<book>{//book[1]/@*}{"x"}</book>, <a>{"a"}{"b"}</a>, <a>{"a", "b"}</a>, <a>{//title[1]/text(), "z"}</a>
+=> <book id="b1" year="1999">x</book> | <a>ab</a> | <a>a b</a> | <a>ZetaAlpha Midz</a>
+
+<a xmlns="http://d"><b xmlns=""/></a>, <a xmlns="http://d">{<b/>}</a>, <a xmlns="http://d">{/lib/book[1]/title}</a>
+=> <a xmlns="http://d"><b xmlns=""/></a> | <a xmlns="http://d"><b/></a> | <a xmlns="http://d"/>

@@ -433,14 +433,14 @@ function M.new(p)
 
   -- An XQuery expression, a literal, and [PASSING BY {REF | VALUE} x [AS name] [BY ...], ...]
   -- (6.18): into args and o, whose passed has a { name, ref } of each; its errors are the
-  -- statement's.
+  -- statement's. The mechanism that is PASSING's.
   local function query(args, o)
     local qt = peek()
     o.query = text()
     o.hex, o.passed = scope[HEX] or nil, {}
-    local vars, item = {}, false
+    local vars, item, default = {}, false, nil
     if accept_word("PASSING") or accept_kw("PASSING") then
-      local default = mechanism()
+      default = mechanism()
       if not default then
         p.nonstd("PASSING without BY REF or BY VALUE")
       end
@@ -481,6 +481,7 @@ function M.new(p)
       end
       p.fail_at(qt, err.code, "%s", err.message)
     end
+    return default or item and "value" or vars[1] and "value"
   end
 
   -- XMLEXISTS(query [PASSING ...]) (8.4)
@@ -488,6 +489,46 @@ function M.new(p)
     local args, o = {}, {}
     query(args, o)
     return node(fname, args, "xmlexists", o, t)
+  end
+
+  -- XMLQUERY(query [PASSING ...] [RETURNING {CONTENT | SEQUENCE [BY {REF | VALUE}]}]
+  -- {NULL | EMPTY} ON EMPTY) (6.18)
+  function parse.xmlquery(fname, t)
+    local args, o = {}, {}
+    local default = query(args, o)
+    local rt = peek()
+    o.sequence = returning()
+    if o.sequence then
+      local how = mechanism() or default
+      if not how then
+        p.fail_at(rt, "SYNTAX", "RETURNING SEQUENCE needs BY REF or BY VALUE")
+      end
+      o.by_ref = how == "ref" or nil
+    end
+    o.null = accept_kw("NULL") or nil
+    if not o.null then
+      expect_word("EMPTY")
+    end
+    expect_kw("ON")
+    expect_word("EMPTY")
+    return node(fname, args, "xmlquery", o, t)
+  end
+
+  ---[BY {REF | VALUE}] of what a type names: a parameter, a result (9075-14 12.8); ty: that of
+  ---type XML, nil: a target, whose type is not known here.
+  function P.mechanism(ty)
+    local t = peek()
+    local how = mechanism()
+    if how and ty and T.affinity(ty) ~= "XML" and require("flatql.overload").builtin(ty) then
+      p.fail_at(t, "ERROR", "BY REF and BY VALUE are only for a value of type xml")
+    end
+    return how
+  end
+
+  ---x of a CAST(x AS type BY {REF | VALUE}) (6.5), the cursor at BY: the value passed so.
+  function P.passed(x, ty, t)
+    local how = P.mechanism(ty) or p.syntax()
+    return node("xmlpass", { x }, "xmlpass", { by_ref = how == "ref" or nil }, t)
   end
 
   -- XMLCAST(x AS type [BY REF | BY VALUE]) (6.6)

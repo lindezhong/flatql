@@ -173,6 +173,7 @@ local JSON_NAMES = {
   xmlforest = "xml",
   xmlparse = "xml",
   xmlpi = "xml",
+  xmlquery = "xml",
   xmlserialize = "xml",
   xmltext = "xml",
 }
@@ -1366,7 +1367,7 @@ function M.parse(sql, file, dynamic)
         expect_kw("AS")
         local t0 = peek()
         local ty = type_name(function()
-          return is_word("FORMAT")
+          return is_word("FORMAT") or is_kw("BY")
         end)
         if not ty then
           syntax(peek())
@@ -1377,6 +1378,8 @@ function M.parse(sql, file, dynamic)
         if accept_word("FORMAT") then -- a datetime template (T839), a literal
           fmt = peek().type == "string" and peek().value or syntax()
           i = i + 1
+        elseif is_kw("BY") then
+          e = later_parsers("xml").passed(e, ty, t)
         end
         expect_op(")")
         local node = { kind = "cast", expr = e, type = ty, tytok = tytok, format = fmt }
@@ -4819,6 +4822,9 @@ function M.parse(sql, file, dynamic)
     if kind == "dynamic" then -- cursors' and dynamic SQL's
       built.dynamic = built.dynamic
         or require("flatql.parsedynamic").new({
+          mechanism = function()
+            return is_kw("BY") and later_parsers("xml").mechanism() or nil
+          end,
           peek = peek,
           is_kw = is_kw,
           is_word = is_word,
@@ -5499,6 +5505,7 @@ function M.parse(sql, file, dynamic)
           STATIC = true,
           BEGIN = true,
           AS = true,
+          BY = true,
         }
         local function word_in(t, set)
           return ((t.type == "id" and not t.quoted) or t.type == "keyword")
@@ -5779,7 +5786,7 @@ function M.parse(sql, file, dynamic)
               end
               local list = type_toks(function(t)
                 return (t.type == "op" and t.value == "=")
-                  or (t.type == "keyword" and t.value == "DEFAULT")
+                  or (t.type == "keyword" and (t.value == "DEFAULT" or t.value == "BY"))
               end)
               local p = { mode = mode }
               if
@@ -5797,6 +5804,7 @@ function M.parse(sql, file, dynamic)
               else
                 p.type, p.tytok = type_of(list, 1)
               end
+              p.by = is_kw("BY") and later_parsers("xml").mechanism(p.type) or nil
               if s.routine == "method" then
                 if not p.name then
                   fail_at(u, "SYNTAX", "a method's parameter has a name")
@@ -6013,6 +6021,7 @@ function M.parse(sql, file, dynamic)
               i = i - 1 -- RETURNS NULL ON NULL INPUT: a characteristic
             else
               s.returns, s.returns_tok = result_type()
+              s.returns_by = is_kw("BY") and later_parsers("xml").mechanism(s.returns) or nil
             end
           end
           if s.routine == "function" and not s.returns then

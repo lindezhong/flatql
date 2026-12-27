@@ -1,0 +1,274 @@
+# XMLQUERY and the passing mechanisms (9075-14 6.18, 11.5, 12.8, 14.1). XQuery itself: spec/xquery.test.
+onlyif flatql
+statement ok
+create table o (id integer primary key, doc xml)
+
+onlyif flatql
+statement ok
+insert into o values (1, '<o xmlns:p="http://p" xmlns:q="http://q"><i n="2" p:k="q:z">tea</i><i n="1">pot</i></o>'), (2, '<o><i n="5">jam</i></o>'), (3, null)
+
+onlyif flatql
+query
+select id, xmlquery('for $i in /o/i order by number($i/@n) return <x>{$i/@n}{$i/text()}</x>' passing by ref doc returning content null on empty) from o order by id
+----
+1,<x n="1">pot</x><x n="2">tea</x>
+2,<x n="5">jam</x>
+3,NULL
+
+onlyif flatql
+query
+select id, xmlquery('/o/i[@n = 1]' passing by value doc returning content null on empty) from o order by id
+----
+1,<i xmlns:p="http://p" xmlns:q="http://q" n="1">pot</i>
+2,NULL
+3,NULL
+
+onlyif flatql
+query
+select xmlquery('/o/i[1]' passing by ref doc returning content empty on empty) from o where id = 1
+----
+<i xmlns:p="http://p" xmlns:q="http://q" n="2" p:k="q:z">tea</i>
+
+onlyif flatql
+query
+select xmlquery('()' returning content empty on empty) is null, xmlquery('()' returning content null on empty) is null, xmlquery('()' null on empty) is null
+----
+0,1,1
+
+onlyif flatql
+statement error
+select xmlquery('()' returning sequence empty on empty)
+----
+RETURNING SEQUENCE needs BY REF or BY VALUE
+
+onlyif flatql
+statement error
+select xmlquery('1' returning content by value empty on empty)
+----
+near "by": syntax error
+
+onlyif flatql
+statement error
+select xmlquery('1' returning content)
+----
+near ")": syntax error
+
+onlyif flatql
+query
+select xmlquery('1, "a", xs:date("2024-01-02")' returning sequence by value null on empty) is content, xmlquery('1, 2' returning content null on empty)
+----
+0,1 2
+
+onlyif flatql
+statement error
+select xmlquery('/o/@*' passing by value xml '<o a="1"/>' returning content null on empty)
+----
+XQuery error: an attribute cannot be in a document node (XPTY0004)
+
+onlyif flatql
+query
+select xmlquery('$a is $b, $a is $c' passing by ref x as "a", x as "b", x as "c" by value returning content null on empty) from (values (xml '<a/>')) as t (x)
+----
+true false
+
+onlyif flatql
+query
+select xmlexists('$a/..' passing by ref xmlquery('/o/i' passing by ref xml '<o><i/></o>' returning sequence empty on empty) as "a"), xmlexists('$a/..' passing by ref xmlquery('/o/i' passing by ref xml '<o><i/></o>' returning sequence by value empty on empty) as "a"), xmlexists('$a/..' passing by value xmlquery('/o/i' passing by ref xml '<o><i/></o>' returning sequence empty on empty) as "a")
+----
+1,0,0
+
+onlyif flatql
+statement ok
+create table s (x xml(sequence))
+
+onlyif flatql
+query
+insert into s values (xmlquery('/o/i, 5' passing by ref xml '<o><i/></o>' returning sequence empty on empty))
+----
+
+onlyif flatql
+query
+select x, xmlexists('$a[1]/..' passing by ref x as "a") from s
+----
+<i/>5,0
+
+onlyif flatql
+query
+select cast(xml '<a/>' as xml by value), cast(xml '<a/>' as xml(sequence) by ref)
+----
+<a/>,<a/>
+
+onlyif flatql
+statement error
+select cast(1 as xml by value)
+----
+BY REF and BY VALUE are only for a value of type xml
+
+onlyif flatql
+statement error
+select cast(xml '<a/>' as varchar(9) by value)
+----
+BY REF and BY VALUE are only for a value of type xml
+
+onlyif flatql
+query
+select xmlexists('$a is $b' passing by ref x as "a", cast(x as xml by ref) as "b") , xmlquery('$a is $b' passing by ref x as "a", cast(x as xml by value) as "b" returning content null on empty) from (values (xml '<a/>')) as t (x)
+----
+1,false
+
+onlyif flatql
+query
+with xmlnamespaces('http://q' as "p", default 'http://d') select xmlquery('<a>{element p:b {attribute p:c {1}}}</a>' returning content null on empty)
+----
+<a xmlns="http://d"><p:b xmlns:p="http://q" p:c="1"/></a>
+
+onlyif flatql
+query
+select xmlquery('<a>{"&#x41;"}</a>' returning content null on empty), xmlserialize(document xmlquery('<a><b/></a>' returning content null on empty) as varchar(99) including xmldeclaration)
+----
+<a>A</a>,'<?xml version="1.0"?><a><b/></a>'
+
+onlyif flatql
+query
+select xmlelement(name "r", xmlquery('$x/@*, "t"' passing by ref xml '<a k="1"/>' /* no context */ as "x" returning sequence empty on empty))
+----
+<r>t</r>
+
+onlyif flatql
+query
+select xmlagg(xmlquery('/o/i/text()' passing by ref doc returning sequence empty on empty) returning sequence) is content from o
+----
+0
+
+onlyif flatql
+query
+select xmlcast(xmlquery('count($d//i)' passing by ref doc as "d" returning content null on empty) as integer) from o order by id
+----
+2
+1
+0
+
+onlyif flatql
+statement error
+select xmlquery('declare variable $x := 1; $x' returning content null on empty)
+----
+XQuery: declare variable is not supported
+
+onlyif flatql
+query
+select xmlquery('current-date() = xs:date($d), current-dateTime() instance of xs:dateTime' passing by value current_date as "d" returning content null on empty)
+----
+true true
+
+onlyif flatql
+query
+create view qv as select xmlquery('<n>{$d/o/i/@n}</n>' passing by ref (select doc from o where id = 2) as "d" returning content null on empty) as n
+----
+
+onlyif flatql
+query
+select * from qv
+----
+<n n="5"/>
+
+onlyif flatql
+statement ok
+create table ck (d xml, check (xmlexists('current-date()' passing by ref d)))
+
+onlyif flatql
+statement error
+insert into ck values ('<a/>')
+----
+non-deterministic use of xmlexists() in a CHECK constraint
+
+reset
+
+onlyif flatql
+statement ok
+create function same (a xml, b xml by ref) returns varchar(9) return case when xmlexists('if ($a is $b) then 1 else ()' passing by ref a as "a", b as "b") then 'same' else 'other' end
+
+onlyif flatql
+statement ok
+create function same2 (a xml by value, b xml by ref) returns varchar(9) return case when xmlexists('if ($a is $b) then 1 else ()' passing by ref a as "a", b as "b") then 'same' else 'other' end
+
+onlyif flatql
+statement ok
+create function r1 (a xml) returns xml by ref return a
+
+onlyif flatql
+statement ok
+create function r2 (a xml) returns xml by value return a
+
+onlyif flatql
+statement ok
+create function r3 (a xml) returns xml return a
+
+onlyif flatql
+query
+select same(x, x), same2(x, x), same(r1(x), x), same(r2(x), x), same(r3(x), x), same(cast(x as xml by value), x), same(xmlcast(x as xml by value), x), same(xmlcast(x as xml by ref), x) from (values (xml '<a/>')) as t (x)
+----
+'same','other','same','other','same','other','other','same'
+
+onlyif flatql
+statement error
+create function b1 (a integer by ref) returns integer return a
+----
+BY REF and BY VALUE are only for a value of type xml
+
+onlyif flatql
+statement error
+create function b2 (a integer) returns integer by value return a
+----
+BY REF and BY VALUE are only for a value of type xml
+
+onlyif flatql
+statement ok
+create table t (x xml(sequence))
+
+onlyif flatql
+query
+insert into t values (xmlquery('/a/b' passing by ref xml '<a><b/></a>' returning sequence null on empty)), (xmlquery('/a/b, 5' passing by ref xml '<a><b/></a>' returning sequence null on empty))
+----
+
+onlyif flatql
+query
+select x, xmlexists('$x[1]/..' passing by ref x as "x") from t
+----
+<b/>,0
+<b/>5,0
+
+onlyif flatql
+statement ok
+create procedure p (inout x xml, y xml, out s varchar(9), out s2 varchar(9)) begin atomic declare c cursor for values (y); declare d cursor for values (same(x, y)); open c; fetch c into x by ref; close c; open d; fetch d into s; close d; open c; fetch c into x by value; close c; open d; fetch d into s2; close d; end
+
+onlyif flatql
+query
+call p(xml '<a/>', xml '<b/>', null, null)
+----
+<b/>,'same','other'
+
+onlyif flatql
+statement ok
+create procedure p5 (inout x integer) begin atomic declare c cursor for values (1); open c; fetch c into x by value; close c; end
+
+onlyif flatql
+statement error
+call p5(1)
+----
+BY REF and BY VALUE are only for a value of type xml
+
+onlyif flatql
+statement error
+drop function same
+----
+cannot drop function same because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function r2(xml)
+
+onlyif flatql
+query
+select specific_name, routine_definition from information_schema.routines where routine_name = 'R1' or routine_name = 'r1'
+----
+'r1','return a'

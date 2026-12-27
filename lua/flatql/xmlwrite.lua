@@ -52,7 +52,9 @@ local function qualified(node)
   return node.prefix and node.prefix .. ":" .. node.name or node.name
 end
 
--- The namespace declarations of the elements an element is in that are not its own.
+---The namespace declarations of the elements an element is in that are not its own.
+---@param node table
+---@return table[]
 local function outer(node)
   local seen, list = {}, {}
   for _, d in ipairs(node.decls or {}) do
@@ -75,6 +77,8 @@ local function outer(node)
   end)
   return list
 end
+
+M.outer = outer
 
 ---The text of these nodes. indent: each element that has no text of its own on a line, as libxml2
 ---does it (PostgreSQL's INDENT).

@@ -14,6 +14,7 @@ local write = require("flatql.xmlwrite")
 local M = {}
 
 local MT = T.XML_MT
+local unpack = rawget(_G, "unpack") or rawget(table, "unpack") -- 5.1 / 5.2+
 
 -- Spaces around a document are no text of it (10.16), whichever way it was read: whether it was
 -- parsed as one is not kept in a file.
@@ -218,6 +219,20 @@ function M.of_json(node)
   return M.of_items(items)
 end
 
+---A value to be stored: none of its nodes is in another one, as after it is read from a file.
+---@param v table
+---@return table
+function M.alone(v)
+  local out
+  for i, x in ipairs(rawget(v, "seq") or {}) do
+    if x.parent then
+      out = out or { unpack(v.seq) }
+      out[i] = require("flatql.xmlmap").detached(x)
+    end
+  end
+  return out and M.of_items(out) or v
+end
+
 ---A text from a file, not looked at.
 ---@param s string
 ---@return table
@@ -261,7 +276,7 @@ end
 ---@param modifier string? DOCUMENT, CONTENT or SEQUENCE; CONTENT without it
 ---@return fun(v: table, cast: boolean?, loose: boolean?): table loose: from a file
 function M.limit(modifier)
-  return function(v, _, loose)
+  return function(v, cast, loose)
     if rawget(v, "raw") then
       if modifier == "SEQUENCE" and v.s:find("^%s*%[") then
         return M.of_json(T.json_tree(T.json(v.s)))
@@ -270,8 +285,10 @@ function M.limit(modifier)
       end
       v = M.of_text(v.s, { document = T.xml_document })
     end
-    if modifier == "SEQUENCE" or loose then
+    if loose then
       return v
+    elseif modifier == "SEQUENCE" then
+      return cast == false and M.alone(v) or v -- (false: into a column, types.lua store)
     elseif modifier == "DOCUMENT" and not M.is_document(v) then
       E.raise("ERROR", "not an XML document")
     elseif not M.is_content(v) then

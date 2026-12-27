@@ -2365,6 +2365,175 @@ function C.flwor(e)
   end
 end
 
+-- Constructors (XQuery 1.0, 3.7).
+
+-- The items a constructor's contents are, as a text: atomic values with spaces between them.
+local function joined(fns)
+  return function(cx)
+    local out = {}
+    for _, fn in ipairs(fns) do
+      if type(fn) == "string" then
+        out[#out + 1] = fn
+      else
+        local list = {}
+        for i, a in ipairs(atomize(fn(cx))) do
+          list[i] = A.text(a)
+        end
+        out[#out + 1] = table.concat(list, " ")
+      end
+    end
+    return table.concat(out)
+  end
+end
+
+local function contents(e)
+  local fns, fresh = {}, {}
+  for i, x in ipairs(e) do
+    if type(x) == "string" then
+      fns[i] = x
+    elseif x.op == "enclosed" then
+      fns[i] = compile(x.a)
+    else -- (a direct constructor in another one: a node of nobody else)
+      fns[i], fresh[i] = compile(x), true
+    end
+  end
+  return fns, fresh
+end
+
+-- A constructor's name, one of the text or an expression's: { prefix, local name, uri }.
+local function named(e, what)
+  if not e.name.op then
+    return function()
+      return e.name
+    end
+  end
+  local fn = compile(e.name)
+  return function(cx)
+    local x = single(fn(cx), what .. "'s name")
+    if x and x.type == "QName" then
+      return x.v
+    end
+    local s = x and (x.type == "untypedAtomic" or A.PRIMITIVE[x.type] == "string") and x.v
+    if not s then
+      err("XPTY0004", "%s's name is a string or an xs:QName", what)
+    end
+    local prefix, name = require("flatql.xmlparse").qname(A.collapsed(s))
+    if not name then
+      err("XQDY0074", '"%s" cannot be the name of %s', s, what)
+    end
+    local uri = prefix and (e.ns or EMPTY)[prefix]
+    if prefix and not uri then
+      err("XQDY0074", 'the namespace prefix "%s" is not declared', prefix)
+    end
+    return { prefix, name, uri or e.default or nil }
+  end
+end
+
+function C.element(e)
+  local map = require("flatql.xmlmap")
+  local name, fns, fresh = named(e, "an element"), contents(e)
+  local attrs = {}
+  for i, a in ipairs(e.attrs) do
+    attrs[i] = { name = a.name, text = joined((contents(a))) }
+  end
+  return function(cx)
+    local n = name(cx)
+    local node = map.element(nil, n[2], n[1], n[3])
+    node.decls = e.decls[1] and e.decls or nil
+    for i, a in ipairs(attrs) do
+      node.attrs[i] = {
+        kind = "attribute",
+        name = a.name[2],
+        prefix = a.name[1],
+        uri = a.name[3],
+        value = a.text(cx),
+        parent = node,
+      }
+      if a.name[1] == "xml" and a.name[2] == "id" then
+        node.attrs[i].value = A.collapsed(node.attrs[i].value)
+      end
+      if map.of_11(node.attrs[i].value) then
+        node.version = "1.1"
+      end
+    end
+    for i, fn in ipairs(fns) do
+      if type(fn) == "string" then
+        node.version = map.of_11(fn) and "1.1" or node.version
+        map.add_text(node, fn)
+      elseif fresh[i] then
+        local x = fn(cx)[1]
+        x.parent = node
+        node.version = x.version or node.version
+        node.children[#node.children + 1] = x
+      else
+        map.append_items(node, node, fn(cx))
+      end
+    end
+    return { node }
+  end
+end
+
+function C.document(e)
+  local map = require("flatql.xmlmap")
+  local fns = contents(e)
+  return function(cx)
+    local doc = { kind = "document", children = {} }
+    for _, fn in ipairs(fns) do
+      map.append_items(doc, doc, fn(cx))
+    end
+    return { doc }
+  end
+end
+
+function C.attribute(e)
+  local name, value = named(e, "an attribute"), joined((contents(e)))
+  return function(cx)
+    local n = name(cx)
+    if n[1] == "xmlns" or not n[1] and n[2] == "xmlns" then
+      err("XQDY0044", "an attribute cannot have the name xmlns")
+    end
+    return {
+      { kind = "attribute", name = n[2], prefix = n[1], uri = n[3], value = value(cx) },
+    }
+  end
+end
+
+function C.text(e)
+  local fn = e[1] and compile(e[1].a)
+  return function(cx)
+    local list = fn and atomize(fn(cx)) or EMPTY
+    local out = {}
+    for i, a in ipairs(list) do
+      out[i] = A.text(a)
+    end
+    return out[1] and { { kind = "text", value = table.concat(out, " ") } } or EMPTY
+  end
+end
+
+function C.comment(e)
+  local value = joined((contents(e)))
+  return function(cx)
+    local s = value(cx)
+    if s:find("--", 1, true) or s:sub(-1) == "-" then
+      err("XQDY0072", "a comment cannot have -- in it, nor - at its end")
+    end
+    return { { kind = "comment", value = s } }
+  end
+end
+
+function C.pi(e)
+  local name, value = named(e, "a processing instruction"), joined((contents(e)))
+  return function(cx)
+    local n, s = name(cx), value(cx):match("^[ \t\r\n]*(.*)$")
+    if n[1] or n[2]:lower() == "xml" then
+      err("XQDY0064", 'a processing instruction cannot have the name "%s"', n[2])
+    elseif s:find("?>", 1, true) then
+      err("XQDY0026", "a processing instruction cannot have ?> in it")
+    end
+    return { { kind = "pi", name = n[2], value = s } }
+  end
+end
+
 function compile(e)
   return C[e.op](e)
 end

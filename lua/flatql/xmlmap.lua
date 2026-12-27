@@ -113,10 +113,13 @@ function M.text(v, hex)
   return s
 end
 
--- Whether a text has characters that only XML 1.1 has.
+---Whether a text has characters that only XML 1.1 has.
+---@param s string
+---@return boolean
 local function of_11(s)
   return find(s, "[\1-\8\11\12\14-\31]") ~= nil
 end
+M.of_11 = of_11
 
 -- An attribute node among an element's content (XQuery 1.0, 3.7.1.3).
 local function attribute(node, x)
@@ -134,6 +137,39 @@ local function attribute(node, x)
   node.attrs[#node.attrs + 1] = a
 end
 
+---Adds a sequence's items to a node, the doc or an element of it (what an enclosed expression of
+---XQuery's constructors adds: its 3.7.1.3).
+---@param doc table the document node of the tree
+---@param node table
+---@param items table[]
+---@param before boolean? what was added last was an atomic value: a space is then between two
+---@return boolean? before for the next one
+function M.append_items(doc, node, items, before)
+  for _, x in ipairs(items) do
+    local s = x.value
+    if x.kind == "atomic" then
+      s = require("flatql.xmlatomic").text(x)
+      s = before and " " .. s or s
+    end
+    if x.version == "1.1" or s and of_11(s) then
+      doc.version = "1.1"
+    end
+    before = x.kind == "atomic"
+    if before then
+      M.add_text(node, s)
+    elseif x.kind == "attribute" then
+      attribute(node, x)
+    elseif x.kind == "document" then
+      for _, c in ipairs(x.children) do
+        M.adopt(node, c)
+      end
+    else
+      M.adopt(node, x)
+    end
+  end
+  return before
+end
+
 ---Adds to a node, the doc or an element of it, what a value is as its content (9.8, 10.13 GR 4 c).
 ---@param doc table the document node of the tree
 ---@param node table doc or an element
@@ -144,29 +180,7 @@ end
 function M.append(doc, node, v, o, before)
   local list = node.children
   if T.is_xml(v) then
-    for _, x in ipairs(require("flatql.xmlvalue").items(v)) do
-      local s = x.value
-      if x.kind == "atomic" then
-        s = require("flatql.xmlatomic").text(x)
-        s = before and " " .. s or s
-      end
-      if x.version == "1.1" or s and of_11(s) then
-        doc.version = "1.1"
-      end
-      before = x.kind == "atomic"
-      if before then
-        M.add_text(node, s)
-      elseif x.kind == "attribute" then
-        attribute(node, x)
-      elseif x.kind == "document" then
-        for _, c in ipairs(x.children) do
-          M.adopt(node, c)
-        end
-      else
-        M.adopt(node, x)
-      end
-    end
-    return before
+    return M.append_items(doc, node, require("flatql.xmlvalue").items(v), before)
   elseif T.is_collection(v) or T.is_row(v) then
     if v.ty and v.ty.object then
       E.raise("ERROR", "a value of type %s cannot be mapped to XML", v.ty.title)
@@ -193,7 +207,7 @@ function M.append(doc, node, v, o, before)
 end
 
 ---A new element, not yet among its parent's children.
----@param parent table
+---@param parent table?
 ---@param name string
 ---@param prefix string?
 ---@param uri string?
@@ -252,12 +266,31 @@ local function copy(node, parent)
 end
 M.copy = copy
 
+---A copy that is in no other node, with the namespaces declared around it (9075-14 10.18).
+---@param node table
+---@return table
+function M.detached(node)
+  local out = copy(node)
+  if node.kind == "element" and node.parent then
+    local decls = require("flatql.xmlwrite").outer(node)
+    if decls[1] then
+      for _, d in ipairs(node.decls or {}) do
+        decls[#decls + 1] = d
+      end
+      out.decls = decls
+    end
+  end
+  return out
+end
+
 ---Adds a copy of a node of another tree to a node's children.
 function M.adopt(node, c)
   if c.kind == "text" then
     M.add_text(node, c.value)
   else
-    node.children[#node.children + 1] = copy(c, node)
+    local x = M.detached(c)
+    x.parent = node
+    node.children[#node.children + 1] = x
   end
 end
 

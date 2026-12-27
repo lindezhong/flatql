@@ -2713,7 +2713,7 @@ function M.cast(v, name, assign)
   local limit = r ~= NULL and limit_of(name)
   if limit then
     -- (only a string is cut, 9075-2 6.13: a number's or a date's text too long is an error)
-    r = limit(r, not assign and (type(v) == "string" or CUT[M.typeof(v)]))
+    r = limit(r, not assign and (type(v) == "string" or CUT[M.typeof(v)]) or nil)
   end
   return r --[[@as flatql.Value]]
 end

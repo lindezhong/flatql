@@ -798,9 +798,14 @@ function M.scope(session, name, params, read)
 end
 
 -- A value converted to a type a routine names (a parameter's, its result's): a domain is one
--- of the routine's database (home; nil: temp's).
-local function converted(home, e, typename)
-  return { kind = "cast", expr = e, type = typename, assign = true, home = home }
+-- of the routine's database (home; nil: temp's). by: XML's passing mechanism, of which BY REF is
+-- implicit.
+local function converted(home, e, typename, by)
+  local c = { kind = "cast", expr = e, type = typename, assign = true, home = home }
+  if by ~= "value" then
+    return c
+  end
+  return { kind = "call", name = "xmlpass", std = "xmlpass", args = { c }, opts = {}, syntax = true }
 end
 
 -- The last query of a function that returns a table: its rows, each value converted to its
@@ -909,7 +914,7 @@ function entry_of(session, r)
         e = { kind = "subquery", select = st, line = st.line, col = st.col }
       end
       if k == #s.body then
-        e = converted(entry.home, e, s.returns)
+        e = converted(entry.home, e, s.returns, s.returns_by)
       end
       steps[k] = planner.compile(e, root).f
     end
@@ -984,12 +989,12 @@ local function arguments(entry, e, cx, compile)
   local fs = {}
   for k, p in ipairs(entry.params) do
     if args[k] then
-      fs[k] = compile(converted(p.home, args[k], p.type), cx).f
+      fs[k] = compile(converted(p.home, args[k], p.type, p.by), cx).f
     else
       local dcx = require("flatql.planner").context(cx.session, nil, function()
         return NULL
       end)
-      fs[k] = compile(converted(p.home, p.default, p.type), dcx).f
+      fs[k] = compile(converted(p.home, p.default, p.type, p.by), dcx).f
     end
   end
   return fs
@@ -1320,6 +1325,9 @@ local function put_into(session, st, name, params, vals, res)
       end
     end
     v = distinct.put(distinct.pass(session, to, p.home, m), v)
+    if x.by then
+      v = require("flatql.sqlxml").passed_by(v, x.by)
+    end
     if x.index then
       got[i] = { k, index_of(session, x.index), v }
     else
@@ -1442,7 +1450,7 @@ function M.run(session, s, param, exec)
     local cx = planner.context(session, nil, args[k] and param or function()
       return NULL
     end)
-    local e = converted(p.home, args[k] or p.default, p.type)
+    local e = converted(p.home, args[k] or p.default, p.type, p.by)
     local f = planner.compile(e, cx).f
     if p.mode == "out" then
       vals[k] = NULL -- its argument only holds its place: not computed (PostgreSQL's)
