@@ -3628,7 +3628,8 @@ end
 -- A DROP of a table or a view (def) whose drop() does it: the views that planned before
 -- and do not after, and the foreign keys of other tables naming it, are its dependents.
 -- RESTRICT (the default, PostgreSQL's): "cannot drop table t because other objects
--- depend on it"; CASCADE drops them too.
+-- depend on it"; CASCADE drops them too. So are the routines and triggers whose bodies use it
+-- (9075-2 11.31 SR 7 e, g), and what calls a sequence owned by its columns.
 local function with_dependents(session, schema, def, s, what, drop)
   local d, sc = session.dbs:unit_of(schema)
   local fks = what == "table" and fk_children(d, sc, def.name) or {}
@@ -3646,8 +3647,11 @@ local function with_dependents(session, schema, def, s, what, drop)
     local cascade = def.view and M.drop_view_cascade or M.drop_table_cascade
     cascade(session, { schema = schema, name = r[2], cascade = true })
   end
-  -- (a routine does not keep a table: what it reads is looked for when it runs)
-  local broken = scopes and reference.watch(session, "routine")
+  local callers = require("flatql.callers")
+  local broken = scopes and callers.watch(session)
+    or callers.watch(session, callers.BODIES, { def.name })
+  local of_sequences =
+    require("flatql.sequence").watch_owned(session, { schema = schema, table = def.name })
   local alter = require("flatql.alter")
   local mine = {}
   for _, v in ipairs(alter.views_planning(session, d, sc)) do
@@ -3668,12 +3672,12 @@ local function with_dependents(session, schema, def, s, what, drop)
     refuse()
   end
   M.drop_dependents(session, schema, views, fks)
-  if broken then
-    require("flatql.callers").drop(session, broken, function(st)
-      M.cascade(session, st)
-    end)
-  end
+  callers.follow(session, broken, s.cascade, refuse, function(st)
+    M.cascade(session, st)
+  end)
+  of_sequences(s.cascade, refuse)
 end
+M.with_dependents = with_dependents
 
 local function run_drop_view(session, s)
   local dbs = session.dbs
@@ -5607,7 +5611,9 @@ local function on_commit_actions(session)
       list[key] = nil
     else
       local q = '"' .. a.name:gsub('"', '""') .. '"'
-      local sql = a.action == "drop" and ("DROP TABLE temp." .. q) or ("DELETE FROM temp." .. q)
+      -- (tablecmds.c PreCommit_on_commit_actions drops with DROP_CASCADE)
+      local sql = a.action == "drop" and ("DROP TABLE temp." .. q .. " CASCADE")
+        or ("DELETE FROM temp." .. q)
       if a.action == "drop" then
         list[key] = nil
       end

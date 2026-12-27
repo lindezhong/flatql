@@ -326,11 +326,23 @@ SELECT * FROM t2
 ----
 1,2
 
+# flatql refuses the drop of a table a trigger uses (doc/sql.md)
+skipif flatql
 statement ok
 DROP TABLE t2
 
+onlyif flatql
+statement ok
+DROP TABLE t2 CASCADE
+
 statement ok
 CREATE TABLE t2(x,y)
+
+onlyif flatql
+statement ok
+CREATE TEMP TRIGGER r1 AFTER INSERT ON t1 BEGIN
+        INSERT INTO t2 VALUES(NEW.a,NEW.b);
+      END
 
 query rowsort
 SELECT * FROM t2
@@ -612,19 +624,35 @@ SELECT * FROM insert_log
 'main',11,12,13
 'temp',14,15,16
 
+# flatql refuses the drop of a table a trigger uses (doc/sql.md)
+skipif flatql
 statement ok
 DROP TABLE insert_log
+
+onlyif flatql
+statement error
+DROP TABLE insert_log
+----
+cannot drop table insert_log because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP TABLE insert_log CASCADE
 
 statement error
 CREATE TABLE aux.insert_log(db, d, e, f)
 ----
 unknown database aux
 
+# (the triggers went with it)
+skipif flatql
 statement error
 INSERT INTO main.t4 VALUES(21, 22, 23)
 ----
 no such table: insert_log
 
+# (the triggers went with it)
+skipif flatql
 statement error
 INSERT INTO temp.t4 VALUES(24, 25, 26)
 ----

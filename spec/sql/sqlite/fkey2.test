@@ -1298,11 +1298,25 @@ SELECT * FROM t2
 'a'
 'b'
 
+# flatql refuses the drop of a table a trigger uses (doc/sql.md)
+skipif flatql
 statement ok
 DROP TABLE t2
 
+onlyif flatql
+statement ok
+DROP TABLE t2 CASCADE
+
 statement ok
 CREATE TABLE t2(y REFERENCES t1 ON DELETE RESTRICT)
+
+onlyif flatql
+statement ok
+CREATE TRIGGER tt1 AFTER DELETE ON t1
+      WHEN EXISTS ( SELECT 1 FROM t2 WHERE old.x = y )
+    BEGIN
+      INSERT INTO t1 VALUES(old.x);
+    END
 
 statement ok
 INSERT INTO t2 VALUES('a')

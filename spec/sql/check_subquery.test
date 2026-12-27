@@ -552,7 +552,7 @@ drop table b
 
 onlyif flatql
 statement ok
-drop table c
+drop table c cascade
 
 onlyif flatql
 statement ok
@@ -564,7 +564,7 @@ drop table child
 
 onlyif flatql
 statement ok
-drop table parents
+drop table parents cascade
 
 # What a CHECK's subquery may not have
 onlyif flatql

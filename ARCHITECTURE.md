@@ -113,7 +113,7 @@ unless the [Status](#status) table says so.
 | A row value's `IS [NOT] NULL` (the standard's F481; planner `vector_isnull`), a row subquery's too | 0.13.0 | done |
 | `DEFAULT` in `VALUES` and as a `SET` value (the standard's F221): parser `value_or_default`; executor `DEFAULT` marker for an INSERT's places, `set_defaults` for SET (planner `column_default`); identity ALWAYS and generated columns take it | 0.13.0 | done |
 | A query in parentheses as an operand (the standard's E071, F855, F856, F863): parser `select_core` reads it as `SELECT * FROM (query)`; in an expression, `IN` and `FROM` tried first with backtracking (`try_paren_query`, a failed place not tried again) | 0.13.0 | done |
-| `DROP TABLE` / `VIEW` / `MATERIALIZED VIEW` and `DROP COLUMN` with `RESTRICT` (the default, PostgreSQL's) or `CASCADE` (the standard's F031-13/16, F032, F033): executor `with_dependents` plans the views before and after the drop (`alter.views_planning`, `views_failing`) and finds other tables' foreign keys; `CASCADE` drops them with PostgreSQL's notices | 0.13.0 | done |
+| `DROP TABLE` / `VIEW` / `MATERIALIZED VIEW` and `DROP COLUMN` with `RESTRICT` (the default, PostgreSQL's) or `CASCADE` (the standard's F031-13/16, F032, F033): executor `with_dependents` plans the views before and after the drop (`alter.views_planning`, `views_failing`) and finds other tables' foreign keys; the bodies of routines and triggers are planned before and after too (`callers.watch`: those whose text has a name of what goes, statement by statement), also by `ALTER TABLE`'s `DROP COLUMN`, `DROP PERIOD`, `DROP SYSTEM VERSIONING` and `DROP FOREIGN TABLE`; `DROP SEQUENCE` finds calls with the sequence's name (`callers.of_sequence`); `CASCADE` drops them with PostgreSQL's notices | 0.13.0 | done |
 | `CREATE SCHEMA` (with its elements), `DROP SCHEMA ... RESTRICT | CASCADE`, `SET SCHEMA` (the standard's F311-01, F761; `Dbs:set_schema` takes a name no database has, `dbs.unset`): a schema is a database; executor `run_create_schema` runs the elements through `dispatch`, `Dbs:database_objects` gives `DROP SCHEMA`'s dependents | 0.13.0 | done |
 | Automatically updatable views (the standard's E153, PostgreSQL's rewriteHandler.c rules): viewwrite.lua rewrites `INSERT` / `UPDATE` / `DELETE` of a view without an `INSTEAD OF` trigger for the event into the statement on its table, references found with the planner's resolution hooks | 0.13.0 | done |
 | `WITH [CASCADED \| LOCAL] CHECK OPTION` (F311-04, PostgreSQL's view.c / rewriteTargetView): kept in the view's `sql`; the rewrite gives the statement `view_checks` (each a view's `WHERE` over the table, carried down through views), checked on each row written after its constraints | 0.13.0 | done |
@@ -1599,7 +1599,7 @@ lua/flatql/
   routine.lua         SQL routines: CREATE / DROP FUNCTION, PROCEDURE; bodies, calls, CALL (0.13.0)
   overload.lua        which of the routines of one name a call is of; expressions' types (0.13.0)
   sqlpath.lua         SQL paths: SET PATH, the databases' own, calls bound to them (0.13.0)
-  callers.lua         what calls a routine, for DROP and CREATE FUNCTION (0.13.0)
+  callers.lua         what uses what a DROP takes away, what calls a routine (0.13.0)
   cursor.lua          cursors: DECLARE, OPEN, ALLOCATE, FETCH, CLOSE, WHERE CURRENT OF (0.13.0)
   dynamic.lua, parsedynamic.lua, paramtype.lua  dynamic SQL: PREPARE, EXECUTE; its syntax
                       and the cursors'; the types of a text's parameters (0.13.0)

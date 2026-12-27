@@ -333,7 +333,7 @@ call after_one(null)
 
 onlyif flatql
 statement ok
-drop table fires
+drop table fires cascade
 
 onlyif flatql
 query
@@ -360,8 +360,8 @@ drop table fired
 
 onlyif flatql
 statement ok
-drop table sl
+drop procedure own, back, block, plain, plain_new, mark, mark_new, mark_block, rel, rel_fails, cur, cur2, diag
 
 onlyif flatql
 statement ok
-drop procedure own, back, block, plain, plain_new, mark, mark_new, mark_block, rel, rel_fails, cur, cur2, diag, after_one
+drop table sl cascade

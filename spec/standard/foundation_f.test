@@ -352,6 +352,53 @@ select * from w2
 ----
 42P01
 
+# 11.31 SR 7 e, GR 4 b iv: a routine's body
+statement ok
+create table rt (a int)
+
+statement ok
+create function rf () returns int language sql return (select max(a) from rt)
+
+statement error
+drop table rt restrict
+----
+2BP01
+
+statement ok
+drop table rt cascade
+
+statement error
+select rf()
+----
+42883
+
+# by hand: 11.31 SR 7 g, GR 4 b v: a trigger's action (PostgreSQL's is a function)
+skipif postgresql
+statement ok
+create table rt (a int)
+
+skipif postgresql
+statement ok
+create table ro (a int)
+
+skipif postgresql
+statement ok
+create trigger rg after insert on ro for each row insert into rt values (1)
+
+skipif postgresql
+statement error
+drop table rt restrict
+----
+2BP01
+
+skipif postgresql
+statement ok
+drop table rt cascade
+
+skipif postgresql
+statement ok
+insert into ro values (1)
+
 feature F033
 statement ok
 create table t (a int, b int, c int)
@@ -384,6 +431,26 @@ statement error
 select * from v
 ----
 42P01
+
+# 11.23: a routine's body
+statement ok
+create table rt (a int, b int)
+
+statement ok
+create function rf () returns int language sql return (select max(b) from rt)
+
+statement error
+alter table rt drop column b restrict
+----
+2BP01
+
+statement ok
+alter table rt drop column b cascade
+
+statement error
+select rf()
+----
+42883
 
 feature F041-01
 query
@@ -1638,6 +1705,15 @@ query
 select a || 'x' from t
 ----
 '1x'
+
+# 11.17 SR 8: a column a routine's body names
+statement ok
+create function rf () returns int language sql return (select count(a) from t)
+
+statement error
+alter table t alter column a set data type varchar(20)
+----
+0A000
 
 feature F383
 statement ok

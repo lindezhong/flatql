@@ -1,12 +1,15 @@
--- What calls a routine (9075-2 11.62 SR 4, PostgreSQL's pg_depend): the views, triggers,
+-- What uses what a DROP takes away (PostgreSQL's pg_depend). Of a routine, what calls it
+-- (9075-2 11.62 SR 4; M.of): the views, triggers,
 -- routines, assertions, tables' CHECKs, DEFAULTs, generated columns and indexes, and domains
 -- whose text names it. DROP FUNCTION and DROP PROCEDURE refuse to break them (RESTRICT), or
--- drop them too (CASCADE).
+-- drop them too (CASCADE). Of a table, a view, a column or a period, what plans before the drop
+-- and not after it (M.watch); of a sequence, what has its name in a call (M.of_sequence).
 local E = require("flatql.error")
 local T = require("flatql.types")
 
 local NULL = T.NULL
 local lower = string.lower
+local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
 local M = {}
 
 -- What a node of a parsed text calls, as routine.fitting takes it, and its kind; nil when it
@@ -100,6 +103,9 @@ local function parsed(session, x, schema, always)
   return s[1], require("flatql.alter").plan_object(session, x, s[1])
 end
 
+-- The functions that take a sequence's name (M.sequence_of).
+local SEQUENCE_CALLS = { nextval = true, currval = true, setval = true }
+
 -- Every text of a unit that may call one, in the order CASCADE drops them: { text, whole (a
 -- statement's, else an expression's), schema, row, label, drop (how) }.
 local function texts(d)
@@ -186,23 +192,57 @@ local function texts(d)
   return out
 end
 
--- fn(x, tree, planned) for each object whose text has a routine's name: x of texts, with its
--- unit and schema (the session's name); its parsed text, planned if a call may be of several
--- routines, or always.
-local function each_object(session, name, fn, always)
+-- A name as a text may have it: found by its letters, but for one with a quote in it.
+local function word_of(name)
+  name = lower(tostring(name))
+  return name:find("[\"']") and "" or name
+end
+
+-- Whether a text (in lower case) has a word, no part of a longer one.
+local function has_word(text, word)
+  local from, to = text:find(word, 1, true)
+  while from do
+    if
+      word == ""
+      or not text:sub(from - 1, from - 1):find("^[%w_]") and not text:find("^[%w_]", to + 1)
+    then
+      return true
+    end
+    from, to = text:find(word, from + 1, true)
+  end
+  return false
+end
+
+-- fn(x, tree, planned, steps) for each object whose text has a routine's name, or a word of a
+-- list: x of texts, with its unit and schema (the session's name); its parsed text, planned if a
+-- call may be of several routines, or always; steps: which of a routine's statements do. only: the
+-- kinds to look at.
+local function each_object(session, name, fn, always, only)
   local dbs = session.dbs
   local units = { dbs }
   for _, a in ipairs(dbs.attached) do
     units[#units + 1] = a.dbs ~= dbs and a.dbs.catalog and a.dbs or nil
   end
-  local word = lower(tostring(name))
+  local words, whole = {}, type(name) == "table"
+  for i, w in ipairs(whole and name or { name }) do
+    words[i] = word_of(w)
+  end
+  local function has(text)
+    text = lower(text)
+    for _, w in ipairs(words) do
+      if text:find(w, 1, true) and (not whole or has_word(text, w)) then
+        return true
+      end
+    end
+    return text:find('u&"', 1, true) ~= nil -- (a name in escapes)
+  end
   for _, d in ipairs(units) do
     for _, x in ipairs(texts(d)) do
-      if lower(x.text):find(word, 1, true) and not (session.dropping or {})[x.row] then
+      if (not only or only[x.kind]) and not (session.dropping or {})[x.row] and has(x.text) then
         x.unit, x.sc, x.schema = d, x.schema, dbs:name_of(d, x.schema)
-        local tree, planned = parsed(session, x, x.schema, always)
+        local tree, planned, steps = parsed(session, x, x.schema, always)
         if tree then
-          fn(x, tree, planned)
+          fn(x, tree, planned, steps)
         end
       end
     end
@@ -238,6 +278,141 @@ function M.of(session, row)
   for _, x in ipairs(require("flatql.transform").of_routine(session, row)) do
     out[#out + 1] = x
   end
+  return out
+end
+
+-- What a body does: what a DROP of a table, a view, a column or a period looks for with M.watch,
+-- beside the views and conditions it finds itself.
+M.BODIES = { routine = true, trigger = true }
+
+---The objects that plan now; a function that gives the first that does not any more, for M.drop,
+---whatever it is: a view, a routine, a trigger, a condition, a DEFAULT; and the error. A routine
+---does not when a statement of its body that did does not, but for those from its first CREATE,
+---ALTER or DROP on, which see what that made. only: the kinds to look at; names: of
+---what goes, all objects without them. What uses it by another object that goes too is that one's.
+---@param session table
+---@param only table<string, boolean>?
+---@param names string[]?
+---@return fun(): table?, any
+function M.watch(session, only, names)
+  names = names or { "" }
+  local before = {}
+  local function place(o) -- (a row whose text changes is another)
+    local list = o.drop.names
+    return table.concat({ o.schema, o.kind, o.label, list and list[1].name or "" }, "\0")
+  end
+  each_object(session, names, function(o, _, planned, steps)
+    before[place(o)] = { planned = planned, steps = steps or {} }
+  end, true, only)
+  return function()
+    if not next(before) then
+      return nil
+    end
+    local found, err
+    each_object(session, names, function(o, _, planned, steps)
+      local was = not found and before[place(o)]
+      if was and steps then
+        for k = 1, steps.fixed or 0 do
+          if not found and steps[k] == false and was.steps[k] then
+            found, err = o, steps.errs[k]
+          end
+        end
+        if was.planned and not planned and not (found or next(steps.errs)) then
+          found, err = o, steps.err -- (no routine, or one whose parameters fail)
+        end
+      end
+    end, true, only)
+    return found, err
+  end
+end
+
+---The names by which a text may use a table's column that goes: the column's, the table's and those
+---of the views over it, which may have the column by a *.
+---@param session table
+---@param column string?
+---@param tname string
+---@return string[]
+function M.names_over(session, column, tname)
+  local out, seen = { tname, column }, {}
+  local views, found = {}, true
+  for _, a in ipairs({ { dbs = session.dbs }, unpack(session.dbs.attached) }) do
+    for _, row in ipairs(a.dbs.catalog and a.dbs.catalog.rows.tables or {}) do
+      if row[3] == "view" or row[3] == "matview" then
+        views[#views + 1] = row
+      end
+    end
+  end
+  while found do
+    found = false
+    for _, row in ipairs(views) do
+      local text = not seen[row] and lower(tostring(row[6]))
+      for k = 1, text and #out or 0 do
+        if not seen[row] and has_word(text, word_of(out[k])) then
+          seen[row], found = true, true
+          out[#out + 1] = tostring(row[2])
+        end
+      end
+    end
+  end
+  return out
+end
+
+---After a DROP: what broke by it (M.watch's broken) goes too with cascade, with a notice of each;
+---without, refuse(x, err) raises.
+---@param session table
+---@param broken fun(): table?, any
+---@param cascade boolean?
+---@param refuse fun(x: table, err: any)
+---@param run fun(s: table)
+function M.follow(session, broken, cascade, refuse, run)
+  M.drop(session, function()
+    local x, err = broken()
+    if x and not cascade then
+      refuse(x, err)
+    elseif x then
+      require("flatql.declare").notify(session, "notice", "drop cascades to %s", x.label)
+    end
+    return x
+  end, run)
+end
+
+---The name a node of a parsed text calls a sequence by, nextval('s') and NEXT VALUE FOR s; nil
+---when it does not.
+---@param node table
+---@return string?
+function M.sequence_of(node)
+  local arg = node.kind == "call" and node.args and node.args[1]
+  local text = arg and SEQUENCE_CALLS[lower(tostring(node.name))] and arg.value
+  return type(text) == "string" and text or nil
+end
+
+---What calls a sequence by its name, as M.of: views, routines, triggers, DEFAULTs, conditions.
+---@param session table
+---@param seq table { schema (the session's name), name }, there or dropped already
+---@return table[]
+function M.of_sequence(session, seq)
+  local sequence = require("flatql.sequence")
+  local out = {}
+  each_object(session, seq.name, function(x, tree)
+    local found = false
+    each_node(tree, function(node)
+      local text = not found and M.sequence_of(node)
+      if text then
+        local db, name = sequence.name_in(text)
+        local home = x.schema ~= "temp" and x.schema or session.dbs.current
+        if lower(name) ~= lower(seq.name) then
+          found = false
+        elseif db then
+          found = lower(db) == lower(seq.schema)
+        elseif seq.schema == "temp" then
+          found = not sequence.exists(session, home, name) -- (else that one takes its place)
+        elseif x.kind == "default" or not sequence.exists(session, "temp", name) then
+          found = lower(home) == lower(seq.schema)
+        end
+      end
+    end)
+    out[#out + 1] = found and x or nil
+  end)
   return out
 end
 

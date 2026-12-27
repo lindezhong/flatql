@@ -377,8 +377,8 @@ drop procedure pr
 
 onlyif flatql
 statement ok
-drop table tf
+drop table tf cascade
 
 onlyif flatql
 statement ok
-drop function f, conv, wrong, lens, dflt, down, as_text, one
+drop function if exists f, conv, wrong, lens, dflt, down, as_text, one

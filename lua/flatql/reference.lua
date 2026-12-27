@@ -509,32 +509,6 @@ function M.write(session, d, edits)
   end))
 end
 
----The objects that plan now; a function that gives the first that does not any more, for
----callers.drop, whatever it is: a view, a routine, a trigger, a condition, a DEFAULT. but: a kind
----of these not to look at.
----@param session table
----@param but string?
----@return fun(): table?
-function M.watch(session, but)
-  local each, before = require("flatql.callers").each_object, {}
-  local function place(o) -- (a row whose text changes is another)
-    local names = o.drop.names
-    return table.concat({ o.schema, o.kind, o.label, names and names[1].name or "" }, "\0")
-  end
-  each(session, "", function(o, _, planned)
-    before[place(o)] = planned
-  end, true)
-  return function()
-    local found
-    each(session, "", function(o, _, planned)
-      if not found and not planned and o.kind ~= but and before[place(o)] then
-        found = o
-      end
-    end, true)
-    return found
-  end
-end
-
 ---ALTER TABLE t ALTER COLUMN c ADD SCOPE s | DROP SCOPE [RESTRICT | CASCADE] (9075-2 11.17, 11.18):
 ---what dereferences the column goes with its scope, or keeps it.
 ---@param session table
@@ -568,7 +542,7 @@ function M.alter_scope(session, s, schema, def, d, sc, run)
     local what = 'the scope of column "%s" is that of supertable %s'
     E.raise("ERROR", what, col.name, above.name)
   end
-  local broken = s.scope and function() end or M.watch(session)
+  local broken = s.scope and function() end or require("flatql.callers").watch(session)
   local tables = { [lower(def.name)] = true } -- (its subtables' columns too: their GR 2 and 1)
   for _, r in
     ipairs(def.of_type and require("flatql.subtable").proper(d.catalog, sc, def.name) or {})

@@ -1432,6 +1432,27 @@ select data_type, numeric_precision, start_value, minimum_value, maximum_value, 
 ----
 'smallint',16,'3','1','99','2','YES'
 
+# by hand: 11.74 SR 3 (PostgreSQL has no NEXT VALUE FOR)
+skipif postgresql
+statement ok
+create function next_sq () returns integer modifies sql data return next value for sq
+
+skipif postgresql
+statement error
+drop sequence sq restrict
+----
+2BP01
+
+skipif postgresql
+statement ok
+drop sequence sq cascade
+
+skipif postgresql
+statement error
+select next_sq()
+----
+42883
+
 feature T177
 statement ok
 create sequence s

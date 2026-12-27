@@ -205,8 +205,14 @@ alter table people drop column pk
 error in domain pid after drop column: no such column: pk
 
 onlyif flatql
-statement ok
+statement error
 alter table people drop column name
+----
+error in procedure two after drop column: table people has 1 columns but 2 values were supplied
+
+onlyif flatql
+statement ok
+alter table people drop column name cascade
 
 onlyif flatql
 statement ok

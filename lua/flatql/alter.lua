@@ -53,7 +53,7 @@ end
 -- The SQL texts a change to a table may break, or rename in: the views and triggers of its
 -- database and temp's, its CHECKs and generated columns, other tables' CHECKs with a
 -- subquery (of: that table), the expressions and WHEREs of its indexes; with routines, the
--- functions and procedures too (a rename's: a DROP COLUMN does not ask them). Each { kind,
+-- functions and procedures too (a DROP COLUMN finds these by callers.watch). Each { kind,
 -- name, schema, t (system table), row, col, text }; a trigger's and a routine's db (the
 -- session's name of its database, nil for TEMP), a CHECK's d (its unit).
 local function texts_of(session, d, sc, tname, routines)
@@ -316,10 +316,24 @@ function plan_step(session, st)
   if st.kind == "insert" then
     if rn then
       rn.table(target, nil, tdef)
+      if not st.columns and rn.whole then
+        rn.whole(tdef)
+      end
     end
     names(st.columns or {}, st.column_toks or {})
+    -- An INSERT without a list has a value for each column (plan_object's: a DROP COLUMN).
+    local function count(n)
+      local want = 0
+      for _, col in ipairs(tdef.columns) do
+        want = want + (col.generated and 0 or 1)
+      end
+      if session.counting and not st.columns and n ~= want then
+        E.raise("ERROR", "table %s has %d columns but %d values were supplied", tdef.name, want, n)
+      end
+    end
     if st.select then
       local plan = planner.select(session, st.select, null_param)
+      count(#plan.names)
       for i, m in ipairs(typed and plan.last or {}) do
         local node = session.typing and m.ast or st.select
         stored((st.columns or {})[i] or i, node, overload.of_column(session, m))
@@ -327,6 +341,7 @@ function plan_step(session, st)
     else
       local cx = planner.context(session, nil, null_param)
       for _, row in ipairs(st.rows or {}) do
+        count(#row)
         for i, e in ipairs(row) do
           if not is_default(e) then
             planner.compile(e, cx)
@@ -416,6 +431,9 @@ function plan_step(session, st)
       end
       set_names(c.set)
       names(c.columns or {}, c.column_toks or {})
+      if c.values and not c.columns and rn and rn.whole then
+        rn.whole(tdef)
+      end
     end
     return result
   end
@@ -572,7 +590,7 @@ local function note_results(session, x, s, k, plan, cursors)
   end
 end
 
--- A routine's body planned as it would run, statement by statement: done(k, ok) after
+-- A routine's body planned as it would run, statement by statement: done(k, ok, err) after
 -- each. One that does not plan fails; a procedure's fails unless done says it may (its
 -- tables need not be there before it runs).
 local function plan_routine(session, x, s, done)
@@ -612,7 +630,7 @@ local function plan_routine(session, x, s, done)
         note_results(session, x, s, k, ok and err or nil, cursors)
       end
     end
-    local may = done and done(k, ok)
+    local may = done and done(k, ok, not ok and err or nil)
     if not ok and not (may and s.routine == "procedure") then
       failure = err
       break
@@ -672,34 +690,46 @@ end
 
 ---Plan the text of an object that calls routines (callers.lua texts), over its tree, so that
 ---its calls are told apart (overload.lua noted): whether it plans; a procedure's statements
----that do not are passed by.
+---that do not are passed by. steps: whether each of a routine's statements does, their errors
+---(errs), the first of all (err), and how many come before its first CREATE, ALTER or DROP (fixed).
 ---@param session table
 ---@param x table { kind, d, sc, schema (the session's name), row, text }
 ---@param tree table its text parsed, an expression's as a SELECT of it
 ---@return boolean
+---@return table steps
 function M.plan_object(session, x, tree)
   local row, db = x.row, x.schema ~= "temp" and x.schema or nil
   local o = { kind = x.kind, name = row[2], schema = x.sc, d = x.d, db = db, row = row }
   o.text = x.text
   local def = (x.kind == "check" or x.kind == "where" or x.kind == "expr" or x.kind == "generated")
     and x.d.catalog:def(x.sc, row[2])
-  local no_scan, renaming = session.no_scan, session.renaming
-  session.no_scan, session.renaming = true, nil
-  local ok = pcall(function()
+  local no_scan, renaming, counting = session.no_scan, session.renaming, session.counting
+  session.no_scan, session.renaming, session.counting = true, nil, true
+  local steps = { errs = {} }
+  local ok, err = pcall(function()
     if x.kind == "view" then
       if db then
         planner.fix_schema(tree.select, db)
       end
       plan_tree(session, o, nil, tree.select)
     elseif x.kind == "routine" then
-      local all = true
+      steps.fixed = 0
+      for k, st in ipairs(tree.body) do
+        if st.kind:find("^create_") or st.kind:find("^alter_") or st.kind:find("^drop_") then
+          break
+        end
+        steps.fixed = k
+      end
       o.t, o.done =
-        "routines", function(_, planned)
-          all = all and planned
+        "routines", function(k, planned, failure)
+          steps[k], steps.errs[k] = planned, failure
+          steps.err = steps.err or failure
           return true
         end
       plan_tree(session, o, nil, tree)
-      assert(all)
+      if steps.err then
+        error(steps.err, 0)
+      end
     elseif x.kind == "trigger" then
       plan_tree(session, o, nil, tree)
     elseif x.kind == "default" then
@@ -722,8 +752,9 @@ function M.plan_object(session, x, tree)
       plan_tree(session, o, def, tree.columns[1].expr)
     end
   end)
-  session.no_scan, session.renaming = no_scan, renaming
-  return ok
+  session.no_scan, session.renaming, session.counting = no_scan, renaming, counting
+  steps.err = steps.err or not ok and err or nil
+  return ok, steps
 end
 
 local WHAT = {
@@ -800,18 +831,17 @@ local function statement_key(x, k)
 end
 
 -- Plan every text again, after the change: the first that fails fails the statement.
--- cascade (the session's name of the database): a view that fails is dropped instead (DROP
--- COLUMN ... CASCADE), with a notice; triggers: a trigger too (DROP PERIOD's: 9075-2 11.28 GR
--- 1 d v). failing (a rename's, renamed_texts): the routines are
--- planned too, but for the procedures' statements that did not plan before.
-function M.check_texts(session, d, sc, def, after, cascade, failing, triggers)
+-- cascade (the session's name of the database): a view or a trigger that fails is dropped
+-- instead (DROP COLUMN ... CASCADE), with a notice. failing (a rename's, renamed_texts): the
+-- routines are planned too, but for the procedures' statements that did not plan before.
+function M.check_texts(session, d, sc, def, after, cascade, failing)
   local gone = {}
   for _, x in ipairs(texts_of(session, d, sc, def.name, failing ~= nil)) do
     x.done = failing and function(k)
       return failing[statement_key(x, k)]
     end
     local ok, err = plans(session, x, def)
-    if not ok and cascade and (x.kind == "view" or x.of or triggers and x.kind == "trigger") then
+    if not ok and cascade and (x.kind == "view" or x.of or x.kind == "trigger") then
       gone[#gone + 1] = dependent(x)
     elseif not ok then
       E.raise("ERROR", "error in %s %s after %s: %s", WHAT[x.kind], x.name, after, message(err))
@@ -1731,7 +1761,7 @@ local function drop_column(session, s)
     )
   end
   local cascade = s.cascade and schema or nil
-  M.check_texts(session, d, sc, ndef, s.after or "drop column", cascade, nil, s.after ~= nil)
+  M.check_texts(session, d, sc, ndef, s.after or "drop column", cascade)
   if st then
     local map = {}
     for k = 1, #def.columns do
@@ -2246,12 +2276,13 @@ end
 
 -- What names a column whose type ALTER COLUMN ... TYPE changes, as PostgreSQL refuses it
 -- (tablecmds.c RememberAllDependentForRebuilding): a view (any reference, * too), a
--- trigger's UPDATE OF or WHEN, another generated column. CHECKs and indexes are planned
--- again with the new type.
+-- trigger's UPDATE OF or WHEN, another generated column, a routine's body. CHECKs and indexes
+-- are planned again with the new type.
 local function type_dependents(session, d, sc, def, cid)
-  for _, x in ipairs(texts_of(session, d, sc, def.name)) do
+  for _, x in ipairs(texts_of(session, d, sc, def.name, true)) do
+    local routine = x.t == "routines"
     local k = x.kind
-    if k == "view" or k == "trigger" or (k == "generated" and x.row[3] ~= cid - 1) then
+    if k == "view" or k == "trigger" or routine or (k == "generated" and x.row[3] ~= cid - 1) then
       local tree, _, names = parse_text(x)
       local when = k == "trigger" and tree.when and owned(tree.when, {}) or nil
       local of = {}
@@ -2266,16 +2297,24 @@ local function type_dependents(session, d, sc, def, cid)
           end
         end,
         table = function() end,
+        whole = function(tdef) -- (an INSERT without a list names every column)
+          hit = hit or (routine and tdef == def)
+        end,
         star = function(_, scope)
-          hit = hit or (k == "view" and scope.def == def)
+          hit = hit or ((k == "view" or routine) and scope.def == def)
         end,
       }
+      x.done = function()
+        return true -- (a procedure's statement may fail, as it may when it is made)
+      end
       local ok, err = pcall(plan_tree, session, x, def, tree, names)
       session.renaming = nil
-      if not ok then
+      if not ok and not routine then
         E.raise("ERROR", "error in %s %s: %s", WHAT[k], x.name, message(err))
       end
-      if hit and k == "view" then
+      if hit and routine then
+        E.raise("ERROR", "cannot alter type of a column used by a function or procedure")
+      elseif hit and k == "view" then
         E.raise("ERROR", "cannot alter type of a column used by a view or rule")
       elseif hit and k == "trigger" then
         E.raise("ERROR", "cannot alter type of a column used in a trigger definition")
@@ -2667,7 +2706,7 @@ local function drop_period(session, s)
     return not (t == "periods" and row == per.row)
   end))
   local ndef = assert(d.catalog:def(sc, def.name))
-  M.check_texts(session, d, sc, ndef, "drop period", s.cascade and schema or nil, nil, true)
+  M.check_texts(session, d, sc, ndef, "drop period", s.cascade and schema or nil)
   return 0
 end
 
@@ -2676,6 +2715,13 @@ local function column_scope(session, s, run)
   local schema, def, _, d, sc = target(session, s)
   return require("flatql.reference").alter_scope(session, s, schema, def, d, sc, run)
 end
+
+-- The actions after which nothing may be left that used what they drop, by the words of the error.
+local DROPS = {
+  drop_column = "drop column",
+  drop_period = "drop period",
+  drop_versioning = "drop system versioning",
+}
 
 local ACTIONS = {
   add_scope = column_scope,
@@ -2747,7 +2793,29 @@ function M.run(session, s, run)
     local what = s.action:upper():gsub("_", " ")
     E.raise("UNSUPPORTED", "ALTER TABLE ... %s is not supported", what)
   end
-  return fn(session, s, run)
+  local after = DROPS[s.action]
+  if not after then
+    return fn(session, s, run)
+  end
+  -- The routines that use what goes, and by a view what triggers do (9075-2 11.23 SR 7, 11.28
+  -- SR 6, 11.30): the text of an error here is as check_texts has it.
+  local callers = require("flatql.callers")
+  local names = callers.names_over(session, s.column or s.name, s.table)
+  local broken = callers.watch(session, callers.BODIES, names)
+  local of_sequences = require("flatql.sequence").watch_owned(session, s)
+  local n = fn(session, s, run)
+  local function refuse(x, err)
+    local what = WHAT[x.kind] or x.row[3]
+    E.raise("ERROR", "error in %s %s after %s: %s", what, x.row[2], after, message(err))
+  end
+  callers.follow(session, broken, s.cascade, refuse, function(st)
+    require("flatql.executor").cascade(session, st)
+  end)
+  of_sequences(s.cascade, function()
+    local what = "cannot drop column %s of table %s because other objects depend on it"
+    E.raise("ERROR", what, s.column, s.table)
+  end)
+  return n
 end
 
 return M

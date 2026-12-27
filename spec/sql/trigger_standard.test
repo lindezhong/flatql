@@ -288,7 +288,7 @@ drop trigger m
 
 onlyif flatql
 statement ok
-drop table journal
+drop table journal cascade
 
 onlyif flatql
 statement ok

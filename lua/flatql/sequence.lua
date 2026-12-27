@@ -201,6 +201,18 @@ local function by_text(session, text)
   return need(session, nil, parts[1])
 end
 
+---A sequence's database, when a text says it, and its name: 's', 'db.s', '"S"'.
+---@param text string
+---@return string? db
+---@return string name
+function M.name_in(text)
+  local ok, parts = pcall(sql_names, text)
+  if not ok or not parts[1] then
+    return nil, text
+  end
+  return parts[#parts - 1], parts[#parts]
+end
+
 -- Values ---------------------------------------------------------------------------------
 
 local function join(dir, name)
@@ -1025,10 +1037,51 @@ function M.drop(session, s)
       )
     else
       writable(session, seq.schema)
+      M.free(session, { schema = seq.schema, name = tostring(seq.row[C.name]) }, s.cascade)
       remove(session, seq.d, seq.sc, seq.row)
     end
   end
   return 0
+end
+
+---What calls a sequence that goes: an error, or with cascade dropped, a column's DEFAULT alone
+---(9075-2 11.74 SR 3; PostgreSQL's DROP SEQUENCE).
+---@param session table
+---@param seq table { schema, name }
+---@param cascade boolean?
+---@param refuse fun()? raises the error
+function M.free(session, seq, cascade, refuse)
+  local callers = require("flatql.callers")
+  local function broken()
+    return callers.of_sequence(session, seq)[1]
+  end
+  callers.follow(session, broken, cascade, refuse or function()
+    E.raise("ERROR", "cannot drop sequence %s because other objects depend on it", seq.name)
+  end, function(st)
+    require("flatql.executor").cascade(session, st)
+  end)
+end
+
+---The sequences a table's columns own, before a DROP of it or of one column: a function for after
+---it, which frees those that went (M.free; refuse raises the error).
+---@param session table
+---@param s table { schema?, table }
+---@return fun(cascade: boolean?, refuse: fun())
+function M.watch_owned(session, s)
+  local ok, schema, def = pcall(session.dbs.find, session.dbs, s.schema, s.table)
+  if not ok then
+    return function() end
+  end
+  local d, sc = session.dbs:unit_of(schema)
+  local rows = M.owned(d, sc, def.name)
+  return function(cascade, refuse)
+    for _, row in ipairs(rows) do
+      local name = tostring(row[C.name])
+      if not M.exists(session, schema, name) then
+        M.free(session, { schema = schema, name = name }, cascade, refuse)
+      end
+    end
+  end
 end
 
 ---The sequences OWNED BY a table's columns (column: one of them; nil: any), as rows of

@@ -558,6 +558,13 @@ SELECT * FROM big_orders JOIN customers ON customers.id = big_orders.id;
   and materialized views it breaks too (`drop cascades to view v`). A dependent is a view
   (of its database or `TEMP`) that plans before the drop and not after: one that failed
   already does not hold a drop back.
+- The bodies of [functions and procedures](#functions) and of [triggers](#triggers) hold what they
+  use as a view does, of a procedure each statement that plans: the drop is refused, and `CASCADE`
+  drops the function, procedure or trigger too. `DROP PERIOD` and `DROP SYSTEM VERSIONING` alike.
+  A table's own triggers go with it, and a procedure that makes or drops tables itself is held by
+  the statements before the first `CREATE`, `ALTER` or `DROP` only. PostgreSQL has the same of
+  functions in SQL whose body is no string; a trigger's function there, and SQLite's triggers, are
+  left to fail.
 - Unqualified names in a view are tables of the view's own database, whatever `USE` made
   current; a view may not name tables of another one (`view v cannot reference objects
   in database sales`) unless it is `TEMP`, or the `flatql` database.
@@ -870,8 +877,9 @@ DELETE FROM price FOR PORTION OF valid FROM DATE '2024-05-15' TO DATE '2025-01-0
   - `RESTRICT` of a `PERIOD` foreign key looks at the portion only.
   - Not for a view, nor with `WHERE CURRENT OF`, nor in `FINAL TABLE (...)` and the like.
 - `ALTER TABLE t ADD PERIOD FOR p (s, e)` and `DROP PERIOD FOR p [RESTRICT | CASCADE]`: dropped, the
-  columns stay; what names the period (a key, a view, a `CHECK`, a trigger) keeps it, or goes with
-  it (`CASCADE`). The columns of a period cannot be dropped, nor take `NULL` or another type.
+  columns stay; what names the period (a key, a view, a `CHECK`, a trigger, a function) keeps it,
+  or goes with it (`CASCADE`). The columns of a period cannot be dropped, nor take `NULL` or
+  another type.
 - A temporary table and a foreign one have no periods. `CREATE TABLE ... LIKE` and `AS` take the
   columns only. Periods are rows of [`flatql.periods`](metadata.md).
 
@@ -931,8 +939,8 @@ SELECT id, balance FROM account
   ADD COLUMN e ... GENERATED ALWAYS AS ROW END` gives a table the period with its columns: the rows
   there are current from then on. `ADD SYSTEM VERSIONING` starts keeping old versions.
 - `DROP SYSTEM VERSIONING [RESTRICT | CASCADE]` deletes the old versions; what asks for `FOR
-  SYSTEM_TIME` of the table (a view, a trigger, an assertion) refuses it, or goes with `CASCADE`.
-  Then `DROP PERIOD FOR SYSTEM_TIME` drops the period and its two columns.
+  SYSTEM_TIME` of the table (a view, a trigger, a function, an assertion) refuses it, or goes
+  with `CASCADE`. Then `DROP PERIOD FOR SYSTEM_TIME` drops the period and its two columns.
 - Not for a temporary or a foreign table, nor as `LIKE`'s.
 
 ### Indexes
@@ -1143,7 +1151,9 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   it (`ALTER TABLE t ALTER c TYPE varchar(9) COLLATE nocase`). The column's `DEFAULT`
   must convert too (`default for column "c" cannot be cast automatically to type
   integer`). Refused as PostgreSQL refuses: a column a view names (`cannot alter type of
-  a column used by a view or rule`; `*` counts), that a trigger's `UPDATE OF` or `WHEN`
+  a column used by a view or rule`; `*` counts), that a function's or a procedure's body does
+  (`cannot alter type of a column used by a function or procedure`; an `INSERT` without a list of
+  columns names all), that a trigger's `UPDATE OF` or `WHEN`
   names (`cannot alter type of a column used in a trigger definition`), that another
   generated column reads (`cannot alter type of a column used by a generated column`);
   `USING` on a generated column or a foreign table's. An `AUTOINCREMENT` column stays
@@ -1500,7 +1510,8 @@ END;
 - A trigger does not fire within itself unless `PRAGMA recursive_triggers = on` (for the
   session, off at first, as in SQLite); triggers nest up to 1000 deep (`triggers nested
   too deep`).
-- `DROP TABLE` drops a table's triggers; `ALTER TABLE ... RENAME` rewrites the triggers
+- `DROP TABLE` drops a table's triggers, and is refused while another table's trigger names it
+  ([Views](#views); `CASCADE` drops that trigger); `ALTER TABLE ... RENAME` rewrites the triggers
   that name the table or the column, and `DROP COLUMN` of a column a trigger names fails
   (`error in trigger t after drop column: no such column: new.b`). A trigger is a row of
   [`flatql.tables`](metadata.md) of type `trigger`; its name is not a table's.
@@ -2878,6 +2889,10 @@ Read and set it with `nextval`, `currval`, `setval` and `lastval`
   dropped. `RESTART` starts again at `START`, or at `WITH n`.
 - **`OWNED BY table.column`** ties the sequence to a column of a table of its database:
   `DROP TABLE` and `DROP COLUMN` drop it, renaming them renames the link.
+- **`DROP SEQUENCE`** is refused while a view, a function, a procedure, a trigger, a `CHECK` or a
+  column's `DEFAULT` takes its values by name (`cannot drop sequence s because other objects depend
+  on it`); `CASCADE` drops these, of a column the `DEFAULT` only. So is the `DROP` of the table or
+  column that owns it. A name that is computed, `nextval('s' || 1)`, is not seen.
 - **Names**: a sequence's name is a relation's, which no table, view or index may take
   (`relation "s" already exists`). `nextval('s')` looks in `temp`, then the current
   database; `'db.s'` names one, `'"S"'` keeps case as written. A table's name is `"t" is
@@ -3435,7 +3450,7 @@ refers to a row of a table of the structured type `t`. PostgreSQL and SQLite hav
 - **`ALTER TABLE t ALTER COLUMN c ADD SCOPE s`** gives a column without a scope one, `DROP SCOPE`
   takes it away: refused while a view, a routine, a trigger or a condition follows the column
   (`2BP01`), with `CASCADE` these go too. `DROP TABLE` of a scope is refused as well; `CASCADE`
-  leaves the references without one. `ALTER TABLE ... RENAME TO` changes the scopes.
+  drops these and leaves the references without one. `ALTER TABLE ... RENAME TO` changes the scopes.
 - A file has a reference as its integer or text (of several attributes, a JSON array as text), and
   Lua gets that.
 
@@ -3634,7 +3649,8 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
   [there are several](#overloading).
 - Recorded in [`flatql.routines`](metadata.md), its `sql` the `CREATE` text. `ALTER TABLE ...
   RENAME` rewrites it where it names the table or column, in a procedure's cursors too. `DROP
-  TABLE` and `DROP COLUMN` do not ask it: the function then fails when called.
+  TABLE`, `DROP VIEW`, `DROP COLUMN` and `DROP SEQUENCE` of what it uses are refused, or drop it
+  with `CASCADE` ([Views](#views)). Text run by [dynamic SQL](#dynamic-sql) is not looked at.
 - [`INFORMATION_SCHEMA`](metadata.md#information_schema)'s `ROUTINES` and `PARAMETERS`
   views show them.
 - `SQL SECURITY INVOKER | DEFINER` (the standard's T324) is recorded, for `ROUTINES`: `DEFINER`
@@ -4518,9 +4534,10 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   PostgreSQL's: [Views](#views)), those of joins and `UNION ALL` too; SQLite writes a view
   only through `INSTEAD OF` triggers.
 - **DROP TABLE and DROP VIEW** are `RESTRICT` (the standard's, PostgreSQL's): a view
-  reading the object, or another table's foreign key naming the table, makes them fail
-  unless `CASCADE` drops those too. SQLite drops the object alone, leaving views to fail,
-  and deletes a parent's rows first ([Views](#views), [Foreign keys](#foreign-keys)).
+  reading the object, a function, a procedure or another table's trigger using it, or
+  another table's foreign key naming the table, makes them fail unless `CASCADE` drops
+  those too. SQLite drops the object alone, leaving views and triggers to fail, and
+  deletes a parent's rows first ([Views](#views), [Foreign keys](#foreign-keys)).
 - **ALTER TABLE ... RENAME TO** rewrites `x IN t` too, where SQLite leaves it and fails
   (`error in view v after rename: no such table: main.t`).
 - **`sqlite_version()`** gives flatql's version (`flatql._VERSION`), not the SQLite

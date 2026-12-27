@@ -1295,7 +1295,10 @@ function M.drop_tables(session, s)
         E.raise("READONLY", "attempt to write a readonly database")
       end
       local d, sc = dbs:unit_of(schema)
-      M.drop_one(session, d, sc, def.name)
+      local drop = require("flatql.executor").with_dependents
+      drop(session, schema, def, s, "foreign table", function()
+        M.drop_one(session, d, sc, def.name)
+      end)
     end
   end
   return 0

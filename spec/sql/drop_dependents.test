@@ -1,0 +1,594 @@
+# What a function's, a procedure's or a trigger's body uses is not dropped under it (9075-2 11.23, 11.28, 11.30, 11.31, 11.33, 11.74; PostgreSQL's pg_depend)
+onlyif flatql
+statement ok
+create table t (a integer, b integer)
+
+onlyif flatql
+statement ok
+create table lg (x integer)
+
+onlyif flatql
+statement ok
+create table o (x integer)
+
+onlyif flatql
+statement ok
+create view v as select a, b from t
+
+onlyif flatql
+statement ok
+create function f () returns integer reads sql data return (select max(b) from v)
+
+onlyif flatql
+statement ok
+create function g () returns integer reads sql data return f() + 1
+
+onlyif flatql
+statement ok
+create view w as select g() as x
+
+# the function goes by the view it reads, what calls it with it
+onlyif flatql
+statement error
+drop table t
+----
+cannot drop table t because other objects depend on it
+
+onlyif flatql
+statement error
+drop view v
+----
+cannot drop view v because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table t cascade
+
+onlyif flatql
+query
+select name from flatql.routines
+----
+'f'
+'g'
+
+onlyif flatql
+query
+select name from flatql.tables where schema = 'main' and type = 'view'
+----
+
+# a statement of a body that failed already holds nothing back, another does
+onlyif flatql
+statement ok
+create table t (a integer, b integer)
+
+onlyif flatql
+statement ok
+create procedure p () modifies sql data begin atomic insert into nope values (1); insert into lg select b from t; end
+
+onlyif flatql
+statement ok
+alter table t drop column a
+
+onlyif flatql
+statement error
+alter table t drop column b
+----
+cannot drop column "b": no other columns exist
+
+onlyif flatql
+statement ok
+create table t2 (a integer, b integer)
+
+onlyif flatql
+statement error
+drop table t restrict
+----
+cannot drop table t because other objects depend on it
+
+onlyif flatql
+statement ok
+drop procedure p
+
+onlyif flatql
+statement ok
+drop table t
+
+onlyif flatql
+statement ok
+drop table t2
+
+# the triggers of a table go with it, those of another that name it hold it
+onlyif flatql
+statement ok
+create table t (a integer, b integer)
+
+onlyif flatql
+statement ok
+create trigger own after insert on t for each row begin insert into lg select count(*) from t; end
+
+onlyif flatql
+statement ok
+create trigger tr after insert on o for each row begin update t set b = 1; end
+
+onlyif flatql
+statement error
+drop table t
+----
+cannot drop table t because other objects depend on it
+
+onlyif flatql
+statement ok
+insert into t values (1, 2)
+
+onlyif flatql
+statement ok
+drop table t cascade
+
+onlyif flatql
+query
+select name from flatql.tables where type = 'trigger'
+----
+
+onlyif flatql
+statement ok
+insert into o values (1)
+
+# a column's type
+onlyif flatql
+statement ok
+create table t (a integer, b integer)
+
+onlyif flatql
+statement ok
+create function fa () returns integer reads sql data return (select max(a) from t)
+
+onlyif flatql
+statement ok
+create procedure pj () modifies sql data begin atomic insert into t values (1, 2); end
+
+onlyif flatql
+statement ok
+create procedure pa () modifies sql data begin atomic insert into t (a) values (1); end
+
+onlyif flatql
+statement error
+alter table t alter column b type text
+----
+cannot alter type of a column used by a function or procedure
+
+onlyif flatql
+statement ok
+drop procedure pj
+
+onlyif flatql
+statement ok
+alter table t alter column b type text
+
+onlyif flatql
+statement error
+alter table t alter column a type text
+----
+cannot alter type of a column used by a function or procedure
+
+onlyif flatql
+statement ok
+drop procedure pa
+
+onlyif flatql
+statement ok
+drop function fa
+
+onlyif flatql
+statement ok
+alter table t alter column a type text
+
+onlyif flatql
+statement ok
+drop table t
+
+# sequences: a DEFAULT goes alone, the column stays; one a table owns goes with it
+onlyif flatql
+statement ok
+create sequence sq
+
+onlyif flatql
+statement ok
+create table d (a integer default (nextval('sq')), b integer)
+
+onlyif flatql
+statement error
+drop sequence sq
+----
+cannot drop sequence sq because other objects depend on it
+
+onlyif flatql
+statement ok
+drop sequence sq cascade
+
+onlyif flatql
+statement ok
+insert into d (b) values (5)
+
+onlyif flatql
+query
+select * from d
+----
+NULL,5
+
+onlyif flatql
+statement ok
+create table s (id serial, b integer)
+
+onlyif flatql
+statement ok
+insert into s (b) values (1)
+
+onlyif flatql
+statement ok
+create function lastid () returns integer return cast(currval('s_id_seq') as integer)
+
+onlyif flatql
+statement error
+drop table s
+----
+cannot drop table s because other objects depend on it
+
+onlyif flatql
+statement error
+alter table s drop column id
+----
+cannot drop column id of table s because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table s cascade
+
+onlyif flatql
+query
+select name from flatql.routines
+----
+'f'
+'g'
+
+onlyif flatql
+statement ok
+create table s (id serial, b integer)
+
+onlyif flatql
+statement ok
+drop table s
+
+# names in quotes, another database, temp
+onlyif flatql
+statement ok
+create sequence "My Seq"
+
+onlyif flatql
+statement ok
+create function q () returns integer modifies sql data return nextval('"My Seq"')
+
+onlyif flatql
+statement error
+drop sequence "My Seq"
+----
+cannot drop sequence My Seq because other objects depend on it
+
+onlyif flatql
+statement ok
+attach ':memory:' as other
+
+onlyif flatql
+statement ok
+create sequence other.sq
+
+onlyif flatql
+statement ok
+create sequence sq
+
+onlyif flatql
+statement ok
+create table other.t (a integer)
+
+onlyif flatql
+statement ok
+create function other.f () returns integer modifies sql data return nextval('sq') + (select count(*) from t)
+
+onlyif flatql
+statement ok
+drop sequence sq
+
+onlyif flatql
+statement error
+drop sequence other.sq
+----
+cannot drop sequence sq because other objects depend on it
+
+onlyif flatql
+statement ok
+create table t (a integer)
+
+onlyif flatql
+statement ok
+drop table t
+
+onlyif flatql
+statement error
+drop table other.t
+----
+cannot drop table t because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table other.t cascade
+
+onlyif flatql
+statement ok
+drop sequence other.sq
+
+onlyif flatql
+statement ok
+create temp table tt (a integer)
+
+onlyif flatql
+statement ok
+create temp trigger ttr after insert on o for each row begin insert into tt values (1); end
+
+onlyif flatql
+statement error
+drop table tt
+----
+cannot drop table tt because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table tt cascade
+
+# ON COMMIT DROP is a CASCADE
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+create temp table oc (a integer) on commit drop
+
+onlyif flatql
+statement ok
+create temp view ov as select a from oc
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+select name from flatql.tables where schema = 'temp'
+----
+
+# after an error everything is there
+onlyif flatql
+statement ok
+create table t (a integer, b integer)
+
+onlyif flatql
+statement ok
+insert into t values (1, 2)
+
+onlyif flatql
+statement ok
+create function fb () returns integer reads sql data return (select max(b) from t)
+
+onlyif flatql
+statement error
+drop table t
+----
+cannot drop table t because other objects depend on it
+
+onlyif flatql
+statement error
+alter table t drop column b
+----
+error in function fb after drop column: no such column: b
+
+onlyif flatql
+query
+select fb(), a, b from t
+----
+2,1,2
+
+onlyif flatql
+statement ok
+create schema sx
+
+onlyif flatql
+statement ok
+create table sx.t (a integer)
+
+onlyif flatql
+statement ok
+create function sx.fx () returns integer reads sql data return (select max(a) from t)
+
+onlyif flatql
+statement ok
+drop schema sx cascade
+
+onlyif flatql
+query
+select schema, name from flatql.routines
+----
+'main','f'
+'main','g'
+'main','q'
+'main','fb'
+
+# a MERGE names every column too, a method of a type is a routine
+onlyif flatql
+statement ok
+create table m (a integer, b integer)
+
+onlyif flatql
+statement ok
+create procedure pm () modifies sql data begin atomic merge into m using lg on m.a = lg.x when not matched then insert values (1, 2); end
+
+onlyif flatql
+statement error
+alter table m alter column b type text
+----
+cannot alter type of a column used by a function or procedure
+
+onlyif flatql
+statement error
+drop table m
+----
+cannot drop table m because other objects depend on it
+
+onlyif flatql
+statement ok
+create type ty as (n integer) not final method top () returns integer reads sql data
+
+onlyif flatql
+statement ok
+create method top () for ty return (select max(x) from lg)
+
+onlyif flatql
+statement error
+drop table lg
+----
+cannot drop table lg because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table lg cascade
+
+onlyif flatql
+query
+select name from flatql.routines
+----
+'f'
+'g'
+'q'
+'fb'
+
+# an INSERT without a list of columns, a column seen by a view's *, a name in escapes
+onlyif flatql
+statement ok
+create table n (a integer, b integer)
+
+onlyif flatql
+statement ok
+create view nv as select * from n
+
+onlyif flatql
+statement ok
+create procedure p1 () modifies sql data begin atomic insert into n values (1, 2); end
+
+onlyif flatql
+statement error
+alter table n drop column b
+----
+error in procedure p1 after drop column: table n has 1 columns but 2 values were supplied
+
+onlyif flatql
+statement ok
+drop procedure p1
+
+onlyif flatql
+statement ok
+create function f1 () returns integer reads sql data return (select max(b) from nv)
+
+onlyif flatql
+statement error
+alter table n drop column b
+----
+error in function f1 after drop column: no such column: b
+
+onlyif flatql
+statement ok
+drop function f1
+
+onlyif flatql
+statement ok
+create function f2 () returns integer reads sql data return (select count(*) from U&"\006E")
+
+onlyif flatql
+statement ok
+drop table n cascade
+
+onlyif flatql
+query
+select name from flatql.routines
+----
+'f'
+'g'
+'q'
+'fb'
+
+# a procedure that makes and drops a table is not held by itself
+onlyif flatql
+statement ok
+create procedure build () modifies sql data begin atomic create table made (a integer); insert into made values (1); end
+
+onlyif flatql
+statement ok
+create procedure wreck () modifies sql data begin atomic drop table made; end
+
+onlyif flatql
+statement ok
+call build()
+
+onlyif flatql
+statement ok
+call wreck()
+
+onlyif flatql
+statement ok
+call build()
+
+onlyif flatql
+statement ok
+drop table made
+
+# a DEFAULT finds a sequence in its table's database first, a body in TEMP
+onlyif flatql
+statement ok
+create sequence sd
+
+onlyif flatql
+statement ok
+create table dd (a integer default (nextval('sd')), b integer)
+
+onlyif flatql
+statement ok
+create function fd () returns integer modifies sql data return nextval('sd')
+
+onlyif flatql
+statement ok
+create temp sequence sd
+
+onlyif flatql
+statement ok
+drop sequence temp.sd
+
+onlyif flatql
+statement ok
+create temp sequence sd
+
+onlyif flatql
+statement ok
+drop function fd
+
+onlyif flatql
+statement error
+drop sequence main.sd
+----
+cannot drop sequence sd because other objects depend on it
+
+onlyif flatql
+statement ok
+drop sequence temp.sd
+
+onlyif flatql
+statement error
+drop sequence sd
+----
+cannot drop sequence sd because other objects depend on it

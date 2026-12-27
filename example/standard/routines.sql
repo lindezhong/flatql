@@ -97,3 +97,11 @@ SELECT kind(1) AS one, kind(DATE '2026-03-01') AS other FROM (VALUES (1)) AS t (
 -- one      | other
 -- a number | a day
 DROP FUNCTION kind (DATE);
+
+-- What a body uses is not dropped under it: an error, or with CASCADE the function goes too.
+CREATE TABLE visits (day DATE);
+CREATE FUNCTION visits_on (d DATE) RETURNS INTEGER READS SQL DATA
+  RETURN (SELECT count(*) FROM visits WHERE day = d);
+DROP TABLE visits;
+-- error: cannot drop table visits because other objects depend on it
+DROP TABLE visits CASCADE;

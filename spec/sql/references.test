@@ -958,7 +958,7 @@ onlyif flatql
 statement error
 select nick(owner) from pets
 ----
-a reference of type REF(human) has no scope
+no such function: nick
 
 onlyif flatql
 statement ok

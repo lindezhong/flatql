@@ -598,7 +598,7 @@ drop table dct
 
 onlyif flatql
 statement ok
-drop table dcl
+drop table dcl cascade
 
 onlyif flatql
 statement ok

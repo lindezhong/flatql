@@ -1960,17 +1960,14 @@ function ROWS.routine_routine_usage(cx, emit)
   end)
 end
 
-local SEQUENCE_CALLS = { nextval = true, currval = true, setval = true }
-
 -- The sequences NEXT VALUE FOR, nextval() and the like name in a string.
 function ROWS.routine_sequence_usage(cx, emit)
   each_routine(cx, function(r, nodes, schema)
     local had = {}
     for _, node in ipairs(nodes) do
-      local arg = node.kind == "call" and node.args and node.args[1]
-      local text = arg and SEQUENCE_CALLS[lower(tostring(node.name))] and arg.value
+      local text = require("flatql.callers").sequence_of(node)
       local db, name = nil, nil
-      if type(text) == "string" then
+      if text then
         db, name = text:match('^"?([^".]+)"?%.?"?([^".]*)"?$')
         if name == "" then
           db, name = nil, db
