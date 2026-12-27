@@ -1741,6 +1741,7 @@ local function now(session)
     return t
   end
 end
+M.now = now
 
 -- changes(), total_changes(), last_insert_rowid(): the session's counts (executor.lua
 -- counted, insert_values), for a function whose descriptor asks (connection). row: the
@@ -6033,7 +6034,7 @@ local function table_function(session, f)
   return nil
 end
 
--- JSON_TABLE's def: its columns, of the types COLUMNS gives them.
+-- JSON_TABLE's def, and XMLTABLE's: its columns, of the types COLUMNS gives them.
 local function typed_def(f, list, cx)
   local columns, by_name, convs = {}, {}, {}
   for i, c in ipairs(list) do
@@ -6301,7 +6302,7 @@ local function table_functions(cx, subs, where)
   for k, sc in ipairs(scopes) do
     local d = sc.def.tvf
     if d and d.convs then
-      -- JSON_TABLE, a function returning a table: nothing of WHERE narrows them.
+      -- JSON_TABLE, XMLTABLE, a function returning a table: nothing of WHERE narrows them.
       local fs, saved = {}, cx.used
       -- Its arguments see the tables before it only, not its own columns.
       local before = {}
@@ -6320,6 +6321,7 @@ local function table_functions(cx, subs, where)
       cx.used, cx.scopes = saved, scopes
       local all = d.unnest and d.unnest(fs)
         or d.open and d.open(fs)
+        or sc.from.json_table.xml and require("flatql.sqlxml").xmltable(sc.from, fs, d.convs, cx)
         or require("flatql.sqljson").json_table(sc.from.json_table, fs, d.convs)
       local open_gate = d.open and gate(cx, terms)
       if open_gate then

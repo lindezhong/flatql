@@ -634,6 +634,72 @@ M.xmlcast = {
   end,
 }
 
+---The rows of XMLTABLE (7.1): one for each item the rows' query gives, a column's value what its
+---own gives with that item as its context, by XMLCAST; its default when that is nothing.
+---@param from table FROM's term, whose json_table is what parsexml.lua read
+---@param fs function[] its arguments: PASSING's values, the columns' defaults
+---@param convs table[] the columns' types
+---@param cx table
+---@return fun(row: table): table[] rows for a row of FROM
+function M.xmltable(from, fs, convs, cx)
+  local spec, prepare = from.json_table, require("flatql.xqueryrun").prepare
+  local clock = cx.session and require("flatql.planner").now(cx.session)
+  local ctx =
+    { opts = setmetatable({ run = prepare(spec.xml.query, spec.xml) }, { __index = spec.xml }) }
+  ctx.now = clock
+  local columns = {}
+  for i, c in ipairs(spec.columns) do
+    if c.query then
+      local e = { opts = { type = c.type, hex = c.query.hex }, args = { {} }, home = from.home }
+      columns[i] = {
+        run = prepare(c.query.query, c.query).run,
+        cast = { opts = cast_plan(e, { { aff = "xml" } }, cx) },
+      }
+    end
+  end
+
+  -- A column's value for an item: XMLCAST(XMLQUERY(path PASSING BY REF item ...) AS type).
+  local function value(i, item, row)
+    local c, conv, x = spec.columns[i], convs[i], columns[i]
+    local items = x.run({}, item, { now = clock })
+    local v
+    if not items[1] then
+      v = c.default and fs[c.default](row) or NULL
+    elseif c.how then
+      v = values.of_items(c.how == "ref" and items or copied(items))
+    else
+      -- In a document texts next to each other are one; an attribute is in none.
+      local one = x.cast.opts.aff ~= "XML" and (not items[2] or items[1].kind == "attribute")
+      v = one and values.of_items(items) or values.of_tree(values.document(items))
+      v = M.xmlcast.fn(x.cast, v)
+    end
+    v = conv.finish(v)
+    if v == NULL and c.notnull then
+      E.raise("ERROR", 'null is not allowed in column "%s"', c.name)
+    end
+    return v
+  end
+
+  return function(row)
+    local list, rows = {}, {}
+    for i = 1, spec.n do
+      list[i] = fs[i](row)
+    end
+    for n, item in ipairs(evaluated(ctx, list) or {}) do
+      local out = {}
+      for i in ipairs(spec.columns) do
+        if columns[i] then
+          out[i] = value(i, item, row)
+        else
+          out[i] = n
+        end
+      end
+      rows[n] = out
+    end
+    return rows
+  end
+end
+
 -- x IS [NOT] CONTENT (8.2)
 M.is_content = {
   name = "is content",

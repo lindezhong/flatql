@@ -56,6 +56,7 @@ local RULES = {
     { "^invalid row version", "2201H" },
     { "^invalid condition number$", "35000" }, -- GET DIAGNOSTICS'
     { "^null value not allowed for object key$", "22004" },
+    { "^null is not allowed in column", "22004" }, -- (XMLTABLE's NOT NULL)
     { "parameter cannot be null$", "22004" },
     { "^date/time field value out of range", "22008" },
     { "^interval field value out of range", "22015" },

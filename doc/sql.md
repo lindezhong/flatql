@@ -263,7 +263,7 @@ parts:   PARTITION BY (columns)    -- beside an outer join
 table:   [db.]name [[AS] alias] | [LATERAL] (SELECT ...) [[AS] alias]
          | [LATERAL] (VALUES ...) [[AS] alias] | (tables) [[AS] alias]
          | [LATERAL] f(args) [WITH ORDINALITY] [[AS] alias]
-         | [LATERAL] JSON_TABLE(...) [[AS] alias]
+         | [LATERAL] JSON_TABLE(...) [[AS] alias] | [LATERAL] XMLTABLE(...) [[AS] alias]
          | FINAL | NEW | OLD TABLE (INSERT | UPDATE | DELETE | MERGE ...) [[AS] alias]
          -- each alias may name the columns too: [AS] alias (columns)
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
@@ -505,6 +505,40 @@ their own paths, whose `$` is that item (the [path language](functions.md#the-pa
   JSON, unless `ERROR ON ERROR`; an error of a column is the column's `ON ERROR`.
 - The paths are literals. Names of columns and paths are all different.
 - `json_table` followed by no `(` is a table's name.
+
+### XMLTABLE
+
+```sql
+XMLTABLE([XMLNAMESPACES('uri' AS prefix, ...),] 'query' [PASSING BY {REF | VALUE} x [AS name], ...]
+         COLUMNS column [, ...])
+column:  name FOR ORDINALITY
+       | name type [BY {REF | VALUE}] [DEFAULT x] [PATH 'query']
+```
+
+```sql
+SELECT o.id, i.* FROM orders AS o, XMLTABLE('/order/item' PASSING BY REF o.doc
+  COLUMNS line FOR ORDINALITY, name TEXT PATH '.', price DECIMAL(9, 2) PATH '@price',
+    size TEXT DEFAULT '-' PATH '@size') AS i;
+-- 1 | 1 | tea | 2.50 | -
+-- 1 | 2 | pot | 8.00 | -
+-- 2 | 1 | jam | 3.00 | -
+```
+
+The standard's table made of XML (ISO/IEC 9075-14 7.1, `X300` to `X305`, `X086`): a row for each
+item an [XQuery expression](#looking-into-xml) gives, its columns read by expressions of their own,
+whose context is that item. (The `orders` are those of that section.)
+
+- A column is what [`XMLCAST`](#looking-into-xml) makes of its items: text `x` in an `INTEGER`
+  column is an error, and so are two elements in any but one of type XML. Without `PATH` it is the
+  element of its name, as the name is written. None gives its `DEFAULT`, or NULL.
+- A column `XML` has copies; one of type `XML(SEQUENCE)` the items themselves `BY REF`, whose `..`
+  goes up from them. Without the words it is as `PASSING` says.
+- `PASSING`'s values and the `DEFAULT`s may read the tables before it in FROM, with or without
+  `LATERAL`. A NULL gives no rows.
+- PostgreSQL's: `PASSING x` without `BY`, options in any order, `NOT NULL` (an error where the
+  column would be NULL). Its expressions are XPath 1.0, and may be computed; here they are
+  literals, as the standard has them. A text passed is not XML: write `XML '<a/>'`.
+- `xmltable` followed by no `(` is a table's name.
 
 ### Views
 

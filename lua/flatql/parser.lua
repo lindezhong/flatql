@@ -2131,7 +2131,7 @@ function M.parse(sql, file, dynamic)
     local join, natural, jt = nil, false, nil
     while true do
       local schema, tname, sub, ntok, stok, inner, args, ordinality
-      local json_table -- the standard's: what parsejson.lua reads
+      local json_table -- the standard's, or XMLTABLE: what parsejson.lua, parsexml.lua read
       local arg_names -- a table function's (routine.lua)
       local only -- (S111)
       local delta -- FINAL | NEW | OLD TABLE (a change): delta.lua
@@ -2196,6 +2196,10 @@ function M.parse(sql, file, dynamic)
         tname, ntok = peek().value, peek()
         i = i + 2
         args, json_table = later_parsers("json").json_table()
+      elseif is_word("XMLTABLE") and is_op("(", 1) then
+        tname, ntok = peek().value, peek()
+        i = i + 2
+        args, json_table = later_parsers("xml").xml_table()
       else
         if is_word("ONLY") then
           schema, tname, ntok, stok, only = later_parsers("type").only()

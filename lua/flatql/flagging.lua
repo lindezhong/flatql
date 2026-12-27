@@ -29,7 +29,7 @@ for name in
   grouping rank dense_rank percent_rank cume_dist row_number ntile lead lag first_value
   last_value nth_value
   json_object json_array json_objectagg json_arrayagg json_value json_query json_exists
-  json_table json_serialize json_scalar json xmlagg
+  json_table json_serialize json_scalar json xmlagg xmltable
 ]]):gmatch("%S+")
 do
   STANDARD[name] = true

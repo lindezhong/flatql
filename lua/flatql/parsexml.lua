@@ -431,6 +431,24 @@ function M.new(p)
     return node(fname, args, "xmlpi", { name = name, sequence = returning() }, t)
   end
 
+  -- The text o.query read as XQuery in the scope here, into o.ns: its errors are the statement's,
+  -- at the token qt.
+  local function static(o, qt)
+    o.ns = {}
+    for k, v in pairs(scope) do
+      if k ~= HEX then
+        o.ns[k] = v
+      end
+    end
+    local ok, err = pcall(require("flatql.xquery").parse, o.query, o)
+    if not ok then
+      if type(err) ~= "table" or not err.code then
+        error(err, 0)
+      end
+      p.fail_at(qt, err.code, "%s", err.message)
+    end
+  end
+
   -- An XQuery expression, a literal, and [PASSING BY {REF | VALUE} x [AS name] [BY ...], ...]
   -- (6.18): into args and o, whose passed has a { name, ref } of each; its errors are the
   -- statement's. The mechanism that is PASSING's.
@@ -465,22 +483,11 @@ function M.new(p)
         o.passed[#args] = { name = as, ref = (how or default) == "ref", how = how }
       until not accept_op(",")
     end
-    o.vars, o.ns = vars, {}
-    for k, v in pairs(scope) do
-      if k ~= HEX then
-        o.ns[k] = v
-      end
-    end
     for i in ipairs(vars) do
       vars[vars[i]] = nil
     end
-    local ok, err = pcall(require("flatql.xquery").parse, o.query, o)
-    if not ok then
-      if type(err) ~= "table" or not err.code then
-        error(err, 0)
-      end
-      p.fail_at(qt, err.code, "%s", err.message)
-    end
+    o.vars = vars
+    static(o, qt)
     return default or item and "value" or vars[1] and "value"
   end
 
@@ -545,6 +552,91 @@ function M.new(p)
     local tytok = { pos = tt.pos, stop = peek(-1).stop, quoted = tt.quoted }
     local o = { type = ty, hex = scope[HEX] or nil, how = mechanism() }
     return node(fname, { x }, "xmlcast", o, t), ty, tytok
+  end
+
+  -- A column of XMLTABLE's: name FOR ORDINALITY | type [BY {REF | VALUE}] [DEFAULT x]
+  -- [PATH 'query'], the last two in any order, and PostgreSQL's [NOT] NULL; its default into args.
+  -- passing: the mechanism of PASSING.
+  local function table_column(args, passing)
+    local t = peek()
+    local c = { name = p.name(true), t = t }
+    if accept_kw("FOR") then
+      expect_word("ORDINALITY")
+      c.type = "INTEGER"
+      return c
+    end
+    local tt = peek()
+    c.type = p.type_name(function()
+      return is_word("PATH") or is_kw("BY") or is_kw("DEFAULT") or is_kw("NOT") or is_kw("NULL")
+    end)
+    if not c.type then
+      p.syntax()
+    end
+    c.tytok = { pos = tt.pos, stop = peek(-1).stop, quoted = tt.quoted }
+    local mt, how = peek(), mechanism()
+    if T.affinity(c.type) == "XML" and c.type:upper():find("SEQUENCE") then
+      c.how = how or passing
+      if not c.how then
+        p.fail_at(mt, "SYNTAX", "a column of type XML(SEQUENCE) needs BY REF or BY VALUE")
+      end
+    elseif how then
+      p.fail_at(mt, "SYNTAX", "only a column of type XML(SEQUENCE) has BY REF or BY VALUE")
+    end
+    local o, qt = { query = c.name, vars = {}, passed = {} }, t
+    local seen = {}
+    while true do
+      local ot = peek()
+      local w = ot.value
+      if accept_word("PATH") then
+        o.query, qt = text()
+      elseif accept_kw("DEFAULT") then
+        args[#args + 1] = parse_expr(5) -- (not NOT NULL)
+        c.default = #args
+      elseif is_kw("NULL") or is_kw("NOT") then
+        p.nonstd("[NOT] NULL in XMLTABLE")
+        c.notnull, w = accept_kw("NOT"), "NULL"
+        expect_kw("NULL")
+      else
+        break
+      end
+      w = w:upper()
+      if seen[w] then
+        p.fail_at(ot, "SYNTAX", "conflicting or redundant options for the column %s", c.name)
+      end
+      seen[w] = true
+    end
+    o.hex = scope[HEX] or nil
+    static(o, qt)
+    c.query = o
+    return c
+  end
+
+  ---XMLTABLE after its "(" (7.1): its arguments (PASSING's values, the columns' defaults) and
+  ---what sqlxml.lua xmltable takes: { xml = the rows' query, columns }.
+  function P.xml_table()
+    local args, s, outer = {}, { xml = {}, columns = {} }, scope
+    if at_call("XMLNAMESPACES") then
+      namespaces()
+      expect_op(",")
+    end
+    local passing = query(args, s.xml)
+    s.n = #args
+    expect_word("COLUMNS")
+    local names_of, ordinality = {}, false
+    repeat
+      local c = table_column(args, passing)
+      local name = c.name:lower()
+      if names_of[name] then
+        p.fail_at(c.t, "SYNTAX", 'column name "%s" is not unique', c.name)
+      elseif not c.query and ordinality then
+        p.fail_at(c.t, "SYNTAX", "only one FOR ORDINALITY column is allowed")
+      end
+      names_of[name], ordinality = true, ordinality or not c.query
+      s.columns[#s.columns + 1] = c
+    until not accept_op(",")
+    expect_op(")")
+    scope = outer
+    return args, s
   end
 
   ---A function's call after its "(", the cursor then at its ")"; the type its result is made one

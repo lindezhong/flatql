@@ -1241,8 +1241,6 @@ select xmlserialize(content xmlforest(1 as "sqlxml:a") as varchar(200))
 '<sqlxml:a xmlns:sqlxml="http://standards.iso.org/iso/9075/2003/sqlxml">1</sqlxml:a>'
 
 feature X086
-# no SQL/XML
-xfail flatql
 query
 select x.i from xmltable(xmlnamespaces('http://x.y' as "p"), '/p:a/p:b' passing by value xmlparse(document '<a xmlns="http://x.y"><b>1</b></a>' preserve whitespace) columns i integer path '.') as x
 ----
@@ -1767,8 +1765,6 @@ select xmlexists('/a/b' passing by value xmlparse(document '<a><b>1</b></a>' pre
 ----
 TRUE,FALSE
 
-# no SQL/XML
-xfail flatql
 query
 select x.b from xmltable('/a/b' passing by value xmlparse(document '<a><b>1</b><b>2</b></a>' preserve whitespace) columns b integer path '.') as x
 ----
@@ -2141,54 +2137,42 @@ select xmlvalidate(document xmlparse(document '<a/>' preserve whitespace) accord
 ----
 
 feature X300
-# no SQL/XML
-xfail flatql
 query
 select x.i, x.t, x.c from xmltable('/a/b' passing by value xmlparse(document '<a><b i="1"><t>x</t></b><b i="2"><t>y</t><c>z</c></b></a>' preserve whitespace) columns i integer path '@i', t varchar(10) path 't', c varchar(10) path 'c') as x
 ----
 1,'x',NULL
 2,'y','z'
 
-# no SQL/XML
-xfail flatql
 query
 select count(*) from xmltable('/a/c' passing by value xmlparse(document '<a><b/></a>' preserve whitespace) columns t varchar(10) path '.') as x
 ----
 0
 
-# no SQL/XML
-xfail flatql
 query
 select x.b from xmltable('/a' passing by value xmlparse(document '<a><b>1</b></a>' preserve whitespace) columns b integer) as x
 ----
 1
 
-# no SQL/XML
-xfail flatql
+# by hand: 9075-14, 6.6 GR 4 h (an XQuery error; PostgreSQL's is 22P02)
+skipif postgresql
 statement error
 select * from xmltable('/a/b' passing by value xmlparse(document '<a><b>x</b></a>' preserve whitespace) columns i integer path '.') as x
 ----
-22P02
+10000
 
 feature X301
-# no SQL/XML
-xfail flatql
 query
 select x.p, x.q from xmltable('/a/b' passing by value xmlparse(document '<a><b x="1">one</b><b x="2">two</b></a>' preserve whitespace) columns i integer path '@x', t varchar(10) path '.') as x (p, q)
 ----
 1,'one'
 2,'two'
 
-# no SQL/XML
-xfail flatql
 query
 select i, q from xmltable('/a/b' passing by value xmlparse(document '<a><b x="1">one</b></a>' preserve whitespace) columns i integer path '@x', q varchar(10) path '.') as x
 ----
 1,'one'
 
 feature X302
-# no SQL/XML
-xfail flatql
 query
 select x.n, x.t from xmltable('/a/b' passing by value xmlparse(document '<a><b>x</b><c>-</c><b>y</b></a>' preserve whitespace) columns n for ordinality, t varchar(10) path '.') as x
 ----
@@ -2201,16 +2185,12 @@ select * from xmltable('/a/b' passing by value xmlparse(document '<a><b>x</b></a
 42601
 
 feature X303
-# no SQL/XML
-xfail flatql
 query
 select x.i, x.t from xmltable('/a/b' passing by value xmlparse(document '<a><b x="1">one</b><b>two</b></a>' preserve whitespace) columns i integer default 7 path '@x', t varchar(10) path '.') as x
 ----
 1,'one'
 7,'two'
 
-# no SQL/XML
-xfail flatql
 query
 select x.i from xmltable('/a/b' passing by value xmlparse(document '<a><b>two</b></a>' preserve whitespace) columns i integer path '@x') as x
 ----
@@ -2223,8 +2203,6 @@ create table t (id integer, a xml)
 statement ok
 insert into t values (1, xmlparse(document '<r><i>10</i><i>11</i></r>' preserve whitespace)), (2, xmlparse(document '<r><i>20</i></r>' preserve whitespace)), (3, null)
 
-# no SQL/XML
-xfail flatql
 query
 select t.id, x.i from t, xmltable('/r/i' passing by value t.a columns i integer path '.') as x order by t.id, x.i
 ----
@@ -2232,8 +2210,6 @@ select t.id, x.i from t, xmltable('/r/i' passing by value t.a columns i integer 
 1,11
 2,20
 
-# no SQL/XML
-xfail flatql
 query
 select t.id, x.i from t left join lateral xmltable('/r/i' passing by value t.a columns i integer path '.') as x on true order by t.id, x.i
 ----
@@ -2243,9 +2219,8 @@ select t.id, x.i from t left join lateral xmltable('/r/i' passing by value t.a c
 3,NULL
 
 feature X305
-# by hand: 9075-14, 7.1; no SQL/XML
+# by hand: 9075-14, 7.1
 skipif postgresql
-xfail flatql
 query
 select x.b from xmltable('/a/b[@n = $n]' passing by value xmlparse(document '<a><b n="1">one</b><b n="2">two</b></a>' preserve whitespace), 2 as "n" columns b varchar(10) path '.') as x
 ----
