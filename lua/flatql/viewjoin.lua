@@ -455,7 +455,7 @@ function M.cursor(session, sel, plan)
   for m, name in ipairs(item.columns) do
     cids[m] = item.target.by_name[lower(name)]
   end
-  local cursor = { schema = item.schema, def = item.target, bases = bases }
+  local cursor = { schema = item.schema, def = item.target, store = st, bases = bases }
   cursor.alias = sel.from[item.k].alias and lower(sel.from[item.k].alias)
   -- The rows of the query, each noted with the table's row it has.
   function cursor.note(rows)

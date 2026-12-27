@@ -7330,7 +7330,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     and not (scope.def.view or scope.def.tvf or scope.def.foreign or scope.def.matview)
   then
     local bases = setmetatable({}, { __mode = "k" })
-    cursor = { schema = scope.schema, def = scope.def, bases = bases }
+    cursor = { schema = scope.schema, def = scope.def, store = scope.store, bases = bases }
     cursor.alias = scope.alias and scope.alias:lower()
     cursor.values = function(row) -- a table row's result row
       local one = {}

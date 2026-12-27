@@ -325,4 +325,35 @@ describe("the Lua API", function()
     assert.are.equal(1, all(d, "FETCH NEXT FROM c")[1][1])
     d:close()
   end)
+
+  it("writes the row a cursor is on, of a table not written before in its file", function()
+    local dir = require("spec.helpers").tmpdir()
+    local d = assert(flatql.open(dir))
+    assert(d:exec("CREATE TABLE t (a int, b text)"))
+    assert(d:exec("INSERT INTO t VALUES (1, 'x'), (2, 'y'), (3, 'z')"))
+    d:close()
+    d = assert(flatql.open(dir))
+    assert(d:exec("BEGIN; DECLARE c CURSOR FOR SELECT a, b FROM t FOR UPDATE; MOVE 2 FROM c"))
+    assert(d:exec("UPDATE t SET b = 'here' WHERE CURRENT OF c; FETCH NEXT FROM c"))
+    assert(d:exec("DELETE FROM t WHERE CURRENT OF c; COMMIT"))
+    local rows = all(d, "SELECT a, b FROM t")
+    assert.are.equal(2, #rows)
+    assert.are.equal("here", rows[2].b)
+    -- a cursor of a join: rows of the table it is one-to-one with
+    assert(d:exec("CREATE TABLE p (id int PRIMARY KEY, a int); INSERT INTO p VALUES (7, 1)"))
+    assert(d:exec("INSERT INTO p VALUES (8, 2)"))
+    assert(d:exec("CREATE TABLE k (a int PRIMARY KEY, w text); INSERT INTO k VALUES (1, 'v')"))
+    assert(d:exec("INSERT INTO k VALUES (2, 'w')"))
+    d:close()
+    d = assert(flatql.open(dir))
+    assert(d:exec([[
+      BEGIN;
+      DECLARE c CURSOR FOR SELECT p.id, p.a, w FROM p JOIN k ON k.a = p.a FOR UPDATE;
+      MOVE 2 FROM c;
+      UPDATE p SET a = 1 WHERE CURRENT OF c;
+      COMMIT;
+    ]]))
+    assert.are.equal(1, all(d, "SELECT a FROM p WHERE id = 8")[1].a)
+    d:close()
+  end)
 end)

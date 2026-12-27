@@ -407,6 +407,8 @@ end
 local function base_row(session, c, row)
   local moved = session.cursor_moved
   local target = c.base.bases[row]
+  local was = c.base.store.was -- (its rows before it was read again, to be written)
+  target = was and was[target] or target
   while moved and moved[target] do
     target = moved[target]
   end
