@@ -96,10 +96,14 @@ local function parameters(s, c)
   return out
 end
 
--- The procedure of a component, routine.lua's find's: the one of the function's database.
-local function component(session, s, c, schema)
-  local x = s.ptf[c]
-  if not x.schema and schema ~= "temp" then
+---The procedure of a component x (parseptf.lua), routine.lua's find's: the one of the function's
+---database.
+---@param session table
+---@param x table
+---@param schema string? the function's database; nil or temp: found as any
+---@return table
+function M.component(session, x, schema)
+  if not x.schema and schema and schema ~= "temp" then
     x = setmetatable({ schema = schema }, { __index = x })
   end
   local r, shown = routine.designated(session, x, "procedure")
@@ -111,7 +115,11 @@ end
 
 -- A component procedure has the parameters it is given.
 local function check_component(session, s, c, schema)
-  local r = component(session, s, c, schema)
+  local r = M.component(session, s.ptf[c], schema)
+  if schema ~= "temp" and r.d ~= (session.dbs:unit_of(schema)) then -- (as a call: sqlpath.lua)
+    local shown = "function %s cannot reference objects in database %s"
+    E.raise("ERROR", shown, s.name, r.schema)
+  end
   local def = routine.definition(r.row, r.schema)
   local want = parameters(s, c)
   local function bad(message, ...)
@@ -135,6 +143,24 @@ local function check_component(session, s, c, schema)
   for _, st in ipairs(routine.statements(def)) do
     if WRITES[st.kind] or routine.SCHEMA_STATEMENTS[st.kind] then
       bad("%s is in it, and a query writes nothing", (st.kind:gsub("_", " "):upper()))
+    end
+  end
+end
+
+---CREATE OR REPLACE PROCEDURE: the polymorphic table functions a procedure is a component of can
+---still use it.
+---@param session table
+---@param r table the procedure, as routine.lua's find's
+function M.replaced(session, r)
+  if r.row[3] ~= "procedure" then
+    return
+  end
+  for _, x in ipairs(require("flatql.callers").of(session, r.row)) do
+    local s = x.kind == "routine" and require("flatql.parser").parse(x.text)[1] or {}
+    for _, c in ipairs(s.ptf and COMPONENTS or {}) do
+      if s.ptf[c] and M.component(session, s.ptf[c], x.schema).row == r.row then
+        check_component(session, s, c, x.schema)
+      end
     end
   end
 end
@@ -371,7 +397,7 @@ function M.of(session, f)
   for _, c in ipairs(COMPONENTS) do
     if s.ptf[c] then
       check_component(session, s, c, schema) -- (one that was replaced since)
-      procedures[c] = component(session, s, c, schema)
+      procedures[c] = M.component(session, s.ptf[c], schema)
     end
   end
   local d = { name = s.name, parameters = {}, params = {}, trusted = true }

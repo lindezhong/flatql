@@ -1,0 +1,424 @@
+# What depends on a polymorphic table function made in SQL, and on its procedures (doc/sql.md,
+# "Table functions with component procedures"): DROP, CREATE OR REPLACE, renames, the catalog.
+onlyif flatql
+statement ok
+CREATE TABLE emp (name varchar(5), dept integer)
+
+onlyif flatql
+statement ok
+INSERT INTO emp VALUES ('a', 1), ('b', 2)
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE cf (INOUT z integer, r text, p text, o text, c text, n integer, res text, INOUT status char(5)) SPECIFIC cf_one BEGIN ATOMIC SET z = n; SET DESCRIPTOR PTF res VALUE 1 DATA = z; PIPE ROW PTF res; END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION f (t TABLE, n integer DEFAULT 1) RETURNS TABLE (v integer) PRIVATE (z integer) FULFILL WITH SPECIFIC PROCEDURE cf_one
+
+onlyif flatql
+statement ok
+CREATE FUNCTION f2 (t TABLE, n integer DEFAULT 1) RETURNS TABLE (v integer) PRIVATE (z integer) FULFILL WITH PROCEDURE cf
+
+onlyif flatql
+statement ok
+CREATE VIEW vf AS SELECT v, e.dept FROM f(TABLE (emp) AS e PARTITION BY dept)
+
+onlyif flatql
+statement ok
+CREATE VIEW vf2 AS SELECT * FROM f2(TABLE (f2(TABLE (emp))))
+
+onlyif flatql
+query
+SELECT * FROM vf
+----
+1,1
+1,2
+
+# a second procedure of the name would make the function's unclear
+onlyif flatql
+statement error
+CREATE PROCEDURE cf (a integer) BEGIN ATOMIC SELECT 1; END
+----
+cannot create procedure cf(integer) because other objects depend on cf(integer, text, text, text, text, integer, text, character): give its parameters' types in function f2() first
+
+# a procedure replaced is still one the functions can use
+onlyif flatql
+statement error
+CREATE OR REPLACE PROCEDURE cf (INOUT z integer, r text, p text, o text, c text, n integer, res text, status char(5)) BEGIN ATOMIC SET z = n; END
+----
+cf cannot FULFILL f: its parameter 8 (the status) is IN, not INOUT
+
+onlyif flatql
+statement error
+CREATE OR REPLACE PROCEDURE cf (INOUT z integer, r text, p text, o text, c text, n integer, res text, INOUT status char(5)) BEGIN ATOMIC SET z = n; DELETE FROM emp; END
+----
+cf cannot FULFILL f: DELETE is in it, and a query writes nothing
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE cf (INOUT z integer, r text, p text, o text, c text, n integer, res text, INOUT status char(5)) SPECIFIC cf_one BEGIN ATOMIC SET z = n + 7; SET DESCRIPTOR PTF res VALUE 1 DATA = z; PIPE ROW PTF res; END
+
+onlyif flatql
+query
+SELECT * FROM vf
+----
+8,1
+8,2
+
+onlyif flatql
+query
+SELECT * FROM vf2
+----
+8
+
+onlyif flatql
+query
+SELECT specific_name, routine_name FROM information_schema.routine_routine_usage ORDER BY 1
+----
+'f','cf'
+'f2','cf'
+
+onlyif flatql
+query
+SELECT table_name, specific_name FROM information_schema.view_routine_usage ORDER BY 1
+----
+'vf','f'
+'vf2','f2'
+
+onlyif flatql
+statement error
+DROP PROCEDURE cf
+----
+cannot drop procedure cf because other objects depend on it
+
+onlyif flatql
+statement error
+DROP SPECIFIC PROCEDURE cf_one
+----
+cannot drop procedure cf because other objects depend on it
+
+onlyif flatql
+statement error
+DROP FUNCTION f2
+----
+cannot drop function f2 because other objects depend on it
+
+onlyif flatql
+statement error
+DROP TABLE emp
+----
+cannot drop table emp because other objects depend on it
+
+# CASCADE takes the functions and their views
+onlyif flatql
+statement ok
+DROP PROCEDURE cf CASCADE
+
+onlyif flatql
+query
+SELECT name FROM flatql.routines
+----
+
+onlyif flatql
+query
+SELECT name FROM flatql.tables
+----
+'emp'
+
+# the procedures of another database of the directory; not an attached one's
+onlyif flatql
+statement ok
+CREATE DATABASE lib
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE lib.cg (r text, p text, o text, c text, res text, INOUT status char(5)) BEGIN ATOMIC PIPE ROW PTF res; END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION g (t TABLE) RETURNS TABLE (v integer) FULFILL WITH PROCEDURE lib.cg
+
+onlyif flatql
+query
+SELECT * FROM g(TABLE (emp))
+----
+NULL
+
+onlyif flatql
+statement error
+DROP SCHEMA lib RESTRICT
+----
+cannot drop schema lib because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP SCHEMA lib CASCADE
+
+onlyif flatql
+query
+SELECT name FROM flatql.routines
+----
+
+onlyif flatql
+statement ok
+ATTACH ':memory:' AS far
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE far.cg (r text, p text, o text, c text, res text, INOUT status char(5)) BEGIN ATOMIC PIPE ROW PTF res; END
+
+onlyif flatql
+statement error
+CREATE FUNCTION g (t TABLE) RETURNS TABLE (v integer) FULFILL WITH PROCEDURE far.cg
+----
+function g cannot reference objects in database far
+
+onlyif flatql
+statement ok
+CREATE FUNCTION far.g (t TABLE) RETURNS TABLE (v integer) FULFILL WITH PROCEDURE cg
+
+onlyif flatql
+query
+SELECT * FROM far.g(TABLE (emp))
+----
+NULL
+
+onlyif flatql
+statement ok
+DETACH far
+
+# the columns DESCRIBE gives, in a view: they are what it gives now
+onlyif flatql
+statement ok
+CREATE PROCEDURE dg (d1 text, own text, INOUT status char(5)) BEGIN ATOMIC COPY PTF d1 TO PTF own; END
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE fg (d1 text, res text, INOUT status char(5)) BEGIN ATOMIC PIPE ROW PTF res; END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION wide (d DESCRIPTOR DEFAULT DESCRIPTOR (a integer, b text)) RETURNS TABLE DESCRIBE WITH PROCEDURE dg FULFILL WITH PROCEDURE fg
+
+onlyif flatql
+statement ok
+CREATE VIEW w AS SELECT * FROM wide()
+
+onlyif flatql
+query
+SELECT * FROM w
+----
+NULL,NULL
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE PROCEDURE dg (d1 text, own text, INOUT status char(5)) BEGIN ATOMIC SET DESCRIPTOR PTF own COUNT = 1; SET DESCRIPTOR PTF own VALUE 1 NAME = 'z', TYPE = 4; END
+
+onlyif flatql
+query
+SELECT * FROM w
+----
+NULL
+
+onlyif flatql
+statement ok
+EXPLAIN QUERY PLAN SELECT * FROM w
+
+# the catalog
+onlyif flatql
+query
+SELECT kind, params, returns, sql FROM flatql.routines WHERE name = 'wide'
+----
+'function','[{"name": "d", "type": "DESCRIPTOR", "default": "DESCRIPTOR (a integer, b text)"}]','TABLE','CREATE FUNCTION wide (d DESCRIPTOR DEFAULT DESCRIPTOR (a integer, b text)) RETURNS TABLE DESCRIBE WITH PROCEDURE dg FULFILL WITH PROCEDURE fg'
+
+onlyif flatql
+query
+SELECT routine_name, data_type, routine_definition FROM information_schema.routines ORDER BY 1
+----
+'dg',NULL,'BEGIN ATOMIC SET DESCRIPTOR PTF own COUNT = 1; SET DESCRIPTOR PTF own VALUE 1 NAME = ''z'', TYPE = 4; END'
+'fg',NULL,'BEGIN ATOMIC PIPE ROW PTF res; END'
+'wide','MULTISET','DESCRIBE WITH PROCEDURE dg FULFILL WITH PROCEDURE fg'
+
+onlyif flatql
+query
+SELECT specific_name, parameter_name, data_type, parameter_default FROM information_schema.parameters WHERE specific_name = 'wide'
+----
+'wide','d','DESCRIPTOR','DESCRIPTOR (a integer, b text)'
+
+onlyif flatql
+query
+SELECT object_name, data_type FROM information_schema.element_types
+----
+'wide','ROW'
+
+onlyif flatql
+query
+SELECT * FROM information_schema.fields
+----
+
+# renames
+onlyif flatql
+statement ok
+CREATE PROCEDURE op (r text, p text, o text, c text, res text, INOUT status char(5)) BEGIN ATOMIC PIPE ROW PTF res; END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION o (t TABLE PASS THROUGH) RETURNS ONLY PASS THROUGH FULFILL WITH PROCEDURE op
+
+onlyif flatql
+query
+SELECT returns FROM flatql.routines WHERE name = 'o'
+----
+'ONLY PASS THROUGH'
+
+onlyif flatql
+statement ok
+CREATE VIEW ow AS SELECT e.name, emp.dept AS d FROM o(TABLE (emp) AS e PARTITION BY dept ORDER BY name), emp
+
+onlyif flatql
+statement ok
+CREATE TABLE p (a integer PRIMARY KEY, b integer)
+
+onlyif flatql
+statement ok
+CREATE TABLE q (a integer, c integer)
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE jp (r1 text, p1 text, o1 text, c1 text, r2 text, p2 text, o2 text, c2 text, res text, INOUT status char(5)) BEGIN ATOMIC PIPE ROW PTF res; END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION j (t TABLE, u TABLE) RETURNS TABLE (n integer) FULFILL WITH PROCEDURE jp
+
+onlyif flatql
+statement ok
+CREATE VIEW jv AS SELECT q.a, x.k FROM TABLE (j(TABLE (p) AS x (k, l) PARTITION BY k, TABLE (q) PARTITION BY a COPARTITION (x, q)))
+
+onlyif flatql
+statement ok
+CREATE TRIGGER tr AFTER INSERT ON p BEGIN INSERT INTO q SELECT x.a, 1 FROM TABLE (o(TABLE (p) AS x PARTITION BY a)); END
+
+onlyif flatql
+statement ok
+ALTER TABLE emp RENAME COLUMN dept TO section
+
+onlyif flatql
+statement ok
+ALTER TABLE p RENAME COLUMN a TO key1
+
+onlyif flatql
+statement ok
+ALTER TABLE q RENAME TO q2
+
+onlyif flatql
+statement ok
+ALTER TABLE q2 RENAME COLUMN a TO aa
+
+onlyif flatql
+query
+SELECT name, sql FROM flatql.tables WHERE type IN ('view', 'trigger') ORDER BY name
+----
+'jv','CREATE VIEW jv AS SELECT q2.aa, x.k FROM TABLE (j(TABLE (p) AS x (k, l) PARTITION BY k, TABLE (q2) PARTITION BY aa COPARTITION (x, q2)))'
+'ow','CREATE VIEW ow AS SELECT e.name, emp.section AS d FROM o(TABLE (emp) AS e PARTITION BY section ORDER BY name), emp'
+'tr','CREATE TRIGGER tr AFTER INSERT ON p BEGIN INSERT INTO q2 SELECT x.key1, 1 FROM TABLE (o(TABLE (p) AS x PARTITION BY key1)); END'
+'w','CREATE VIEW w AS SELECT * FROM wide()'
+
+onlyif flatql
+statement ok
+INSERT INTO p VALUES (3, 4)
+
+onlyif flatql
+query
+SELECT * FROM q2
+----
+NULL,1
+
+onlyif flatql
+query
+SELECT * FROM jv
+----
+NULL,NULL
+NULL,3
+
+onlyif flatql
+query
+SELECT view_name, table_name, column_name FROM information_schema.view_column_usage WHERE view_name = 'jv'
+----
+'jv','p','key1'
+'jv','p','b'
+'jv','q2','aa'
+'jv','q2','c'
+
+onlyif flatql
+statement error
+ALTER TABLE q2 DROP COLUMN aa
+----
+error in view jv after drop column: no such column: aa
+
+onlyif flatql
+statement error
+DROP TABLE q2
+----
+cannot drop table q2 because other objects depend on it
+
+# a domain and a table that a procedure and a function name
+onlyif flatql
+statement ok
+CREATE DOMAIN pos AS integer CHECK (VALUE > 0)
+
+onlyif flatql
+statement ok
+CREATE TABLE rate (r integer)
+
+onlyif flatql
+statement ok
+INSERT INTO rate VALUES (10)
+
+onlyif flatql
+statement ok
+CREATE PROCEDURE hp (INOUT z pos, n pos, res text, INOUT status char(5)) BEGIN ATOMIC SET z = (SELECT rate.r FROM rate) + n; SET DESCRIPTOR PTF res VALUE 1 DATA = z; PIPE ROW PTF res; END
+
+onlyif flatql
+statement ok
+CREATE FUNCTION h (n pos DEFAULT 1) RETURNS TABLE (v pos) PRIVATE (z pos) FULFILL WITH PROCEDURE hp
+
+onlyif flatql
+query
+SELECT * FROM TABLE (h())
+----
+11
+
+onlyif flatql
+statement ok
+ALTER DOMAIN pos RENAME TO positive
+
+onlyif flatql
+statement ok
+ALTER TABLE rate RENAME COLUMN r TO amount
+
+onlyif flatql
+query
+SELECT sql FROM flatql.routines WHERE name IN ('h', 'hp')
+----
+'CREATE PROCEDURE hp (INOUT z positive, n positive, res text, INOUT status char(5)) BEGIN ATOMIC SET z = (SELECT rate.amount FROM rate) + n; SET DESCRIPTOR PTF res VALUE 1 DATA = z; PIPE ROW PTF res; END'
+'CREATE FUNCTION h (n positive DEFAULT 1) RETURNS TABLE (v positive) PRIVATE (z positive) FULFILL WITH PROCEDURE hp'
+
+onlyif flatql
+query
+SELECT * FROM TABLE (h(5))
+----
+15
+
+onlyif flatql
+statement error
+DROP DOMAIN positive
+----
+cannot drop type positive because other objects depend on it
+
+onlyif flatql
+statement error
+DROP TABLE rate
+----
+cannot drop table rate because other objects depend on it

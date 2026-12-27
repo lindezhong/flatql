@@ -2016,7 +2016,7 @@ local function each_routine(cx, fn)
     if schema ~= "temp" then
       planner.fix_schema(s.body, schema)
     end
-    local nodes = nodes_of(s.body)
+    local nodes = nodes_of(s.ptf or s.body)
     local list = uses(cx, function(session)
       session.routine_body = require("flatql.routine").scope(session, row[2], s, function()
         return NULL

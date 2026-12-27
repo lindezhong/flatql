@@ -663,6 +663,7 @@ function M.create(session, s, schema)
     require("flatql.usercast").replaced(session, new)
     require("flatql.ordering").replaced(session, new)
     require("flatql.transform").replaced(session, new)
+    require("flatql.sqlptf").replaced(session, new)
   end
   if callers and before then
     -- What calls a routine calls the one it was made with (9075-2 10.4: found once).
@@ -670,10 +671,11 @@ function M.create(session, s, schema)
     if x and was then
       E.raise(
         "ERROR",
-        "cannot create %s %s because other objects depend on %s: CAST the arguments in %s first",
+        "cannot create %s %s because other objects depend on %s: %s in %s first",
         s.routine,
         shown,
         s.name .. overload.shown(signature(session, was), #signature(session, was)),
+        x.component and "give its parameters' types" or "CAST the arguments",
         x.label
       )
     end

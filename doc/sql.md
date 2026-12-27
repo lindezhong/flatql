@@ -4350,6 +4350,10 @@ procedure:  PROCEDURE name [(types)] | SPECIFIC PROCEDURE name
   EMPTY` may be written `WHEN EMPTY`, as in a call. One table at most has row semantics.
 - The function shares its name with no other routine: such functions are not overloaded. It is made
   after its procedures, which are looked for in its own database.
+- A procedure is not dropped while a function names it, but with `CASCADE`, which drops the
+  function and what uses that. `CREATE OR REPLACE PROCEDURE` is refused when the function could not
+  use the new one (`p cannot FULFILL f: ...`), and so is a second procedure of the name when the
+  function names it without its types. A view has the columns that `DESCRIBE` gives now.
 
 **The procedures' parameters** are flatql's own: their lists were not compared with the text of the
 standard, which has more of them (B208 is partial). In this order:

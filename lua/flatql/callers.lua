@@ -47,6 +47,9 @@ function M.called(session, node, home)
     x.types, x.specific = node.types, node.specific
     local ok, r = pcall(routine.designated, session, x, "procedure")
     return { ok and r or nil }
+  elseif node.component then
+    local ok, r = pcall(require("flatql.sqlptf").component, session, node, home)
+    return { ok and r or nil }
   end
   local e, kind = call_of(node)
   if not e then
@@ -260,7 +263,12 @@ M.each_object = each_object
 ---@return table[]
 function M.of(session, row)
   local out = {}
-  each_object(session, row[2], function(x, tree)
+  local names = row[2]
+  local specific = require("flatql.routine").specific(row)
+  if row[3] == "procedure" and lower(specific) ~= lower(names) then
+    names = { names, specific } -- (FULFILL WITH SPECIFIC PROCEDURE)
+  end
+  each_object(session, names, function(x, tree)
     local home, found = x.schema ~= "temp" and x.schema or nil, false
     each_node(tree, function(node)
       for _, r in ipairs(M.called(session, node, home)) do
@@ -430,6 +438,7 @@ function M.calls(session, name)
       if tok and type(node.name) == "string" and lower(node.name) == lower(name) then
         local list = M.called(session, node, home)
         at[tok.pos] = #list == 1 and list[1] or planned and false or nil
+        x.component = x.component or node.component
       end
     end)
     if next(at) then
@@ -455,6 +464,7 @@ function M.changed(before, after)
     local at = (now[o.x.row] or {})[o.x.label] or {}
     for pos, r in pairs(o.at) do
       if r and not (at[pos] and at[pos].row == r.row) then
+        o.x.component = r.row[3] == "procedure" and o.x.component -- (not a call in a DEFAULT)
         return o.x, r
       end
     end

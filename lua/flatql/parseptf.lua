@@ -335,13 +335,13 @@ function M.new(p)
   end
 
   local function component()
-    local x = {}
+    local x = { component = true }
     p.expect_kw("WITH")
     x.specific = p.accept_word("SPECIFIC") or nil
     if not p.accept_word("ROUTINE") then
       p.expect_word("PROCEDURE")
     end
-    x.schema, x.name = p.qualified()
+    x.schema, x.name, x.tok = p.qualified()
     if not x.specific and is_op("(") then
       x.types = p.signature()
     end
