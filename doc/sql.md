@@ -3643,6 +3643,9 @@ PostgreSQL's (`typecmds.c`, `domains.c`): a named type over a base type, with a
 - `ALTER COLUMN ... TYPE posint` and `ADD COLUMN ... posint` check the rows there. An
   identity column cannot be of a domain (`identity column type must be smallint,
   integer, or bigint`, as in PostgreSQL).
+- `CREATE TABLE ... AS` gives the column of a domain's values the domain's data type, without its
+  constraints, as the standard says (PostgreSQL's has the domain); so does `LIKE` of a view. `LIKE`
+  of a table keeps the domain.
 - Domains are kept in [`flatql.domains` and
   `flatql.domain_constraints`](metadata.md#stored-flatql); `COMMENT ON DOMAIN`, read with
   `obj_description('posint', 'pg_type')`.

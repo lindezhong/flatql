@@ -1,0 +1,140 @@
+# CREATE TABLE ... AS and LIKE of a view: a column of a domain has the domain's data type, without
+# its constraints (9075-2 11.3 SR 10 f); PostgreSQL's has the domain
+onlyif flatql
+statement ok
+CREATE DOMAIN d AS text CHECK (VALUE <> 'no')
+
+onlyif flatql
+statement ok
+CREATE DOMAIN n AS decimal(5, 2)
+
+onlyif flatql
+statement ok
+CREATE DOMAIN nn AS n
+
+onlyif flatql
+statement ok
+CREATE DOMAIN ar AS integer ARRAY
+
+onlyif flatql
+statement ok
+CREATE DOMAIN ts AS timestamp
+
+onlyif flatql
+statement ok
+CREATE TYPE usd AS integer
+
+onlyif flatql
+statement ok
+CREATE TABLE t (a d, b nn, c ar, e ts, f usd, g d ARRAY, h integer)
+
+onlyif flatql
+statement ok
+INSERT INTO t VALUES ('x', 1.5, ARRAY[1], TIMESTAMP '2024-01-02 03:04:05', 5, ARRAY['q'], 1)
+
+onlyif flatql
+statement ok
+CREATE TABLE c AS SELECT *, CAST('y' AS d) AS i, upper(a) AS j, coalesce(a, 'z') AS k FROM t
+
+onlyif flatql
+query
+SELECT name, type FROM flatql.columns WHERE tbl_name = 'c'
+----
+'a','TEXT'
+'b','DECIMAL'
+'c','integer ARRAY'
+'e','TIMESTAMP'
+'f','usd'
+'g','text ARRAY'
+'h','INTEGER'
+'i','TEXT'
+'j',NULL
+'k',NULL
+
+onlyif flatql
+query
+SELECT * FROM c
+----
+'x',1.50,[1],2024-01-02 03:04:05,5,["q"],1,'y','X','x'
+
+onlyif flatql
+statement ok
+INSERT INTO c (a) VALUES ('no')
+
+onlyif flatql
+statement ok
+DROP DOMAIN ts CASCADE
+
+onlyif flatql
+statement ok
+CREATE SCHEMA s
+
+onlyif flatql
+statement ok
+CREATE DOMAIN s.e AS text
+
+onlyif flatql
+statement ok
+CREATE DOMAIN s.d AS integer
+
+onlyif flatql
+statement ok
+CREATE TABLE s.t (a e, b d)
+
+onlyif flatql
+statement ok
+INSERT INTO s.t VALUES ('x', 5)
+
+onlyif flatql
+statement ok
+CREATE TABLE c2 AS SELECT a, b FROM s.t
+
+onlyif flatql
+statement ok
+CREATE TABLE c3 AS SELECT q.a FROM (SELECT * FROM s.t) AS q UNION SELECT 'w'
+
+onlyif flatql
+statement ok
+CREATE VIEW v AS SELECT a, b FROM t
+
+onlyif flatql
+statement ok
+CREATE TABLE c4 (LIKE v)
+
+onlyif flatql
+statement ok
+INSERT INTO c4 VALUES ('no', 2.345)
+
+onlyif flatql
+query
+SELECT * FROM c4
+----
+'no',2.345
+
+onlyif flatql
+statement ok
+CREATE MATERIALIZED VIEW mv AS SELECT a, b FROM t
+
+onlyif flatql
+query
+SELECT tbl_name, name, type FROM flatql.columns WHERE tbl_name IN ('c2', 'c3', 'c4', 'mv')
+----
+'c2','a','TEXT'
+'c2','b','INTEGER'
+'c3','a','TEXT'
+'c4','a','TEXT'
+'c4','b','DECIMAL'
+'mv','a','TEXT'
+'mv','b','DECIMAL'
+
+onlyif flatql
+query
+SELECT * FROM c2
+----
+'x',5
+
+onlyif flatql
+query
+SELECT * FROM mv
+----
+'x',1.50

@@ -429,9 +429,11 @@ local function colref(scope, cid, cx, env)
     name = col.name,
     -- its declared type (a view's columns show it: select.c:2040); an array's of a domain its base
     type = col.domain and col.domain.composite and not col.domain.key and col.domain.base
-      or T.charsets and col.domain and not col.domain.key and cx and cx.session and require(
-        "flatql.usercharset"
-      ).column_type(cx.session, col.domain, col.type)
+      or col.domain and not col.domain.key and cx and cx.session and require("flatql.usercharset").column_type(
+        cx.session,
+        col.domain,
+        col.type
+      )
       or col.type,
     meta = col.meta, -- (overload.lua type_of)
     distinct = col.domain and col.domain.key and col.domain or nil,

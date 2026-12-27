@@ -2925,11 +2925,21 @@ run_merge = framed(function(session, s, param)
   return merge_statement(session, s, param)
 end)
 
+-- The data type of a column or a CAST declared with a type: a domain's (9075-2 11.3 SR 10 f).
+local function data_type(session, typename)
+  local dom = typename and require("flatql.domain").of_cast(session, typename)
+  while dom and not dom.key and not dom.composite and not dom.unnamed do
+    typename = dom.base
+    dom = require("flatql.domain").of_cast(session, typename)
+  end
+  return typename
+end
+
 -- The type of a query's column that is an array, a multiset or a row, else nil: the declared one,
 -- bound and all.
 local COLLECTED = { array = true, multiset = true, row = true, object = true }
 local function collection_type_of(session, m, cast)
-  local name = m.type or cast
+  local name = data_type(session, m.type or cast)
   if name and (T.collection_type(name) or T.row_type(name) or T.affinity(name) == "XML") then
     return name
   end
@@ -2992,8 +3002,8 @@ local function as_select(session, s, param)
     seen[nm:lower()] = true
     local m, e = plan.cols[i], core[i] and core[i].expr
     local ty = collection_type_of(session, m, e and e.kind == "cast" and e.type)
-      or m.type and T.affinity(m.type)
-      or (e and e.kind == "cast" and T.affinity(e.type))
+      or m.type and T.affinity(data_type(session, m.type))
+      or (e and e.kind == "cast" and T.affinity(data_type(session, e.type)))
       or not m.mixed and AS_TYPE[m.aff]
     local set = ty == "TEXT" and T.charsets and require("flatql.charset").of_column(session, m)
     ty = set and ty .. " CHARACTER SET " .. set.name:lower() or ty
@@ -3077,7 +3087,7 @@ local function like_columns(session, s)
       for i, name in ipairs(plan.names) do
         local m = plan.cols[i]
         local ty = collection_type_of(session, m)
-          or m.type and T.affinity(m.type)
+          or m.type and T.affinity(data_type(session, m.type))
           or not m.mixed and AS_TYPE[m.aff]
         local set = ty == "TEXT" and T.charsets and require("flatql.charset").of_column(session, m)
         ty = set and ty .. " CHARACTER SET " .. set.name:lower() or ty
