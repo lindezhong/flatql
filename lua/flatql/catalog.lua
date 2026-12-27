@@ -227,6 +227,15 @@ M.SYSTEM = {
     { "source", "TEXT" },
     { "collation", "TEXT" },
   },
+  -- Transliterations made by CREATE TRANSLATION (translation.lua): the character sets they are for
+  -- and to, as written, and the specific name of their function.
+  translations = {
+    { "schema", "TEXT" },
+    { "name", "TEXT" },
+    { "source", "TEXT" },
+    { "target", "TEXT" },
+    { "routine", "TEXT" },
+  },
   -- Distinct types (the standard's S011, CREATE TYPE; distinct.lua): the type whose values
   -- they have, as written; the names of the functions that convert to and from it, NULL when
   -- not given: the type's own name, and its source type's (9075-2 9.9). A structured type
@@ -355,6 +364,7 @@ M.SYSTEM_NAMES = {
   "casts",
   "xmlschemas",
   "character_sets",
+  "translations",
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
@@ -1798,7 +1808,7 @@ function Catalog:remove_database(name)
   local lname = lower(name)
   local names = { "domains", "domain_constraints", "routines", "assertions", "types" }
   names[6], names[7], names[8] = "collations", "casts", "xmlschemas"
-  names[9] = "character_sets"
+  names[9], names[10] = "character_sets", "translations"
   for _, t in ipairs(TABLE_ROWS) do
     names[#names + 1] = t
   end

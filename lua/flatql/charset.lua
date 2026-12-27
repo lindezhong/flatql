@@ -261,6 +261,7 @@ local function of_name(session, name, home)
   end
   return nil
 end
+M.of_name = of_name
 
 local of
 
@@ -360,7 +361,10 @@ function of(e, cx)
     local overload = require("flatql.overload")
     local r = overload.noted(e)
     local name, args = lower(e.name), e.args or {}
-    if r then
+    if e.std == "translate" then
+      local to = require("flatql.translation").type_of(session, e, cx.home)
+      return of_name(session, to)
+    elseif r then
       return of_name(session, r.row[5], r.sc)
     elseif e.opts and type(e.opts.returning) == "table" then
       return of_name(session, e.opts.returning.type, e.home or cx.home)
@@ -395,10 +399,11 @@ end
 ---The character set a name given as a value means: 2C000 without one.
 ---@param session table
 ---@param text string
+---@param home string? usercharset.resolve's
 ---@return table
 ---@return table? own usercharset.find's
-function M.valid(session, text)
-  local ok, x, own = pcall(require("flatql.usercharset").resolve, session, text)
+function M.valid(session, text, home)
+  local ok, x, own = pcall(require("flatql.usercharset").resolve, session, text, home)
   if not ok then
     E.raise("ERROR", 'invalid character set name: "%s"', text)
   end

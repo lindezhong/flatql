@@ -78,6 +78,7 @@ local TABLES = {
   ".flatql/collations.json",
   ".flatql/xmlschemas.json",
   ".flatql/character_sets.json",
+  ".flatql/translations.json",
   ".flatql/periods.json",
 }
 local INTERNAL = { ".flatql-journal", ".flatql-rollback" }

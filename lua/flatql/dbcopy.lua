@@ -30,6 +30,7 @@ local OBJECTS = {
   casts = false,
   xmlschemas = 2,
   character_sets = 2,
+  translations = 2,
 }
 
 -- The foreign tables of a database, whose rows are their servers', and the triggers on them.

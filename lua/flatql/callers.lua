@@ -254,8 +254,8 @@ end
 
 M.each_object = each_object
 
----What calls a routine or converts by it (usercast.lua), but for those being dropped
----(session.dropping, a set of rows): each
+---What calls a routine or converts by it (usercast.lua, translation.lua), but for those being
+---dropped (session.dropping, a set of rows): each
 ---{ unit, schema (the session's name), row, label, drop } for M.drop. A call that may be of
 ---several, in a text that does not plan, is of each.
 ---@param session table
@@ -284,6 +284,9 @@ function M.of(session, row)
     out[#out + 1] = x
   end
   for _, x in ipairs(require("flatql.transform").of_routine(session, row)) do
+    out[#out + 1] = x
+  end
+  for _, x in ipairs(require("flatql.translation").of_routine(session, row)) do
     out[#out + 1] = x
   end
   return out
@@ -505,8 +508,8 @@ function M.drop(session, first, run)
 end
 
 ---DROP DATABASE and DROP SCHEMA: what other databases' objects call of its routines, and name
----of its domains, distinct types, collations, XML schemas and character sets; a column of a
----collation is of none. Refused, or with cascade dropped.
+---of its domains, distinct types, collations, XML schemas, character sets and transliterations;
+---a column of a collation is of none. Refused, or with cascade dropped.
 ---@param session table
 ---@param schema string
 ---@param cascade boolean?
@@ -531,9 +534,9 @@ function M.drop_schema(session, schema, cascade, run)
     end
     local of_kind = { domains = "flatql.domain", types = "flatql.distinct" }
     of_kind.collations, of_kind.xmlschemas = "flatql.collation", "flatql.xmlschema"
-    of_kind.character_sets = "flatql.usercharset"
-    for _, t in ipairs({ "domains", "types", "collations", "xmlschemas", "character_sets" }) do
-      local uses = require(of_kind[t]).uses
+    of_kind.character_sets, of_kind.translations = "flatql.usercharset", "flatql.translation"
+    for t, module in pairs(of_kind) do
+      local uses = require(module).uses
       for _, row in ipairs(d.catalog.rows[t]) do
         local of = { d = d, sc = sc, row = row }
         for _, x in ipairs(row[1] == sc and uses(session, of) or {}) do

@@ -50,6 +50,7 @@ the same commit as the data files.
 | `casts` | PostgreSQL's `pg_cast` | `schema`, `source` and `target` (the types as written, a distinct type by its name), `routine` (the [specific name](sql.md#overloading) of the function; NULL: of a distinct type's own cast), `assignment` (true: `AS ASSIGNMENT`; NULL, with a NULL `routine`: a distinct type's own cast that was dropped): [casts of your own](sql.md#casts-of-your-own) |
 | `xmlschemas` | flatql's | `schema`, `name`, `namespace` (the target namespace, `''` for none), `location` (`LOCATION`, NULL without one), `text` (the document, as written): registered [XML schemas](sql.md#xml-schemas), in the order they were made |
 | `character_sets` | flatql's | `schema`, `name`, `source` (the built-in character set whose characters it has), `collation` (`COLLATE`, NULL without one): [character sets of your own](sql.md#character-sets-of-your-own) |
+| `translations` | flatql's | `schema`, `name`, `source` and `target` (the character sets it is `FOR` and `TO`, as written), `routine` (the [specific name](sql.md#overloading) of its function): [transliterations](sql.md#transliterations) |
 | `comments` | PostgreSQL's `pg_description` | `schema`, `tbl_name`, `objtype` (`table`, `view`, `materialized view`, `foreign table`, `sequence`, `domain`, `column`, `index`, `trigger`, `server`, `foreign data wrapper`), `objname` (the column's, index's, trigger's, server's or wrapper's name; NULL for a table's, a sequence's or a domain's own, `tbl_name` its name), `description`: the comments of [`COMMENT ON`](sql.md#comment-on); a server's and a wrapper's have no `schema` or `tbl_name` |
 
 A sequence's value is not in `sequences`: it changes outside transactions, so it has a
@@ -123,10 +124,11 @@ without its functions and procedures, leaving the file as it is (a view calling 
 such function: f`). `assertions` came in 0.13.0 the same way: 0.12.0 does not check them. So
 did `types`: 0.12.0 takes a column of a distinct type, or of a structured one, for one of a type it
 does not know; and
-`casts`, `xmlschemas` and `character_sets`; but it refuses a database in which a schema has a
-default character set or a collation is for another than Unicode's (`databases.character_set`,
-`collations.character_set`). So did `periods`, whose rows 0.12.0 does not check; but it refuses a
-database with a key `WITHOUT OVERLAPS` or a `PERIOD` foreign key (`indexes.period`,
+`casts`, `xmlschemas`, `character_sets` and `translations`; but it refuses a database in which a
+schema has a default character set or a collation is for another than Unicode's
+(`databases.character_set`, `collations.character_set`). So did `periods`,
+whose rows 0.12.0 does not check; but it refuses a database with a key `WITHOUT OVERLAPS` or a
+`PERIOD` foreign key (`indexes.period`,
 `constraints.period`). A column declared `TIMETZ` or `TIME WITH TIME ZONE` holds such values from
 0.13.0 on, where 0.12.0 gave it NUMERIC affinity, as the other date and time types before 0.12.0:
 neither reads a table in which the other wrote a value of its own
@@ -346,6 +348,7 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `periods`, `key_period_usage`, `constraint_period_usage` | the [periods](sql.md#periods) of tables, `SYSTEM_TIME` too, with their columns; those in keys and foreign keys, with the constraint's table; those constraints name, a foreign key's being its parent's. PostgreSQL has none of the views of periods |
 | `domains`, `domain_constraints`, `column_domain_usage` | [domains](sql.md#domains), their `NOT NULL` and `CHECK`s, the columns of them |
 | `collations`, `collation_character_set_applicability`, `character_sets` | the [collations](functions.md#collations), `pad_attribute` `NO PAD` or `PAD SPACE`: those of `CREATE COLLATION` in their database, the built-in and the extensions' in `flatql`; the [character sets](sql.md#character-sets), the built-in ones in `flatql` too. A built-in collation is for every character set, one of `CREATE COLLATION` for that it is `FOR`, `UTF8` without one |
+| `translations` | the [transliterations](sql.md#transliterations): the character sets they are for and to, and as `translation_source_name` the [specific name](sql.md#overloading) of the function |
 | `xml_schemas`, `xml_schema_namespaces`, `xml_schema_elements` | the registered [XML schemas](sql.md#xml-schemas) by target namespace, location and name, those always there in the schema `information_schema`; the namespaces and the global elements each has, imported ones too; `xml_schema_is_permanent`, and whether schema, namespace and element are deterministic. PostgreSQL has none of them |
 | `assertions` | [assertions](sql.md#assertions): `is_deferrable`, `initially_deferred`; their conditions are among `check_constraints` |
 | `routines`, `parameters` | [functions and procedures](sql.md#functions): `routine_definition` is the body, as written; `specific_name` is the `SPECIFIC` name, else the routine's, with a number when [another routine](sql.md#overloading) has it; `is_user_defined_cast` and `is_implicitly_invocable` (`AS ASSIGNMENT`) of the function of a [cast](sql.md#casts-of-your-own). A function that `RETURNS TABLE` or `ONLY PASS THROUGH` has the `data_type` `MULTISET`, of rows whose declared columns are in `fields`; a [polymorphic](sql.md#table-functions-with-component-procedures) one's parameters may be of the `data_type` `TABLE` or `DESCRIPTOR`, and its procedures are in `routine_routine_usage`. A [method](sql.md#methods) that is made has the `routine_type` `INSTANCE METHOD`, `STATIC METHOD` or `CONSTRUCTOR METHOD`, its type in the `udt_` columns, and `SELF` as its first parameter, `is_result` with `SELF AS RESULT` |

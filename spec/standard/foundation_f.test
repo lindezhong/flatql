@@ -3400,46 +3400,40 @@ skipif postgresql
 statement ok
 create function f (s varchar(100) character set sql_text) returns varchar(100) character set sql_text language sql specific fs deterministic return upper(s)
 
-# by hand: 9075-2, 6.30, 11.45, 11.46; no translations
+# by hand: 9075-2, 6.30, 11.45, 11.46
 skipif postgresql
-xfail flatql
 statement ok
 create translation tr for sql_text to sql_text from specific function fs
 
-# by hand: 9075-2, 6.30, 11.45, 11.46; no translations
+# by hand: 9075-2, 6.30, 11.45, 11.46
 skipif postgresql
-xfail flatql
 query
 select translate(_sql_text'abc' using tr)
 ----
 'ABC'
 
-# by hand: 9075-2, 6.30, 11.45, 11.46; no translations
+# by hand: 9075-2, 6.30, 11.45, 11.46
 skipif postgresql
-xfail flatql
 statement ok
 create translation ts for sql_text to sql_text from tr
 
-# by hand: 9075-2, 6.30, 11.45, 11.46; no translations
+# by hand: 9075-2, 6.30, 11.45, 11.46
 skipif postgresql
-xfail flatql
 query
 select translate(_sql_text'abc' using ts)
 ----
 'ABC'
 
-# by hand: 9075-11, 5.65; no translations
+# by hand: 9075-11, 5.65
 skipif postgresql
-xfail flatql
 query
 select upper(translation_name) from information_schema.translations order by 1
 ----
 'TR'
 'TS'
 
-# by hand: 9075-2, 6.30, 11.45, 11.46; no translations
+# by hand: 9075-2, 6.30, 11.45, 11.46
 skipif postgresql
-xfail flatql
 statement ok
 drop translation ts
 
@@ -3455,15 +3449,13 @@ skipif postgresql
 statement ok
 create function f (s varchar(100) character set sql_text) returns varchar(100) character set sql_text language sql specific fs deterministic return upper(s)
 
-# by hand: 9075-2, 11.45; no translations
+# by hand: 9075-2, 11.45
 skipif postgresql
-xfail flatql
 statement ok
 create translation tr for sql_text to sql_text from specific function fs
 
-# by hand: 9075-11, 5.65; no translations
+# by hand: 9075-11, 5.65
 skipif postgresql
-xfail flatql
 query
 select upper(translation_source_name) from information_schema.translations
 ----

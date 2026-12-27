@@ -71,6 +71,10 @@ local VIEWS = {
     character_repertoire form_of_use default_collate_catalog default_collate_schema
     default_collate_name]],
   collations = "collation_catalog collation_schema collation_name pad_attribute",
+  translations = [[translation_catalog translation_schema translation_name
+    source_character_set_catalog source_character_set_schema source_character_set_name
+    target_character_set_catalog target_character_set_schema target_character_set_name
+    translation_source_catalog translation_source_schema translation_source_name]],
   xml_schemas = [[xml_schema_target_namespace xml_schema_location xml_schema_catalog
     xml_schema_schema xml_schema_name xml_schema_is_deterministic xml_schema_is_permanent]],
   xml_schema_namespaces = [[xml_schema_target_namespace xml_schema_location xml_schema_catalog
@@ -1284,6 +1288,29 @@ function ROWS.character_sets(cx, emit)
   end)
 end
 
+-- The source is the function, by its specific name.
+function ROWS.translations(cx, emit)
+  each_row(cx, "translations", function(schema, row, s)
+    local r = {
+      translation_catalog = OWNER,
+      translation_schema = schema,
+      translation_name = row[2],
+      translation_source_catalog = OWNER,
+      translation_source_schema = schema,
+      translation_source_name = row[5],
+    }
+    for k, what in ipairs({ "source", "target" }) do
+      local written = tostring(row[2 + k])
+      local set = require("flatql.charset").known(written)
+      local own = not set and require("flatql.usercharset").within(s.unit.catalog, s.inner, written)
+      r[what .. "_character_set_catalog"] = OWNER
+      r[what .. "_character_set_schema"] = own and cx.dbs:name_of(s.unit, own[1]) or "flatql"
+      r[what .. "_character_set_name"] = own and own[2] or set and set.name
+    end
+    emit(r)
+  end)
+end
+
 -- fn(schema, name, whether of PAD SPACE)
 local function each_collation(cx, fn)
   local realm = cx.dbs.realm
@@ -2333,6 +2360,9 @@ function ROWS.usage_privileges(cx, emit)
   end)
   each_charset(cx, function(schema, name)
     usage(schema, name, "CHARACTER SET")
+  end)
+  each_row(cx, "translations", function(schema, row)
+    usage(schema, row[2], "TRANSLATION")
   end)
 end
 

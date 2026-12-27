@@ -44,8 +44,15 @@ local function each(typename, fn)
 end
 M.each = each
 
-local function row_of(cat, sc, name)
-  for _, row in ipairs(cat.rows.character_sets) do
+---The row of a name in a database: of flatql.character_sets, or of flatql.translations, whose
+---names are looked for in the same way (translation.lua).
+---@param cat table
+---@param sc string
+---@param name string
+---@param of string? the system table
+---@return table?
+local function row_of(cat, sc, name, of)
+  for _, row in ipairs(cat.rows[of or "character_sets"]) do
     if row[C.schema] == sc and lower(row[C.name]) == lower(name) then
       return row
     end
@@ -58,13 +65,14 @@ end
 ---@param session table
 ---@param written string
 ---@param home string?
+---@param rows string? the system table (row_of's)
 ---@return table? { d, sc, row, schema }
-function M.find(session, written, home)
+function M.find(session, written, home, rows)
   local dbs = session.dbs
   local at, name = charset.parts(written)
   local function of(sch)
     local ok, d, sc = pcall(dbs.unit_of, dbs, sch)
-    local row = ok and d.catalog and row_of(d.catalog, sc, name)
+    local row = ok and d.catalog and row_of(d.catalog, sc, name, rows)
     return row and { d = d, sc = sc, row = row, schema = dbs:name_of(d, sc) } or nil
   end
   if not dbs then
@@ -81,6 +89,8 @@ function M.find(session, written, home)
   end
   return nil
 end
+
+M.row_of = row_of
 
 ---The same for what is declared in the database sc of a catalog: of that database, of main too for
 ---TEMP's.
@@ -105,14 +115,15 @@ end
 ---without one.
 ---@param session table
 ---@param written string
+---@param home string? the database of what is made with it, looked in first
 ---@return table
 ---@return table? own what M.find gives
-function M.resolve(session, written)
+function M.resolve(session, written, home)
   local x = charset.known(written)
   if x then
     return x
   end
-  local own = M.find(session, written)
+  local own = home and M.find(session, written, home) or M.find(session, written)
   if not own then
     missing(written)
   end
@@ -174,12 +185,13 @@ end
 ---@param session table
 ---@param written string
 ---@param own string
+---@param rows string? M.find's
 ---@return string?
-function M.bound(session, written, own)
-  if charset.known(written) or charset.parts(written) then
+function M.bound(session, written, own, rows)
+  if not rows and charset.known(written) or charset.parts(written) then
     return nil
   end
-  local x, mine = M.find(session, written), M.find(session, written, own)
+  local x, mine = M.find(session, written, nil, rows), M.find(session, written, own, rows)
   return x and not (mine and mine.row == x.row) and x.schema or nil
 end
 
@@ -242,11 +254,14 @@ end
 
 -- CREATE CHARACTER SET, DROP CHARACTER SET --------------------------------------------------------
 
+---@param session table
+---@param schema string
 local function writable(session, schema)
   if session.dbs.readonly or session.dbs:readonly_schema(schema) then
     E.raise("READONLY", "attempt to write a readonly database")
   end
 end
+M.writable = writable
 
 ---CREATE CHARACTER SET [db.]c [AS] GET source [COLLATE x] (11.41).
 ---@param session table
@@ -264,7 +279,7 @@ function M.create(session, s)
   if charset.builtin(s.name) or row_of(d.catalog, sc, s.name) then
     E.raise("ERROR", 'character set "%s" already exists', s.name)
   end
-  local x, own = M.resolve(session, s.source)
+  local x, own = M.resolve(session, s.source, schema)
   local coll = s.collate and require("flatql.collation").check(session, s.collate, schema)
   if not coll and own and type(own.row[C.collation]) == "string" then
     coll = own.row[C.collation]
@@ -323,6 +338,11 @@ function M.uses(session, x)
   for _, r in ipairs(cat.rows.collations) do
     if type(r[5]) == "string" and is(r[1], r[5]) then
       add(r, "collation " .. r[2], { kind = "drop_collation", names = { { name = r[2] } } })
+    end
+  end
+  for _, r in ipairs(cat.rows.translations) do
+    if is(r[1], r[3]) or is(r[1], r[4]) then
+      add(r, require("flatql.translation").object(r))
     end
   end
   callers.each_object(session, tostring(x.row[C.name]), function(o, tree)

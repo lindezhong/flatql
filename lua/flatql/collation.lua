@@ -342,7 +342,7 @@ function M.create(session, s)
   writable(session, schema)
   local set = NULL ---@type any
   if s.charset then
-    set = select(2, require("flatql.charset").valid(session, s.charset))
+    set = select(2, require("flatql.charset").valid(session, s.charset, schema))
     set = (set or UNICODE[require("flatql.charset").named(s.charset).name] == nil) and s.charset
       or NULL
     if set ~= NULL then

@@ -862,6 +862,21 @@ function M.validate(self, sql)
     end
     sets[key] = true
   end
+  -- Transliterations: a name of their database's no other has, the rest what CREATE made.
+  local translations = {}
+  for _, row in ipairs(r.translations) do
+    for k = 1, 5 do
+      if type(row[k]) ~= "string" then
+        local what = "a translation needs its schema, name, source, target and routine"
+        fail("translations", row, what)
+      end
+    end
+    local key = row[1] .. "\0" .. catalog.lower(row[2])
+    if translations[key] then
+      fail("translations", row, "translation %s is there twice", row[2])
+    end
+    translations[key] = true
+  end
   -- Assertions: a name of their database's no other has, a condition's text.
   local assertions = {}
   for _, row in ipairs(r.assertions) do
@@ -2164,6 +2179,11 @@ function Dbs:database_objects(name)
   for _, row in ipairs(self.catalog.rows.character_sets) do
     if row[1] == key then
       out[#out + 1] = ("character set %s.%s"):format(key, tostring(row[2]))
+    end
+  end
+  for _, row in ipairs(self.catalog.rows.translations) do
+    if row[1] == key then
+      out[#out + 1] = ("translation %s.%s"):format(key, tostring(row[2]))
     end
   end
   for _, row in ipairs(self.catalog.rows.assertions) do

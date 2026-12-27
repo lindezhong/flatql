@@ -2441,6 +2441,8 @@ local function call(e, cx)
       E.raise("ERROR", "collations are not supported by type %s", x.xtype or overload.name(t))
     end
     return const(collations.name(session, x))
+  elseif e.std == "translate" then
+    return require("flatql.translation").compile(e, cx, compile)
   end
   if not e.std and session and session.dbs then
     local converted = distinct.any(session)

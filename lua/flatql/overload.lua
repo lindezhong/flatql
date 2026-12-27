@@ -692,6 +692,8 @@ local function of_call(e, cx)
   elseif e.std == "measure" then
     local m = cx.win and require("flatql.planner").measure_of(e, cx)
     return m and type_of(m.ast, m.cx)
+  elseif e.std == "translate" then
+    return "TEXT"
   elseif CASTS[e] then
     return CASTS[e]
   elseif r then

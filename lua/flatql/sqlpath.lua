@@ -278,6 +278,13 @@ function M.bind(session, s)
         toks[#toks + 1] = { according.tok, require("flatql.catalog").quote_name(at) .. "." }
       end
     end
+    if session.path and own and node.kind == "call" and node.std == "translate" then
+      local using = node.opts.using
+      local at = usercharset.bound(session, using.name, own, "translations")
+      if at then
+        toks[#toks + 1] = { using.tok, require("flatql.catalog").quote_name(at) .. "." }
+      end
+    end
     if node.kind == "call" and type(node.name) == "string" and not node.std then
       call(node, node.tok)
     end

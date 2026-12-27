@@ -370,6 +370,8 @@ local SCHEMA_STATEMENTS = {
   create_collation = true,
   create_charset = true,
   drop_charset = true,
+  create_translation = true,
+  drop_translation = true,
   create_cast = true,
   drop_cast = true,
   create_ordering = true,
@@ -574,6 +576,7 @@ local function create_method(session, s, schema)
     require("flatql.usercast").replaced(session, new)
     require("flatql.ordering").replaced(session, new)
     require("flatql.transform").replaced(session, new)
+    require("flatql.translation").replaced(session, new)
   end
   return 0
 end
@@ -665,6 +668,7 @@ function M.create(session, s, schema)
     require("flatql.usercast").replaced(session, new)
     require("flatql.ordering").replaced(session, new)
     require("flatql.transform").replaced(session, new)
+    require("flatql.translation").replaced(session, new)
     require("flatql.sqlptf").replaced(session, new)
   end
   if callers and before then

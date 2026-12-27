@@ -5407,6 +5407,8 @@ local WRITES = {
   create_collation = true,
   create_charset = true,
   drop_charset = true,
+  create_translation = true,
+  drop_translation = true,
   create_xmlschema = true,
   drop_xmlschema = true,
   create_cast = true,
@@ -5749,6 +5751,12 @@ function dispatch(session, s, param, cache, autocommit)
     return result(require("flatql.usercharset").create(session, s))
   elseif k == "drop_charset" then
     return result(require("flatql.usercharset").drop(session, s))
+  elseif k == "create_translation" then
+    return result(require("flatql.translation").create(session, s))
+  elseif k == "drop_translation" then
+    return result(require("flatql.translation").drop(session, s, function(st)
+      dispatch(session, st, param, nil, autocommit)
+    end))
   elseif k == "create_xmlschema" then
     return result(require("flatql.xmlschema").create(session, s))
   elseif k == "drop_xmlschema" then

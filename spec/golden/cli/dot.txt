@@ -71,10 +71,10 @@ temp.scratch            domain_constraints      sequences
 assertions              domains                 settings
 available_extensions    extension_status        table_list
 backups                 extension_update_paths  tables
-casts                   extensions              types
-character_sets          foreign_data_wrappers   user_mappings
-collations              foreign_servers         xmlschemas
-columns                 index_columns
+casts                   extensions              translations
+character_sets          foreign_data_wrappers   types
+collations              foreign_servers         user_mappings
+columns                 index_columns           xmlschemas
 [stderr]
 Error: unknown mode nope: csv, json, line, list, table, yaml
 Error: unknown command or invalid arguments: "frobnicate". Enter ".help" for help

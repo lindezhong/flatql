@@ -158,6 +158,9 @@ CREATE COLLATION [IF NOT EXISTS] [db.]name [FOR charset] FROM collation [NO PAD 
 DROP COLLATION [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 CREATE CHARACTER SET [db.]name [AS] GET charset [COLLATE collation]
 DROP CHARACTER SET [IF EXISTS] [db.]name
+CREATE TRANSLATION [db.]name FOR charset TO charset
+  FROM { [SPECIFIC] FUNCTION [db.]function [(type)] | [db.]translation }
+DROP TRANSLATION [IF EXISTS] [db.]name
 
 CREATE XMLSCHEMA [IF NOT EXISTS] [db.]name [LOCATION 'uri'] AS 'schema document'
 DROP XMLSCHEMA [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
@@ -1965,6 +1968,40 @@ DROP CHARACTER SET label;
 
 PostgreSQL's `CREATE CONVERSION` is another thing, a function between two encodings; SQLite has
 nothing like it.
+
+### Transliterations
+
+`CREATE TRANSLATION` (the standard's F695) gives a function that makes the texts of a character set
+those of another a name, and `TRANSLATE(x USING name)` calls it:
+
+```sql
+CREATE FUNCTION plain (s VARCHAR(99)) RETURNS VARCHAR(99) CHARACTER SET graphic_irv DETERMINISTIC
+  RETURN replace(replace(s, 'é', 'e'), 'ü', 'ue');
+CREATE TRANSLATION to_plain FOR latin1 TO graphic_irv FROM FUNCTION plain;
+SELECT TRANSLATE('née für' USING to_plain);    -- nee fuer
+SELECT TRANSLATE('中' USING to_plain);
+-- error: character U+4E2D is not in the character set LATIN1
+SELECT OCTET_LENGTH('né'), OCTET_LENGTH(CONVERT('né' USING latin1));   -- 3, 2
+```
+
+- The function takes one character string and returns one. Where it names character sets they are
+  those of `FOR` and `TO`; one that names none is for any. It is of the same database as the
+  transliteration, and not called for a NULL.
+- What is given must be of the first character set, and what the function returns of the second
+  (`22021`). The result is of that one: it has its octets, and its collation.
+- `FROM` another transliteration, for the same two character sets, takes its function: the other may
+  be dropped then.
+- Its name is looked for as a [collation's is](functions.md#your-own-collations). It may be used
+  where its function may: in an index or a generated column when that is `DETERMINISTIC`.
+- `DROP TRANSLATION` has no `CASCADE`, as in the standard: a view, a condition, a trigger or a
+  routine that names it keeps it (`2BP01`). It keeps its function; `DROP FUNCTION ... CASCADE`
+  drops it with what names it. `IF EXISTS` is flatql's.
+- `CONVERT(x USING c)`, the standard's transcoding, is x as a text of the built-in character set c,
+  as `CAST(x AS TEXT CHARACTER SET c)`; the standard has it in a select list only.
+- They are kept in [`flatql.translations`](metadata.md#stored-flatql).
+
+PostgreSQL and SQLite have neither; PostgreSQL's `translate(s, from, to)` and `convert(bytes, from,
+to)` are functions of those names, which flatql does not have.
 
 ### Exact decimals
 

@@ -1,0 +1,583 @@
+# CREATE TRANSLATION, DROP TRANSLATION, TRANSLATE(x USING t) and CONVERT(x USING c) (the standard's
+# F695, F696; 9075-2 6.30, 11.45, 11.46)
+onlyif flatql
+statement ok
+CREATE FUNCTION plain (s varchar(99)) RETURNS varchar(99) CHARACTER SET graphic_irv DETERMINISTIC RETURN replace(replace(s, 'é', 'e'), 'ü', 'ue')
+
+onlyif flatql
+statement ok
+CREATE TRANSLATION to_plain FOR latin1 TO graphic_irv FROM FUNCTION plain
+
+onlyif flatql
+query
+SELECT TRANSLATE('née für' USING to_plain), TRANSLATE(NULL USING to_plain), octet_length(TRANSLATE('é' USING to_plain))
+----
+'nee fuer',NULL,1
+
+onlyif flatql
+statement error
+SELECT TRANSLATE('中' USING to_plain)
+----
+character U+4E2D is not in the character set LATIN1
+
+onlyif flatql
+statement error
+SELECT TRANSLATE('ñ' USING to_plain)
+----
+character U+00F1 is not in the character set GRAPHIC_IRV
+
+onlyif flatql
+statement error
+SELECT TRANSLATE('x' USING nope)
+----
+translation "nope" does not exist
+
+onlyif flatql
+query
+SELECT CONVERT('né' USING utf16), octet_length(CONVERT('né' USING utf16)), octet_length(CONVERT('né' USING latin1)), CONVERT(NULL USING utf8)
+----
+'né',4,2,NULL
+
+onlyif flatql
+statement error
+SELECT CONVERT('né' USING graphic_irv)
+----
+character U+00E9 is not in the character set GRAPHIC_IRV
+
+onlyif flatql
+statement error
+SELECT CONVERT('né' USING nope)
+----
+transcoding "nope" does not exist
+
+onlyif flatql
+statement error
+CREATE TRANSLATION again FOR ascii_full TO graphic_irv FROM to_plain
+----
+translation to_plain is for character set LATIN1, not ISO8BIT
+
+onlyif flatql
+statement ok
+CREATE TRANSLATION again FOR latin1 TO graphic_irv FROM to_plain
+
+onlyif flatql
+statement error
+CREATE TRANSLATION again FOR latin1 TO graphic_irv FROM to_plain
+----
+translation "again" already exists
+
+onlyif flatql
+statement error
+CREATE TRANSLATION t2 FOR latin1 TO utf8 FROM FUNCTION plain
+----
+translation function plain must return character set UTF8, not GRAPHIC_IRV
+
+onlyif flatql
+statement error
+CREATE TRANSLATION t2 FOR latin1 TO utf8 FROM FUNCTION nope
+----
+function nope does not exist
+
+onlyif flatql
+statement error
+CREATE TRANSLATION t2 FOR nope TO utf8 FROM FUNCTION plain
+----
+character set "nope" does not exist
+
+onlyif flatql
+statement ok
+CREATE FUNCTION two (a text, b text) RETURNS text RETURN a || b
+
+onlyif flatql
+statement error
+CREATE TRANSLATION t2 FOR latin1 TO utf8 FROM FUNCTION two
+----
+translation function two must have one parameter, a character string
+
+onlyif flatql
+statement ok
+CREATE FUNCTION num (a int) RETURNS text RETURN a
+
+onlyif flatql
+statement error
+CREATE TRANSLATION t2 FOR latin1 TO utf8 FROM FUNCTION num(int)
+----
+translation function num must have one parameter, a character string
+
+onlyif flatql
+statement ok
+CREATE FUNCTION len (a text) RETURNS int RETURN length(a)
+
+onlyif flatql
+statement error
+CREATE TRANSLATION t2 FOR latin1 TO utf8 FROM ROUTINE len
+----
+translation function len must return a character string
+
+onlyif flatql
+query
+SELECT * FROM flatql.translations
+----
+'main','to_plain','latin1','graphic_irv','plain'
+'main','again','latin1','graphic_irv','plain'
+
+onlyif flatql
+query
+SELECT * FROM information_schema.translations
+----
+'flatql','main','to_plain','flatql','flatql','LATIN1','flatql','flatql','GRAPHIC_IRV','flatql','main','plain'
+'flatql','main','again','flatql','flatql','LATIN1','flatql','flatql','GRAPHIC_IRV','flatql','main','plain'
+
+onlyif flatql
+statement ok
+CREATE TABLE t (a varchar(9) CHARACTER SET latin1, b text GENERATED ALWAYS AS (TRANSLATE(a USING to_plain)) STORED, CHECK (TRANSLATE(a USING to_plain) <> 'x'))
+
+onlyif flatql
+statement ok
+INSERT INTO t (a) VALUES ('né'), ('zé')
+
+onlyif flatql
+statement error
+INSERT INTO t (a) VALUES ('x')
+----
+CHECK constraint failed: TRANSLATE(a USING to_plain) <> 'x'
+
+onlyif flatql
+statement ok
+CREATE INDEX ti ON t (TRANSLATE(a USING again))
+
+onlyif flatql
+query
+SELECT a FROM t WHERE TRANSLATE(a USING again) = 'ze'
+----
+'zé'
+
+onlyif flatql
+statement ok
+EXPLAIN QUERY PLAN SELECT a FROM t WHERE TRANSLATE(a USING again) = 'ze'
+
+onlyif flatql
+query
+SELECT * FROM t
+----
+'né','ne'
+'zé','ze'
+
+onlyif flatql
+statement ok
+CREATE VIEW v AS SELECT TRANSLATE(a USING to_plain) AS p, CONVERT(a USING utf16) AS q FROM t
+
+onlyif flatql
+query
+SELECT column_name, character_set_name FROM information_schema.columns WHERE table_name = 'v'
+----
+'p','GRAPHIC_IRV'
+'q','UTF16'
+
+onlyif flatql
+query
+SELECT count(*), TRANSLATE(a USING to_plain) FROM t GROUP BY TRANSLATE(a USING to_plain) ORDER BY 2
+----
+1,'ne'
+1,'ze'
+
+onlyif flatql
+query
+SELECT TRANSLATE(max(a) USING to_plain) FROM t
+----
+'ze'
+
+onlyif flatql
+statement error
+DROP TRANSLATION to_plain
+----
+cannot drop translation to_plain because other objects depend on it
+
+onlyif flatql
+statement error
+DROP TRANSLATION again
+----
+cannot drop translation again because other objects depend on it
+
+onlyif flatql
+statement error
+DROP TRANSLATION nope
+----
+translation "nope" does not exist
+
+onlyif flatql
+statement ok
+DROP TRANSLATION IF EXISTS nope
+
+onlyif flatql
+statement error
+DROP FUNCTION plain
+----
+cannot drop function plain because other objects depend on it
+
+onlyif flatql
+statement error
+CREATE OR REPLACE FUNCTION plain (s varchar(99)) RETURNS varchar(99) CHARACTER SET latin1 DETERMINISTIC RETURN s
+----
+translation function plain must return character set GRAPHIC_IRV, not LATIN1
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE FUNCTION plain (s varchar(99)) RETURNS varchar(99) DETERMINISTIC RETURN replace(s, 'é', 'E')
+
+onlyif flatql
+query
+SELECT TRANSLATE('é' USING to_plain)
+----
+'E'
+
+onlyif flatql
+statement ok
+DROP FUNCTION plain CASCADE
+
+onlyif flatql
+query
+SELECT * FROM flatql.translations
+----
+
+onlyif flatql
+query
+SELECT name FROM flatql.tables
+----
+'t'
+
+# in a schema, and along a SQL path
+onlyif flatql
+statement ok
+CREATE SCHEMA s CREATE CHARACTER SET own AS GET latin1 COLLATE nocase CREATE FUNCTION f (x text) RETURNS text CHARACTER SET own RETURN x CREATE TRANSLATION tr FOR own TO own FROM FUNCTION f
+
+onlyif flatql
+query
+SELECT translation_name, source_character_set_schema, source_character_set_name FROM information_schema.translations
+----
+'tr','s','own'
+
+onlyif flatql
+query
+SELECT TRANSLATE('A' USING s.tr) = 'a', COLLATION FOR (TRANSLATE('A' USING s.tr))
+----
+1,'nocase'
+
+onlyif flatql
+statement error
+DROP CHARACTER SET s.own
+----
+cannot drop character set own because other objects depend on it
+
+onlyif flatql
+statement ok
+CREATE VIEW s.v AS SELECT TRANSLATE('A' USING tr) AS x
+
+onlyif flatql
+query
+SELECT * FROM s.v
+----
+'A'
+
+onlyif flatql
+statement ok
+SET PATH 's, main'
+
+onlyif flatql
+statement ok
+CREATE VIEW main.pv AS SELECT TRANSLATE('A' USING tr) AS x, U&"\0074ranslate"('é' USING "tr") AS y
+
+onlyif flatql
+query
+SELECT sql FROM flatql.tables WHERE name = 'pv'
+----
+'CREATE VIEW pv AS SELECT TRANSLATE(''A'' USING s.tr) AS x, U&"\0074ranslate"(''é'' USING s."tr") AS y'
+
+onlyif flatql
+statement ok
+SET PATH 'main'
+
+onlyif flatql
+query
+SELECT * FROM pv
+----
+'A','é'
+
+onlyif flatql
+statement error
+DROP SCHEMA s
+----
+cannot drop schema s because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP SCHEMA s CASCADE
+
+onlyif flatql
+query
+SELECT name FROM flatql.tables
+----
+'t'
+
+onlyif flatql
+statement ok
+CREATE TYPE nm AS varchar(9)
+
+onlyif flatql
+statement error
+SELECT CONVERT(CAST('a' AS nm) USING utf8)
+----
+cannot cast type nm to text CHARACTER SET utf8
+
+onlyif flatql
+query
+SELECT CONVERT(5 USING utf8), upper(5)
+----
+'5','5'
+
+onlyif flatql
+statement ok
+CREATE FUNCTION translate (a text, b text) RETURNS text RETURN a || b
+
+onlyif flatql
+query
+SELECT translate('a', 'b')
+----
+'ab'
+
+onlyif flatql
+statement error
+SELECT convert('a')
+----
+no such function: convert
+
+onlyif flatql
+statement ok
+DROP FUNCTION translate
+
+onlyif flatql
+statement ok
+DROP TYPE nm
+
+onlyif flatql
+statement ok
+DROP FUNCTION two
+
+onlyif flatql
+statement ok
+DROP FUNCTION num
+
+onlyif flatql
+statement ok
+DROP FUNCTION len
+
+# names in the new object's own schema; defaults, triggers, a function that uses its own
+onlyif flatql
+statement ok
+CREATE SCHEMA k CREATE CHARACTER SET own AS GET latin1 CREATE COLLATION cc FOR own FROM nocase CREATE CHARACTER SET two AS GET own
+
+onlyif flatql
+query
+SELECT * FROM flatql.collations
+----
+'k','cc','nocase',NULL,'own'
+
+onlyif flatql
+statement ok
+DROP SCHEMA k CASCADE
+
+onlyif flatql
+statement ok
+CREATE FUNCTION g (x text) RETURNS text RETURN upper(x)
+
+onlyif flatql
+statement ok
+CREATE TRANSLATION tr FOR utf8 TO utf8 FROM FUNCTION g
+
+onlyif flatql
+statement ok
+CREATE FUNCTION h (x text) RETURNS text RETURN TRANSLATE(x USING tr) || '!'
+
+onlyif flatql
+query
+SELECT h('é'), h('b')
+----
+'É!','B!'
+
+onlyif flatql
+statement ok
+CREATE TABLE c (a text DEFAULT (TRANSLATE('d' USING tr)))
+
+onlyif flatql
+statement ok
+INSERT INTO c DEFAULT VALUES
+
+onlyif flatql
+query
+SELECT * FROM c
+----
+'D'
+
+onlyif flatql
+statement ok
+CREATE TRIGGER trg AFTER INSERT ON c BEGIN UPDATE c SET a = TRANSLATE(NEW.a USING tr); END
+
+onlyif flatql
+statement error
+DROP TRANSLATION tr
+----
+cannot drop translation tr because other objects depend on it
+
+onlyif flatql
+statement error
+CREATE INDEX nd ON c (TRANSLATE(a USING tr))
+----
+non-deterministic functions prohibited in index expressions
+
+onlyif flatql
+statement ok
+DROP FUNCTION g CASCADE
+
+onlyif flatql
+query
+SELECT name FROM flatql.routines
+----
+
+onlyif flatql
+query
+SELECT name FROM flatql.tables
+----
+'t'
+'c'
+
+onlyif flatql
+statement ok
+CREATE FUNCTION even (x text) RETURNS text RETURN x
+
+onlyif flatql
+statement ok
+CREATE TRANSLATION rt FOR utf8 TO utf8 FROM FUNCTION even
+
+onlyif flatql
+statement ok
+CREATE OR REPLACE FUNCTION even (x text) RETURNS text RETURN CASE WHEN length(x) < 2 THEN x ELSE substr(x, 1, 1) || '.' || TRANSLATE(substr(x, 2) USING rt) END
+
+onlyif flatql
+query
+SELECT TRANSLATE('abcd' USING rt), TRANSLATE('ab' USING rt)
+----
+'a.b.c.d','a.b'
+
+onlyif flatql
+statement error
+DROP FUNCTION even
+----
+cannot drop function even because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP FUNCTION even CASCADE
+
+onlyif flatql
+query
+SELECT name FROM flatql.routines
+----
+
+onlyif flatql
+query
+SELECT * FROM flatql.translations
+----
+
+onlyif flatql
+statement ok
+CREATE FUNCTION o (x text) RETURNS text RETURN 'text'
+
+onlyif flatql
+statement ok
+CREATE FUNCTION o (x int) RETURNS text RETURN 'int'
+
+onlyif flatql
+statement error
+CREATE TRANSLATION ot FOR utf8 TO sql_text FROM FUNCTION o
+----
+function name o is not unique: give its parameters' types
+
+onlyif flatql
+statement ok
+CREATE TRANSLATION ot FOR utf8 TO sql_text FROM FUNCTION o (text)
+
+onlyif flatql
+query
+SELECT TRANSLATE(5 USING ot)
+----
+'text'
+
+onlyif flatql
+statement ok
+CREATE TRANSLATION zz FOR utf8 TO utf8 FROM SPECIFIC FUNCTION o
+
+onlyif flatql
+statement error
+CREATE TRANSLATION zz FOR utf8 TO utf8 FROM SPECIFIC FUNCTION upper
+----
+translation "zz" already exists
+
+onlyif flatql
+statement ok
+CREATE SCHEMA z CREATE FUNCTION zf (x text) RETURNS text RETURN x
+
+onlyif flatql
+statement error
+CREATE TRANSLATION zy FOR utf8 TO utf8 FROM FUNCTION z.zf
+----
+a translation is by a function of its database
+
+onlyif flatql
+statement ok
+CREATE TRANSLATION z.zz FOR utf8 TO utf8 FROM FUNCTION zf
+
+onlyif flatql
+query
+SELECT TRANSLATE('a' USING z.zz)
+----
+'a'
+
+onlyif flatql
+statement ok
+CREATE TEMP TABLE only (a text)
+
+onlyif flatql
+query
+SELECT privilege_type, object_name FROM information_schema.usage_privileges WHERE object_type = 'TRANSLATION'
+----
+'USAGE','ot'
+'USAGE','zz'
+'USAGE','zz'
+
+onlyif flatql
+statement ok
+DROP TRANSLATION z.zz
+
+onlyif flatql
+query
+SELECT CONVERT('a' USING flatql.utf16), CONVERT(a USING latin1) FROM (SELECT 'é' AS a) AS q
+----
+'a','é'
+
+onlyif flatql
+statement error
+CREATE TRANSLATION x FOR utf8 TO utf8 FROM SPECIFIC o
+----
+near "o": syntax error
+
+onlyif flatql
+statement error
+SELECT TRANSLATE('a' USING)
+----
+near ")": syntax error
+
+onlyif flatql
+query
+SELECT typeof(CONVERT(x'61' USING utf8))
+----
+'text'

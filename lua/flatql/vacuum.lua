@@ -142,7 +142,7 @@ local function metadata_rows(d, sc)
   per_table.domains, per_table.domain_constraints = true, true
   per_table.routines, per_table.assertions, per_table.types = true, true, true
   per_table.collations, per_table.casts, per_table.xmlschemas = true, true, true
-  per_table.character_sets = true
+  per_table.character_sets, per_table.translations = true, true
   for _, t in ipairs(catalog.SYSTEM_NAMES) do
     local rows = {}
     for _, row in ipairs(d.catalog.rows[t]) do

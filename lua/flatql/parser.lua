@@ -206,6 +206,8 @@ local STD_NAMES = {
   normalize = true,
   row_number = true,
   value_of = true,
+  translate = true,
+  convert = true,
 }
 -- The functions of regular expressions, and what may follow the text in each.
 local REGEX_NAMES = {
@@ -4967,6 +4969,10 @@ function M.parse(sql, file, dynamic)
           syntax = syntax,
           nonstd = nonstd,
           qualified = qualified,
+          fail_at = fail_at,
+          signature = function()
+            return later_parsers("routine").signature()
+          end,
           text = function(from)
             return sql:sub(from, toks[i - 1].stop)
           end,
@@ -5331,6 +5337,16 @@ function M.parse(sql, file, dynamic)
             local x = parse_expr()
             if is_kw("USING") then
               return done(octets() and "octet_length" or l, { x })
+            end
+          elseif l == "translate" or l == "convert" then
+            -- TRANSLATE(x USING t), CONVERT(x USING c) (F695); an ordinary call without USING.
+            local x = parse_expr()
+            if accept_kw("USING") then
+              local forms = later_parsers("charset")
+              if l == "translate" then
+                return forms.translate(x, done)
+              end
+              return forms.convert(x, done, t)
             end
           elseif l == "normalize" then
             -- NORMALIZE(x, form [, length]) (F394): the form a word; an ordinary call without.
@@ -6975,6 +6991,8 @@ function M.parse(sql, file, dynamic)
       elseif not temp and is_word("CHARACTER") and is_kw("SET", 1) then
         i = i + 2
         return later_parsers("charset").create()
+      elseif not temp and accept_word("TRANSLATION") then
+        return later_parsers("charset").create_translation()
       elseif not temp and accept_word("XMLSCHEMA") then
         return later_parsers("xml").create_schema()
       elseif not temp and accept_word("ASSERTION") then
@@ -7134,6 +7152,8 @@ function M.parse(sql, file, dynamic)
       elseif is_word("CHARACTER") and is_kw("SET", 1) then
         i = i + 2
         return later_parsers("charset").drop()
+      elseif accept_word("TRANSLATION") then
+        return later_parsers("charset").drop("drop_translation")
       elseif accept_word("XMLSCHEMA") then
         -- DROP XMLSCHEMA [IF EXISTS] [db.]x, ... [CASCADE | RESTRICT]: flatql's
         nonstd("DROP XMLSCHEMA")
@@ -7806,6 +7826,7 @@ function M.parse(sql, file, dynamic)
             and ek ~= "create_collation"
             and ek ~= "create_xmlschema"
             and ek ~= "create_charset"
+            and ek ~= "create_translation"
             and ek ~= "create_cast"
             and ek ~= "create_ordering"
             and ek ~= "create_transform"
@@ -7814,7 +7835,8 @@ function M.parse(sql, file, dynamic)
               u,
               "SYNTAX",
               "CREATE SCHEMA takes CREATE TABLE, VIEW, INDEX, SEQUENCE, TRIGGER, FUNCTION, "
-                .. "PROCEDURE, TYPE, COLLATION, CAST, ORDERING, TRANSFORM, XMLSCHEMA"
+                .. "PROCEDURE, TYPE, COLLATION, CHARACTER SET, TRANSLATION, CAST, ORDERING, "
+                .. "TRANSFORM, XMLSCHEMA"
             )
           end
           el.line, el.col = el.line or u.line, el.col or u.col
@@ -9058,6 +9080,22 @@ MED_DUMP.create_charset = function(s)
 end
 MED_DUMP.drop_charset = function(s)
   return med_head("drop-charset", s, "if_exists") .. " " .. q(s.schema, s.name)
+end
+MED_DUMP.create_translation = function(s)
+  local f = s.routine or {}
+  local from = f.name and (f.specific and "specific " or "function ") .. q(f.schema, f.name)
+  if f.types then
+    from = from .. "(" .. table.concat(f.types, ", ") .. ")"
+  end
+  return ("(create-translation %s for=%s to=%s from=%s"):format(
+    q(s.schema, s.name),
+    s.source,
+    s.target,
+    from or s.from
+  )
+end
+MED_DUMP.drop_translation = function(s)
+  return med_head("drop-translation", s, "if_exists") .. " " .. q(s.schema, s.name)
 end
 MED_DUMP.create_collation = function(s)
   local pad = s.pad ~= nil and (s.pad and " pad-space" or " no-pad") or ""
