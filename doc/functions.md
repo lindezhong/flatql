@@ -566,10 +566,11 @@ NULLs are skipped by every aggregate but `count(*)`, `array_agg`, `collect`,
 integers exactly, whatever their order: an INTEGER when the sum is within ±(2⁵³−1), else
 a decimal, where SQLite raises `integer overflow` past 2⁶³; decimals are added
 exactly too, and one REAL makes the sum a REAL. DECFLOATs are added exactly and the sum
-rounded to 34 digits once. `avg` is the exact sum over the count: write
-`round(avg(X), 2)` for fewer digits, `avg(CAST(X AS REAL))` for a REAL. `FILTER (WHERE expr)`
-feeds an aggregate only the rows where expr is true; every aggregate is also a window
-function ([SQL](sql.md#window-functions)).
+rounded to 34 digits once. Of infinities of both signs (`9e999` and `-9e999`) `sum`, `avg` and
+`total` are NULL, as `9e999 - 9e999` is and as in SQLite; PostgreSQL has `NaN`. `avg` is the
+exact sum over the count: write `round(avg(X), 2)` for fewer digits, `avg(CAST(X AS REAL))` for a
+REAL. `FILTER (WHERE expr)` feeds an aggregate only the rows where expr is true; every
+aggregate is also a window function ([SQL](sql.md#window-functions)).
 
 The variances and what follows them (the standard's T621; SQLite has none) give PostgreSQL's
 results. The variance of exact numbers is computed exactly and has the digits a quotient has

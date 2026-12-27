@@ -170,7 +170,11 @@ function acc.decfloat(st, n)
   if (st.decfloats or 0) == 0 then
     return nil
   end
-  local sum = st.approx and T.shortest(acc.value(st)) or decimal(st)
+  local value = st.approx and acc.value(st)
+  if value ~= value then
+    return T.NULL
+  end
+  local sum = value and T.shortest(value) or decimal(st)
   return n and F.ratio(sum, n, 34) or F.from(sum, 34)
 end
 
@@ -189,6 +193,12 @@ function acc.value(st)
   return st.rsum + e
 end
 
+-- A result as a REAL: of infinities of both signs there is none, NULL (as SQLite's
+-- sqlite3VdbeMemSetDouble has a NaN, and as inf - inf is).
+function acc.real(v)
+  return v == v and T.real(v) or T.NULL
+end
+
 return {
   nargs = 1,
   acc = acc,
@@ -205,6 +215,6 @@ return {
     elseif st.iv then
       return st.iv
     end
-    return acc.decfloat(st) or acc.exact(st) or T.real(acc.value(st))
+    return acc.decfloat(st) or acc.exact(st) or acc.real(acc.value(st))
   end,
 }

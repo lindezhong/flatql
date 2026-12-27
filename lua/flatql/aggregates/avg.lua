@@ -29,6 +29,6 @@ return {
     elseif sum then
       return N.div(sum, st.cnt)
     end
-    return T.real(acc.value(st) / st.cnt)
+    return acc.real(acc.value(st) / st.cnt)
   end,
 }

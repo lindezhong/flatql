@@ -1,5 +1,5 @@
--- total(X) (func.c totalFinalize): the sum as a REAL, 0.0 with no rows.
-local T = require("flatql.types")
+-- total(X) (func.c totalFinalize): the sum as a REAL, 0.0 with no rows, NULL of
+-- infinities of both signs.
 local acc = require("flatql.aggregates.sum").acc
 
 return {
@@ -15,6 +15,6 @@ return {
     if st.iv then
       require("flatql.error").raise("ERROR", "function total(interval) does not exist")
     end
-    return T.real(acc.value(st))
+    return acc.real(acc.value(st))
   end,
 }

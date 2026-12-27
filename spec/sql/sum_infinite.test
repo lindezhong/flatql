@@ -1,0 +1,41 @@
+# sum, avg and total of infinities of both signs: NULL, as SQLite has them (vdbemem.c
+# sqlite3VdbeMemSetDouble) and as inf - inf; PostgreSQL has NaN.
+
+onlyif flatql
+query
+select sum(x), avg(x), total(x) from (values (9e999), (-9e999)) as q(x)
+----
+NULL,NULL,NULL
+
+onlyif flatql
+query
+select sum(x), avg(x), total(x) from (values (9e999), (1.0), (-9e999), (2.0)) as q(x)
+----
+NULL,NULL,NULL
+
+onlyif flatql
+query
+select sum(x), avg(x) from (values (9e999), (1.0)) as q(x)
+----
+Inf,Inf
+
+onlyif flatql
+query
+select sum(x) over (order by n rows 1 preceding), avg(x) over (order by n rows 1 preceding) from (values (1, 9e999), (2, -9e999), (3, 1.0), (4, 2.0)) as q(n, x)
+----
+Inf,Inf
+NULL,NULL
+-Inf,-Inf
+3.0,1.5000000000000000
+
+onlyif flatql
+query
+select sum(x), avg(x) from (values (cast(1 as decfloat)), (9e999), (-9e999)) as q(x)
+----
+NULL,NULL
+
+onlyif flatql
+query
+select n, sum(x) from (values (1, 9e999), (1, -9e999), (2, 1.5)) as q(n, x) group by n having sum(x) is null
+----
+1,NULL
