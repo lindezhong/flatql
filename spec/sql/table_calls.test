@@ -129,3 +129,116 @@ create table b.u (a integer, g integer generated always as (cnt(a)) stored)
 onlyif flatql
 statement ok
 drop database b
+
+# a table function of another database of the directory in a view, a trigger and a CHECK, as a
+# function of one value is; an attached one's is refused
+onlyif flatql
+statement ok
+CREATE DATABASE tlib
+
+onlyif flatql
+statement ok
+CREATE FUNCTION tlib.upto (n integer) RETURNS TABLE (v integer) RETURN TABLE (SELECT value FROM generate_series(1, n))
+
+onlyif flatql
+statement ok
+CREATE VIEW three AS SELECT v FROM tlib.upto(3)
+
+onlyif flatql
+query
+SELECT * FROM three
+----
+1
+2
+3
+
+onlyif flatql
+statement ok
+CREATE VIEW two AS SELECT t.v FROM TABLE (tlib.upto(2)) AS t
+
+onlyif flatql
+query
+SELECT * FROM two
+----
+1
+2
+
+onlyif flatql
+statement ok
+SET PATH 'tlib, main'
+
+onlyif flatql
+statement ok
+CREATE VIEW four AS SELECT v FROM upto(4)
+
+onlyif flatql
+statement ok
+SET PATH 'main'
+
+onlyif flatql
+query
+SELECT count(*) FROM four
+----
+4
+
+onlyif flatql
+query
+SELECT sql FROM flatql.tables WHERE name = 'four'
+----
+'CREATE VIEW four AS SELECT v FROM tlib.upto(4)'
+
+onlyif flatql
+statement ok
+CREATE TABLE small (a integer CHECK (a IN (SELECT v FROM tlib.upto(3))))
+
+onlyif flatql
+statement ok
+INSERT INTO small VALUES (3)
+
+onlyif flatql
+statement error
+INSERT INTO small VALUES (4)
+----
+CHECK constraint failed: a IN (SELECT v FROM tlib.upto(3))
+
+onlyif flatql
+statement ok
+CREATE TRIGGER grow AFTER INSERT ON small BEGIN INSERT INTO small SELECT v FROM tlib.upto(1); END
+
+onlyif flatql
+statement ok
+INSERT INTO small VALUES (2)
+
+onlyif flatql
+query
+SELECT * FROM small
+----
+3
+2
+1
+
+onlyif flatql
+statement error
+DROP FUNCTION tlib.upto
+----
+cannot drop function upto because other objects depend on it
+
+onlyif flatql
+statement error
+CREATE VIEW no_table AS SELECT * FROM tlib.small
+----
+view no_table cannot reference objects in database tlib
+
+onlyif flatql
+statement ok
+ATTACH ':memory:' AS far
+
+onlyif flatql
+statement ok
+CREATE FUNCTION far.upto (n integer) RETURNS TABLE (v integer) RETURN TABLE (SELECT n)
+
+onlyif flatql
+statement error
+CREATE VIEW farther AS SELECT v FROM far.upto(3)
+----
+view farther cannot reference objects in database far

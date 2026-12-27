@@ -3485,7 +3485,7 @@ local function check_view_tables(session, node, schema, name, seen, what)
   for _, f in ipairs(node.from or {}) do
     if f.delta then
       planner.refuse_delta(f)
-    elseif not f.select then
+    elseif not f.select and not f.args then -- (a function's database: sqlpath.lua bind)
       check(f.schema)
     end
   end

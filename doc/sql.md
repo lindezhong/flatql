@@ -4451,8 +4451,8 @@ SELECT twice(4), CURRENT_PATH;       -- 8 | "flatql"."lib","flatql"."main"
   routine, a trigger, a table's or a domain's expression that the path finds elsewhere than in
   the object's own database is written with its database's name (`flatql.tables` and
   `INFORMATION_SCHEMA` show `lib.twice(x)`), and no later `SET PATH` changes it. An object
-  other than `temp`'s calls the functions of its own directory's databases only, not an
-  attached one's (`view v cannot reference objects in database other`).
+  other than `temp`'s calls the functions of its own directory's databases only, in expressions
+  and in FROM, not an attached one's (`view v cannot reference objects in database other`).
 - `CREATE SCHEMA app PATH lib, app ...` gives a database a path: that of the calls its objects
   keep, which is the database itself, then `temp`, without one. `SCHEMATA.sql_path` shows it.
 - `DROP FUNCTION f` asks no path: `f` is the current database's, or `temp`'s. A database whose

@@ -4326,7 +4326,7 @@ local function own_tables(session, node, schema, what)
     end
   end
   for _, f in ipairs(node.from or {}) do
-    check(not f.select and f)
+    check(not f.select and not f.args and f)
   end
   check(node.kind == "inlist" and node.table)
   for _, v in pairs(node) do
