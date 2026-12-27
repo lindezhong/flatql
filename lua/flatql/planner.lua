@@ -1345,6 +1345,12 @@ local function collecting(d, e, ctx, cx, args)
     E.raise("ERROR", "DISTINCT is not allowed in %s()", e.name:upper())
   elseif d.hypothetical then
     return hypothetical(e, ctx, cx, d, args)
+  elseif d.takes_xml then
+    local t = overload.plain(cx.session, overload.type_of(e.args[1], cx))
+    if t and T.affinity(t) ~= "XML" then
+      E.raise("ERROR", "function %s(%s) does not exist", lower(e.name), overload.name(t))
+    end
+    return
   elseif not (d.collects or d.of_multisets) then
     return
   end
@@ -2568,7 +2574,8 @@ local function call(e, cx)
   local coll = collations.merge(args) -- max(), nullif() ... compare with it
   local ctx =
     { types = T, name = e.name, collate = cmpfn(coll), now = cx.session and now(cx.session) }
-  ctx.opts = e.opts -- SQL/JSON's clauses (sqljson.lua)
+  -- SQL/JSON's clauses (sqljson.lua), SQL/XML's (sqlxml.lua)
+  ctx.opts = d.plan and d.plan(e, args) or e.opts
   if d.connection and cx.session then
     ctx.connection = connection(cx.session, e.syntax == "NEXT VALUE FOR" and next_row(cx) or nil)
   end

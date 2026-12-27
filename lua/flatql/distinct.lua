@@ -275,6 +275,9 @@ local COLLECTIONS = {
   intersection = true,
 }
 
+-- Those that make XML of a value of a distinct type, as of one of its source type (9075-14 6.14).
+local PUBLISHES = { xmlelement = true, xmlforest = true }
+
 local CHECK = {}
 
 CHECK["binary"] = function(e, cx)
@@ -475,7 +478,11 @@ CHECK["call"] = function(e, cx)
     if fits then
       n = n + 1
       same[n] = types[k]
-    elseif overload.distinct(types[k]) and not (type(takes) == "table" and next(takes) == nil) then
+    elseif
+      overload.distinct(types[k])
+      and not (PUBLISHES[e.std] and not (T.row_type(types[k]) or {}).object)
+      and not (type(takes) == "table" and next(takes) == nil)
+    then
       local shown = overload.shown(types, #args)
       E.raise("ERROR", "function %s%s does not exist", e.name, shown)
     end

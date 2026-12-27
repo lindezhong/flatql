@@ -186,6 +186,7 @@ M.BUILTIN = {
     "json_group_array",
     "json_group_object",
     "json_objectagg",
+    "xmlagg",
     "jsonb_group_array",
     "jsonb_group_object",
     "listagg",

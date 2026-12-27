@@ -2,6 +2,8 @@
 -- with std and opts, as sqlxml.lua describes them. Made at the first use (parser.lua
 -- later_parsers).
 local T = require("flatql.types")
+local map = require("flatql.xmlmap")
+local names = require("flatql.xmlparse")
 local write = require("flatql.xmlwrite")
 
 local M = {}
@@ -14,8 +16,9 @@ end
 
 function M.new(p)
   local is_kw, is_word, is_op = p.is_kw, p.is_word, p.is_op
-  local accept_word, expect_word = p.accept_word, p.expect_word
-  local expect_kw, advance, peek, parse_expr = p.expect_kw, p.advance, p.peek, p.parse_expr
+  local accept_kw, accept_word, accept_op = p.accept_kw, p.accept_word, p.accept_op
+  local expect_kw, expect_word, expect_op = p.expect_kw, p.expect_word, p.expect_op
+  local advance, peek, parse_expr = p.advance, p.peek, p.parse_expr
 
   local P = {}
 
@@ -112,7 +115,7 @@ function M.new(p)
     end
     if is_kw("WITH") or is_word("WITH") then
       advance(1)
-      o.bom = not (accept_word("NO") or p.accept_kw("NO"))
+      o.bom = not (accept_word("NO") or accept_kw("NO"))
       expect_word("BOM")
     end
     if accept_word("VERSION") then
@@ -132,6 +135,189 @@ function M.new(p)
       o.indent = true
     end
     return node(fname, { x }, "xmlserialize", o, t), ty, tytok
+  end
+
+  -- The namespaces in scope where the parser is (10.12): prefix, or "" for the default one, to URI.
+  local scope = {
+    xml = names.XML_NS,
+    xs = map.XSD_NS,
+    xsi = map.XSI_NS,
+    sqlxml = map.SQLXML_NS,
+  }
+
+  -- XMLNAMESPACES('uri' AS prefix | DEFAULT 'uri' | NO DEFAULT, ...) (11.3), the cursor at it: in
+  -- scope from now on.
+  local function namespaces()
+    advance(1)
+    expect_op("(")
+    local seen, inner = {}, setmetatable({}, { __index = scope })
+    repeat
+      local t, prefix, uri, ut = peek(), "", false, nil ---@type table, string, any, any
+      if accept_word("NO") or accept_kw("NO") then
+        expect_kw("DEFAULT")
+      elseif accept_kw("DEFAULT") then
+        uri, ut = text()
+        uri = uri ~= "" and uri
+      else
+        uri, ut = text()
+        expect_kw("AS")
+        t = peek()
+        prefix = p.name(true)
+        if not names.ncname(prefix) or prefix == "xml" or prefix == "xmlns" then
+          p.fail_at(t, "SYNTAX", '"%s" cannot be an XML namespace prefix', prefix)
+        elseif uri == "" then
+          p.fail_at(ut, "SYNTAX", "an XML namespace prefix needs a URI")
+        end
+      end
+      if uri == names.XML_NS or uri == names.XMLNS_NS then
+        p.fail_at(ut, "SYNTAX", "the XML namespace %s cannot be declared", uri)
+      elseif seen[prefix] then
+        local what = prefix == "" and "the default XML namespace"
+          or ('the prefix "%s"'):format(prefix)
+        p.fail_at(t, "SYNTAX", "%s is declared twice", what)
+      end
+      seen[prefix], inner[prefix] = true, uri
+    until not accept_op(",")
+    expect_op(")")
+    scope = inner
+  end
+
+  local function at_call(word)
+    return is_word(word) and is_op("(", 1)
+  end
+
+  -- An identifier as a name with its namespace: { prefix, local name, uri }.
+  local function qname(s, t, attribute)
+    local prefix, name = names.qname(s)
+    if not name or attribute and (s == "xmlns" or prefix == "xmlns") then
+      p.fail_at(t, "SYNTAX", '"%s" cannot be the name of an XML %s', s, attribute or "element")
+    end
+    local uri = scope[prefix or ""] ---@type any
+    if attribute and not prefix then
+      uri = nil
+    elseif prefix and not uri then
+      p.fail_at(t, "SYNTAX", 'the XML namespace prefix "%s" is not declared', prefix)
+    end
+    return { prefix, name, uri or nil }
+  end
+
+  -- x [AS n], ...: values into args, names into list, false for one that is the column's.
+  local function named_values(args, list, attribute)
+    repeat
+      local t, x = peek(), parse_expr()
+      args[#args + 1] = x
+      if accept_kw("AS") then
+        local nt = peek()
+        list[#args] = qname(p.name(true), nt, attribute)
+      elseif x.kind == "column" then
+        list[#args] = false
+      else
+        local what = attribute and "attribute" or "element"
+        p.fail_at(t, "SYNTAX", "unnamed XML %s value must be a column reference", what)
+      end
+    until not accept_op(",")
+  end
+
+  -- [OPTION {NULL | EMPTY | ABSENT | NIL} ON NULL | NIL ON NO CONTENT]
+  local function content_option()
+    if not accept_word("OPTION") then
+      return nil
+    end
+    for _, w in ipairs({ "NULL", "EMPTY", "ABSENT", "NIL" }) do
+      if accept_kw(w) or accept_word(w) then
+        expect_kw("ON")
+        if w == "NIL" and (accept_kw("NO") or accept_word("NO")) then
+          expect_word("CONTENT")
+          return "nil on no content"
+        end
+        expect_kw("NULL")
+        return w:lower()
+      end
+    end
+    p.syntax()
+  end
+
+  -- XMLELEMENT(NAME n [, XMLNAMESPACES(...)] [, XMLATTRIBUTES(...)] [, content ...] [OPTION ...]
+  function parse.xmlelement(fname, t)
+    expect_word("NAME")
+    local nt = peek()
+    local name = p.name(true)
+    local o, args, outer = { n = 0, names = {} }, {}, scope
+    local more = accept_op(",")
+    if more and at_call("XMLNAMESPACES") then
+      namespaces()
+      more = accept_op(",")
+    end
+    if more and at_call("XMLATTRIBUTES") then
+      advance(2)
+      named_values(args, o.names, "attribute")
+      expect_op(")")
+      o.n, o.attributes = #args, true
+      more = accept_op(",")
+    end
+    while more do
+      args[#args + 1] = parse_expr()
+      more = accept_op(",")
+    end
+    o.name = qname(name, nt)
+    if #args > o.n then
+      local ot = peek()
+      o.option = content_option()
+      for i = 1, o.n do
+        local a = o.names[i]
+        if a and a[2] == "nil" and a[3] == map.XSI_NS then
+          p.fail_at(ot, "SYNTAX", "an XML element with xsi:nil has no content")
+        end
+      end
+    end
+    scope = outer
+    return node(fname, args, "xmlelement", o, t)
+  end
+
+  -- XMLFOREST([XMLNAMESPACES(...),] x [AS n], ... [OPTION ...]
+  function parse.xmlforest(fname, t)
+    local o, args, outer = { names = {} }, {}, scope
+    if at_call("XMLNAMESPACES") then
+      namespaces()
+      expect_op(",")
+    end
+    named_values(args, o.names)
+    o.n, o.option = #args, content_option()
+    scope = outer
+    return node(fname, args, "xmlforest", o, t)
+  end
+
+  function parse.xmlconcat(fname, t)
+    local args = {}
+    repeat
+      args[#args + 1] = xml_arg()
+    until not accept_op(",")
+    return node(fname, args, "xmlconcat", {}, t)
+  end
+
+  function parse.xmldocument(fname, t)
+    return node(fname, { xml_arg() }, "xmldocument", {}, t)
+  end
+
+  function parse.xmlcomment(fname, t)
+    return node(fname, { parse_expr() }, "xmlcomment", {}, t)
+  end
+
+  function parse.xmltext(fname, t)
+    return node(fname, { parse_expr() }, "xmltext", {}, t)
+  end
+
+  -- XMLPI(NAME n [, x]
+  function parse.xmlpi(fname, t)
+    expect_word("NAME")
+    local nt = peek()
+    local name = p.name(true)
+    if name:lower() == "xml" then
+      p.fail_at(nt, "ERROR", 'invalid XML processing instruction: its name cannot be "%s"', name)
+    elseif not names.ncname(name) then
+      p.fail_at(nt, "SYNTAX", '"%s" cannot be the name of an XML processing instruction', name)
+    end
+    return node(fname, accept_op(",") and { parse_expr() } or {}, "xmlpi", { name = name }, t)
   end
 
   ---A function's call after its "(", the cursor then at its ")"; the type its result is made one

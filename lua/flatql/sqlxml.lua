@@ -2,11 +2,14 @@
 -- sqljson.lua's.
 local E = require("flatql.error")
 local T = require("flatql.types")
+local map = require("flatql.xmlmap")
 local parse = require("flatql.xmlparse")
 local values = require("flatql.xmlvalue")
 local write = require("flatql.xmlwrite")
 
 local M = {}
+
+local NULL = T.NULL
 
 -- What a function takes that must be XML.
 local function xml(v, what)
@@ -39,6 +42,226 @@ M.xmlparse = {
       E.raise("ERROR", "argument of XMLPARSE must be type text, not type %s", T.type_name(x))
     end
     return values.of_text(x, o)
+  end,
+}
+
+local function new_doc()
+  return { kind = "document", children = {} }
+end
+
+---The values list[from..to] one after the other (10.14): NULLs are left out, NULL when there are
+---only such.
+function M.concat(list, from, to)
+  local doc
+  for i = from, to do
+    if list[i] ~= NULL then
+      doc = doc or new_doc()
+      map.append(doc, doc, list[i], {})
+    end
+  end
+  return doc and values.of_tree(doc) or NULL
+end
+
+-- An element with the values list[from..to] as its content (10.13), added to doc; whether the
+-- result is NULL instead. name: { prefix, local name, uri }; option: the XML content option.
+local function construct(doc, name, attrs, list, from, to, option, o)
+  local all_null = to >= from
+  for i = from, to do
+    all_null = all_null and list[i] == NULL
+  end
+  if all_null and (option == "null" or option == "absent") then
+    return option == "null"
+  end
+  local e = map.element(doc, name[2], name[1], name[3])
+  for _, a in ipairs(attrs or {}) do
+    a.parent = e
+    e.attrs[#e.attrs + 1] = a
+  end
+  for i = from, to do
+    if list[i] ~= NULL then
+      map.append(doc, e, list[i], o)
+    end
+  end
+  local nilled = option == "nil" and all_null
+  if option == "nil on no content" then
+    nilled = true
+    for _, c in ipairs(e.children) do
+      nilled = nilled and c.kind ~= "element" and c.kind ~= "text"
+    end
+  end
+  if nilled then
+    map.nilled(e)
+  end
+  doc.children[#doc.children + 1] = e
+  return false
+end
+
+-- What XMLATTRIBUTES and XMLFOREST take: a value without AS is a column, whose name it has (6.14
+-- SR 3 d, 6.15 SR 2 c); args: the compiled values. No two attributes may have one name.
+local function named(e, args)
+  local o, names, seen = e.opts, {}, {}
+  for i = 1, o.n do
+    local name = o.names[i] or { nil, map.name(args[i].name or e.args[i].name, true) }
+    names[i] = name
+    if o.attributes then
+      local key = (name[3] or "") .. "\0" .. name[2]
+      if seen[key] then
+        E.raise("ERROR", 'XML attribute name "%s" appears more than once', name[2])
+      end
+      seen[key] = true
+      if args[i].aff == "xml" then
+        E.raise("ERROR", "argument of XMLATTRIBUTES must not be type xml")
+      end
+    end
+  end
+  return setmetatable({ names = names }, { __index = o })
+end
+
+-- XMLELEMENT(NAME n [, XMLATTRIBUTES(...)] [, content ...] [OPTION ...]) (6.14): args are the
+-- attributes' values (opts.n), then the contents.
+M.xmlelement = {
+  name = "xmlelement",
+  nargs = -1,
+  deterministic = true,
+  trusted = true,
+  affinity = "xml",
+  plan = named,
+  fn = function(ctx, ...)
+    local o, list, attrs = ctx.opts, { ... }, {}
+    local doc = new_doc()
+    for i = 1, o.n do
+      local v, name = list[i], o.names[i]
+      if v ~= NULL then
+        if T.is_xml(v) or T.is_collection(v) or T.is_row(v) then
+          E.raise("ERROR", "argument of XMLATTRIBUTES must not be type %s", T.type_name(v))
+        end
+        attrs[#attrs + 1] = {
+          kind = "attribute",
+          name = name[2],
+          prefix = name[1],
+          uri = name[3],
+          value = map.text(v, o.hex),
+        }
+        if attrs[#attrs].value:find("[\1-\8\11\12\14-\31]") then
+          doc.version = "1.1"
+        end
+      end
+    end
+    local null = construct(doc, o.name, attrs, list, o.n + 1, select("#", ...), o.option, o)
+    return null and NULL or values.of_tree(doc)
+  end,
+}
+
+-- XMLFOREST(x [AS n], ... [OPTION ...]) (6.15): an element of each value.
+M.xmlforest = {
+  name = "xmlforest",
+  nargs = -1,
+  deterministic = true,
+  trusted = true,
+  affinity = "xml",
+  plan = named,
+  fn = function(ctx, ...)
+    local o, list = ctx.opts, { ... }
+    local doc, some = new_doc(), false
+    for i = 1, o.n do
+      some = not construct(doc, o.names[i], nil, list, i, i, o.option or "null", o) or some
+    end
+    return some and values.of_tree(doc) or NULL
+  end,
+}
+
+-- XMLCONCAT(x, ...) (6.12)
+M.xmlconcat = {
+  name = "xmlconcat",
+  nargs = -1,
+  deterministic = true,
+  trusted = true,
+  affinity = "xml",
+  fn = function(_, ...)
+    local list, n = { ... }, select("#", ...)
+    for i = 1, n do
+      if list[i] ~= NULL then
+        xml(list[i], "XMLCONCAT")
+      end
+    end
+    return M.concat(list, 1, n)
+  end,
+}
+
+-- XMLDOCUMENT(x) (6.13): a document node with x in it, which an XML value here has always.
+M.xmldocument = {
+  name = "xmldocument",
+  nargs = 1,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  affinity = "xml",
+  fn = function(_, x)
+    return xml(x, "XMLDOCUMENT")
+  end,
+}
+
+-- A value of one node.
+local function single(node)
+  local doc = new_doc()
+  doc.children[1], node.parent = node, doc
+  doc.version = node.value:find("[\1-\8\11\12\14-\31]") and "1.1" or nil
+  return values.of_tree(doc)
+end
+
+local function characters(x, what)
+  if type(x) ~= "string" then
+    E.raise("ERROR", "argument of %s must be type text, not type %s", what, T.type_name(x))
+  end
+  return map.text(x)
+end
+
+-- XMLCOMMENT(x) (6.11)
+M.xmlcomment = {
+  name = "xmlcomment",
+  nargs = 1,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  affinity = "xml",
+  fn = function(_, x)
+    x = characters(x, "XMLCOMMENT")
+    if x:find("--", 1, true) or x:sub(-1) == "-" then
+      E.raise("ERROR", "invalid XML comment")
+    end
+    return single({ kind = "comment", value = x })
+  end,
+}
+
+-- XMLPI(NAME n [, x]) (6.17)
+M.xmlpi = {
+  name = "xmlpi",
+  nargs = -1,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  affinity = "xml",
+  fn = function(ctx, x)
+    x = x and characters(x, "XMLPI") or ""
+    if x:find("?>", 1, true) then
+      E.raise("ERROR", 'invalid XML processing instruction: it cannot have "?>" in it')
+    end
+    return single({ kind = "pi", name = ctx.opts.name, value = x:match("^[ \t\r\n]*(.*)$") })
+  end,
+}
+
+-- XMLTEXT(x) (6.19)
+M.xmltext = {
+  name = "xmltext",
+  nargs = 1,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  affinity = "xml",
+  fn = function(_, x)
+    local doc = new_doc()
+    map.append(doc, doc, characters(x, "XMLTEXT"), {})
+    return values.of_tree(doc)
   end,
 }
 

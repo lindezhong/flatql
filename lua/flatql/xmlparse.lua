@@ -396,11 +396,21 @@ function M.parse(text, o)
     return stop + 2
   end
 
-  local root_scope = { xml = M.XML_NS, [""] = false }
+  -- The namespaces in scope where the parser is: prefix, "" for the default one, to URI or false.
+  local scope = { xml = M.XML_NS, [""] = false }
+
+  -- What an element declared goes out of scope: { prefix, what it was before }, ...
+  local function undo(before)
+    for k = #before, 1, -1 do
+      scope[before[k][1]] = before[k][2]
+    end
+  end
+
   local depth = 0
 
-  -- An element's start tag at i: the element, where the tag ends, whether it is the whole one.
-  local function start_tag(i, parent, scope)
+  -- An element's start tag at i: the element, where the tag ends, whether it is the whole one,
+  -- what its end undoes.
+  local function start_tag(i, parent)
     local raw, p = match(src, "^([^%s/>=<&'\"]+)()", i + 1)
     if not raw then
       fail(i, "a < that begins no tag")
@@ -444,7 +454,7 @@ function M.parse(text, o)
       end
     end
     -- its namespaces, then the names
-    local inner = scope
+    local before = {}
     for _, a in ipairs(found) do
       local prefix = a[1] == "xmlns" and "" or match(a[1], "^xmlns:(.*)$")
       if prefix then
@@ -459,11 +469,9 @@ function M.parse(text, o)
         then
           fail(i, "the namespace prefix %q cannot be declared so", prefix)
         end
-        if inner == scope then
-          inner = setmetatable({}, { __index = scope })
-          el.decls = {}
-        end
-        inner[prefix] = uri ~= "" and uri or false
+        el.decls = el.decls or {}
+        before[#before + 1] = { prefix, scope[prefix] }
+        scope[prefix] = uri ~= "" and uri or false
         if prefix ~= "xml" then
           el.decls[#el.decls + 1] = { prefix, uri }
         end
@@ -471,7 +479,7 @@ function M.parse(text, o)
       end
     end
     el.name, el.prefix = own[2], own[1] or nil
-    el.uri = inner[own[1] or ""] or nil
+    el.uri = scope[own[1] or ""] or nil
     if own[1] and not el.uri then
       fail(i, "the namespace prefix %q is not declared", own[1])
     end
@@ -479,7 +487,7 @@ function M.parse(text, o)
     for _, a in ipairs(found) do
       if not a.decl then
         local n = name_of(a[1], i)
-        local uri = n[1] and inner[n[1]] or nil
+        local uri = n[1] and scope[n[1]] or nil
         if n[1] and not uri then
           fail(i, "the namespace prefix %q is not declared", n[1])
         end
@@ -498,11 +506,11 @@ function M.parse(text, o)
         }
       end
     end
-    return el, p, empty, inner
+    return el, p, empty, before
   end
 
   -- What is in base, from i to the end of src.
-  local function content(i, base, scope)
+  local function content(i, base)
     local cur, stack = base, {}
     local top = document and base == doc
     while true do
@@ -541,7 +549,7 @@ function M.parse(text, o)
         else
           local e, outer = entity(ref, at), src
           e.open, src = true, e.text
-          content(1, cur, scope)
+          content(1, cur)
           e.open, src = nil, outer
         end
         i = after
@@ -551,7 +559,8 @@ function M.parse(text, o)
           fail(at, "the end tag of %q, which is not open", raw or "")
         end
         flush(cur)
-        cur.raw, cur, scope = nil, cur.parent, table.remove(stack)
+        cur.raw, cur = nil, cur.parent
+        undo(table.remove(stack))
         depth = depth - 1
         i = after
       elseif c == 33 then
@@ -577,7 +586,7 @@ function M.parse(text, o)
             fail(at, "more than one element at its top")
           end
         end
-        local el, after, empty, inner = start_tag(at, cur, scope)
+        local el, after, empty, before = start_tag(at, cur)
         if top and cur == doc then
           doc.root = el
         end
@@ -585,13 +594,14 @@ function M.parse(text, o)
         i = after
         if empty then
           el.raw = nil
+          undo(before)
         else
           depth = depth + 1
           if depth > MAX_DEPTH then
             fail(at, "its elements are too deep in each other")
           end
-          stack[#stack + 1] = scope
-          cur, scope = el, inner
+          stack[#stack + 1] = before
+          cur = el
         end
       end
     end
@@ -794,12 +804,12 @@ function M.parse(text, o)
   if sub(src, before, before + 8) == "<!DOCTYPE" then
     document = true
     src = sub(src, 1, before - 1)
-    content(start, doc, root_scope)
+    content(start, doc)
     src = text
-    content(doctype(before), doc, root_scope)
+    content(doctype(before), doc)
     doc.dtd = true
   else
-    content(start, doc, root_scope)
+    content(start, doc)
   end
   if document and not doc.root then
     fail(nil, "it has no element")

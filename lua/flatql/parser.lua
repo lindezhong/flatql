@@ -164,8 +164,15 @@ local JSON_NAMES = {
   json_objectagg = true,
   json_scalar = true,
   json_serialize = true,
-  xmlparse = "xml", -- (parsexml.lua)
+  xmlcomment = "xml", -- (parsexml.lua)
+  xmlconcat = "xml",
+  xmldocument = "xml",
+  xmlelement = "xml",
+  xmlforest = "xml",
+  xmlparse = "xml",
+  xmlpi = "xml",
   xmlserialize = "xml",
+  xmltext = "xml",
 }
 local STD_NAMES = {
   substring = true,

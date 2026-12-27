@@ -554,6 +554,7 @@ A path is `[lax | strict]` and an expression. The path is any text: a column's t
 | `covar_pop(Y, X)`, `covar_samp(Y, X)`, `corr(Y, X)` | the covariance and the correlation coefficient (−1 to 1), REALs |
 | `regr_slope(Y, X)`, `regr_intercept(Y, X)`, `regr_r2(Y, X)` | the least-squares line through the points: its slope, where it meets the Y axis, how well it fits (0 to 1); NULL when all Xs are equal |
 | `regr_count(Y, X)`, `regr_avgx(Y, X)`, `regr_avgy(Y, X)`, `regr_sxx(Y, X)`, `regr_syy(Y, X)`, `regr_sxy(Y, X)` | what the line is made of: the number of points, the means, the sums of squared differences from them and of the differences' products |
+| `xmlagg(X [ORDER BY ...])` | the [XML](sql.md#xml-of-rows-and-values) values one after the other, NULLs left out; NULL with no other |
 | `collect(X)` | a [multiset](sql.md#multisets) of the values, NULLs too; NULL with no rows |
 | `fusion(M)` | the elements of all the multisets M in one; NULL with no multiset but NULLs |
 | `intersection(M)` | a multiset with each value as often as in the M that has it least; NULL likewise |

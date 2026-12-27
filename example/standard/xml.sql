@@ -1,4 +1,5 @@
--- The type XML, XMLPARSE, XMLSERIALIZE, IS DOCUMENT (doc/sql.md#xml).
+-- The type XML, XMLPARSE, XMLSERIALIZE, IS DOCUMENT; XMLELEMENT, XMLFOREST, XMLAGG and the like
+-- (doc/sql.md#xml).
 CREATE TEMP TABLE letters (id INTEGER PRIMARY KEY, body XML);
 INSERT INTO letters VALUES (1, XMLPARSE(DOCUMENT '<letter><to>Ann</to></letter>')),
   (2, 'just &lt;text&gt;'), (3, NULL);
@@ -46,3 +47,29 @@ SELECT id FROM letters ORDER BY CAST(body AS VARCHAR(80)) NULLS LAST;
 -- 1
 -- 2
 -- 3
+
+-- XML of rows: an element for each team, with one for each of its people in it
+CREATE TEMP TABLE staff (id INTEGER PRIMARY KEY, name VARCHAR(9), team VARCHAR(9), born DATE);
+INSERT INTO staff VALUES (1, 'Ann', 'red', '1990-05-01'), (2, 'Bob & Co', 'blue', NULL),
+  (3, 'Cid', 'red', '1985-12-24');
+
+SELECT XMLELEMENT(NAME "team", XMLATTRIBUTES(team AS "name"),
+  XMLAGG(XMLELEMENT(NAME "p", name) ORDER BY name DESC)) AS x
+FROM staff GROUP BY team ORDER BY team;
+-- x
+-- <team name="blue"><p>Bob &amp; Co</p></team>
+-- <team name="red"><p>Cid</p><p>Ann</p></team>
+
+-- A value that is NULL has no element
+SELECT XMLFOREST(name, born AS "birthday") AS x FROM staff WHERE id < 3;
+-- x
+-- <name>Ann</name><birthday>1990-05-01</birthday>
+-- <name>Bob &amp; Co</name>
+
+SELECT XMLCONCAT(XMLCOMMENT('made'), XMLPI(NAME "style", 'a.css'), XMLTEXT('1 < 2')) AS x;
+-- x
+-- <!--made--><?style a.css?>1 &lt; 2
+
+SELECT XMLELEMENT(NAME "p:a", XMLNAMESPACES('http://x.y' AS "p"), XMLELEMENT(NAME "p:b", 1)) AS x;
+-- x
+-- <p:a xmlns:p="http://x.y"><p:b>1</p:b></p:a>

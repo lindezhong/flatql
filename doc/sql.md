@@ -2152,9 +2152,9 @@ UPDATE letters SET body = '<letter>' WHERE id = 1;
 -- error: invalid XML content: the element "letter" has no end at line 1
 ```
 
-The standard's SQL/XML (ISO/IEC 9075-14), as far as this part goes: the type, `XMLPARSE`,
-`XMLSERIALIZE` and `IS DOCUMENT` (`X010`, `X060` to `X078`, `X090`). PostgreSQL has most of it,
-SQLite nothing.
+The standard's SQL/XML (ISO/IEC 9075-14): the type, `XMLPARSE`, `XMLSERIALIZE` and `IS DOCUMENT`
+(`X010`, `X060` to `X078`, `X090`), and [the functions that make XML of rows and
+values](#xml-of-rows-and-values). PostgreSQL has most of it, SQLite nothing.
 
 - **A value of the type `XML`** is a document, or content: texts, elements, comments and processing
   instructions, in any number. Its text is kept as it was written, as in PostgreSQL (`<a ></a>`
@@ -2197,6 +2197,64 @@ SQLite nothing.
   [domains](#domains) (`CREATE DOMAIN doc AS XML CHECK (VALUE IS DOCUMENT)`), and
   [routines](#routines) take and return it. `ALTER COLUMN ... TYPE XML` reads the texts of a
   character string column (`X410`). In JSON it is a string. `typeof()` is `'xml'`.
+
+#### XML of rows and values
+
+```sql
+CREATE TABLE staff (id INTEGER PRIMARY KEY, name VARCHAR(9), team VARCHAR(9), born DATE);
+INSERT INTO staff VALUES (1, 'Ann', 'red', '1990-05-01'), (2, 'Bob & Co', 'blue', NULL),
+  (3, 'Cid', 'red', '1985-12-24');
+SELECT XMLELEMENT(NAME "person", XMLATTRIBUTES(id, team AS "in"), name) FROM staff;
+-- <person id="1" in="red">Ann</person>
+-- <person id="2" in="blue">Bob &amp; Co</person>
+-- <person id="3" in="red">Cid</person>
+SELECT XMLFOREST(name, born AS "birthday") FROM staff WHERE id < 3;
+-- <name>Ann</name><birthday>1990-05-01</birthday>
+-- <name>Bob &amp; Co</name>
+SELECT XMLELEMENT(NAME "team", XMLATTRIBUTES(team AS "name"),
+  XMLAGG(XMLELEMENT(NAME "p", name) ORDER BY name DESC)) FROM staff GROUP BY team ORDER BY team;
+-- <team name="blue"><p>Bob &amp; Co</p></team>
+-- <team name="red"><p>Cid</p><p>Ann</p></team>
+```
+
+- **`XMLELEMENT(NAME n [, XMLNAMESPACES(...)] [, XMLATTRIBUTES(x [AS n], ...)] [, content, ...]
+  [OPTION ...])`** is one element. Its name is written as it is, `NAME item` as `item`, and must be
+  one that XML has: `"a b"` is an error (`42601`), where PostgreSQL would change it. An attribute
+  that is NULL is left out, a content too.
+- **`XMLFOREST([XMLNAMESPACES(...),] x [AS n], ... [OPTION ...])`** is an element of each value that
+  is not NULL, and NULL when all are.
+- **A name that is not written** is the column's (only a column has one): what XML does not allow in
+  a name becomes `_xHHHH_`, the column `"unit price"` the element `unit_x0020_price` (9.1).
+- **`OPTION`** says what an element whose values are all NULL is: `NULL ON NULL` (`XMLFOREST`'s,
+  when there is none), `EMPTY ON NULL` (`XMLELEMENT`'s: `<a/>`), `ABSENT ON NULL` (nothing), `NIL ON
+  NULL` (`<a xsi:nil="true"/>`), `NIL ON NO CONTENT` (that too for one with neither element nor
+  text in it).
+- **`XMLAGG(x [ORDER BY ...])`** puts the values of a group one after the other, **`XMLCONCAT(x, y,
+  ...)`** those of a list; NULLs are left out, and NULL is the result when there is nothing else.
+- **`XMLCOMMENT(text)`**, **`XMLPI(NAME n [, text])`** and **`XMLTEXT(text)`** are a comment, a
+  processing instruction and a text; `XMLDOCUMENT(x)` is a document with x in it. `--` in a comment
+  is an error (`2200S`), `?>` in an instruction and the name `xml` too (`2200T`).
+- **Values** are written as XML Schema has them (9.8): booleans `true` and `false`, dates
+  `2024-01-02`, timestamps `2024-01-02T03:04:05` with the session's offset if they have one,
+  intervals `P1DT2H`, binary strings in base64, JSON as its text. XML goes in as the nodes it is,
+  text as text: `<` becomes `&lt;`. An array, a multiset or a row (`ROW(a INTEGER)`) has an element
+  for each of its own, `<element>1</element>` or `<a>1</a>`; a NULL in an array is an `<element
+  xsi:nil="true"/>`, which PostgreSQL leaves out. A [distinct type's](#distinct-types) value is its
+  source type's; a [structured type](#structured-types) has no XML. A comparison is 1 or 0, as
+  everywhere here, `TRUE` is `true`. An infinite date is an error (`22008`).
+- **`XMLNAMESPACES('uri' AS prefix, ... , DEFAULT 'uri' | NO DEFAULT)`** declares prefixes, and the
+  namespace of names without one, for the element or forest it is in and all that is written there.
+  A name's prefix must be declared, but for `xml`, `xs`, `xsi` and `sqlxml`. The result has the
+  declarations its names need:
+
+  ```sql
+  SELECT XMLELEMENT(NAME "p:a", XMLNAMESPACES('http://x.y' AS "p", 'http://z' AS "q"),
+    XMLELEMENT(NAME "p:b", 1));
+  -- <p:a xmlns:p="http://x.y"><p:b>1</p:b></p:a>
+  ```
+
+- **The result is written anew**: XML that goes into one of these loses what makes no difference,
+  `<b ></b >` becomes `<b/>`.
 
 ### Dates and times
 

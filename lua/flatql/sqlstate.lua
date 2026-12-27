@@ -293,6 +293,11 @@ local RULES = {
     { "^invalid XML document", "2200M" }, -- 9075-14's
     { "^invalid XML content", "2200N" },
     { "^not an XML document$", "2200L" },
+    { "^invalid XML comment$", "2200S" },
+    { "^invalid XML processing instruction", "2200T" },
+    { "^SQL/XML mapping error", "0N002" }, -- invalid XML character
+    { "^XML attribute name .* appears more than once$", "42601" },
+    { "^argument of XMLATTRIBUTES must not be type ", "42804" },
     { "^XQuery serialization error", "2200W" },
     { " cannot be used with type xml$", "42883" },
     { "^values of type xml cannot be compared$", "42883" },

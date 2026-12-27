@@ -94,9 +94,8 @@ skipif postgresql
 statement ok
 insert into t values (1, doc(xmlparse(content '<a>1</a>' preserve whitespace)))
 
-# by hand: 9075-14, 12.6; no SQL/XML
+# by hand: 9075-14, 12.6
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "r", a) as varchar(200)) from t
 ----
@@ -140,21 +139,15 @@ feature X016
 statement ok
 create table t (id integer primary key, a xml not null)
 
-# no SQL/XML
-xfail flatql
 statement ok
 insert into t values (1, xmlelement(name "a", 1)), (2, xmlelement(name "a", 2))
 
-# no SQL/XML
-xfail flatql
 statement ok
 update t set a = xmlelement(name "b", id) where id = 2
 
 statement ok
 create view v as select id, a from t
 
-# no SQL/XML
-xfail flatql
 query
 select id, xmlserialize(content a as varchar(50)) from v order by id
 ----
@@ -167,22 +160,16 @@ insert into t values (3, null)
 23502
 
 feature X020
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlconcat(xmlelement(name "a", 1), xmlelement(name "b", 2)) as varchar(50))
 ----
 '<a>1</a><b>2</b>'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlconcat(xmlcomment('c'), null, xmlelement(name "b", 2), xmlparse(content 'text' preserve whitespace)) as varchar(50))
 ----
 '<!--c--><b>2</b>text'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlconcat(cast(null as xml), cast(null as xml)) is null
 ----
@@ -231,60 +218,46 @@ select xmlcast(1 as varchar(5))
 ----
 
 feature X030
-# by hand: 9075-14, 6.13; no SQL/XML
+# by hand: 9075-14, 6.13
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmldocument(xmlelement(name "a", 'b')) as varchar(200)), xmldocument(xmlelement(name "a", 'b')) is document
 ----
 '<a>b</a>',TRUE
 
-# by hand: 9075-14, 6.13; no SQL/XML
+# by hand: 9075-14, 6.13
 skipif postgresql
-xfail flatql
 query
 select xmldocument(cast(null as xml)) is null
 ----
 TRUE
 
 feature X031
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "a", 'b') as varchar(50)), xmlserialize(content xmlelement(name "a", 1, 'b', 2.5) as varchar(50))
 ----
 '<a>b</a>','<a>1b2.5</a>'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "a", xmlattributes(1 as "x", 'y' as "y"), 'b') as varchar(50))
 ----
 '<a x="1" y="y">b</a>'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "a", 'x < y & z > "w"') as varchar(50)), xmlserialize(content xmlelement(name "a", xmlattributes('x < y & "z"' as "x"), 'b') as varchar(80))
 ----
 '<a>x &lt; y &amp; z &gt; "w"</a>','<a x="x &lt; y &amp; &quot;z&quot;">b</a>'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "a", xmlattributes(cast(null as integer) as "x", 2 as "y"), cast(null as integer), 'b') as varchar(50))
 ----
 '<a y="2">b</a>'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "a", true, date '2024-01-02', timestamp '2024-01-02 03:04:05') as varchar(80))
 ----
 '<a>true2024-01-022024-01-02T03:04:05</a>'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "a", xmlelement(name "b", 1), xmlelement(name "c", 2)) as varchar(50))
 ----
@@ -296,8 +269,6 @@ create table t (id integer, "Name" varchar(10))
 statement ok
 insert into t values (1, 'x')
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "a", xmlattributes(id, "Name"), 'b') as varchar(50)) from t
 ----
@@ -314,15 +285,11 @@ select xmlelement(name "a", xmlattributes('no name'))
 42601
 
 feature X032
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlforest(1 as "a", 'x' as "b") as varchar(50)), xmlserialize(content xmlforest(1 as "a", null as "b", '<' as "c") as varchar(50))
 ----
 '<a>1</a><b>x</b>','<a>1</a><c>&lt;</c>'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlforest(cast(null as integer) as "a") is null
 ----
@@ -334,8 +301,6 @@ create table t (id integer, name varchar(10))
 statement ok
 insert into t values (1, 'x'), (2, null)
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlforest(id as "i", name as "n") as varchar(50)) from t order by id
 ----
@@ -351,27 +316,19 @@ feature X034
 statement ok
 create table t (id integer, a xml)
 
-# no SQL/XML
-xfail flatql
 statement ok
 insert into t values (1, xmlelement(name "a", 1)), (2, null)
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlagg(a) as varchar(50)), count(a) from t
 ----
 '<a>1</a>',1
 
-# no SQL/XML
-xfail flatql
 query
 select xmlagg(a) is null from t where id = 2
 ----
 TRUE
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "r", xmlagg(xmlelement(name "i", id))) as varchar(50)) from t where id = 2
 ----
@@ -389,82 +346,60 @@ create table t (g integer, id integer)
 statement ok
 insert into t values (1, 2), (1, 3), (2, 5), (1, 1), (2, 4)
 
-# no SQL/XML
-xfail flatql
 query
 select g, xmlserialize(content xmlagg(xmlelement(name "i", id) order by id) as varchar(80)) from t group by g order by g
 ----
 1,'<i>1</i><i>2</i><i>3</i>'
 2,'<i>4</i><i>5</i>'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlagg(xmlelement(name "i", id) order by g desc, id desc) as varchar(80)) from t
 ----
 '<i>5</i><i>4</i><i>3</i><i>2</i><i>1</i>'
 
 feature X036
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlcomment('a < b') as varchar(50)), xmlserialize(content xmlcomment('') as varchar(50)), xmlcomment(null) is null
 ----
 '<!--a < b-->','<!---->',TRUE
 
-# no SQL/XML
-xfail flatql
 statement error
 select xmlcomment('a--b')
 ----
 2200S
 
-# no SQL/XML
-xfail flatql
 statement error
 select xmlcomment('a-')
 ----
 2200S
 
 feature X037
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlpi(name "php") as varchar(50)), xmlserialize(content xmlpi(name "php", 'echo 1') as varchar(50)), xmlserialize(content xmlpi(name "php", '  x') as varchar(50))
 ----
 '<?php?>','<?php echo 1?>','<?php x?>'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlpi(name "php", null) is null
 ----
 TRUE
 
-# no SQL/XML
-xfail flatql
 statement error
 select xmlpi(name "xml")
 ----
 2200T
 
-# no SQL/XML
-xfail flatql
 statement error
 select xmlpi(name "php", 'a ?> b')
 ----
 2200T
 
 feature X038
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmltext('a < b & c') as varchar(50)), xmltext(null) is null
 ----
 'a &lt; b &amp; c',TRUE
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "a", xmltext('<b/>')) as varchar(50))
 ----
@@ -1068,8 +1003,6 @@ select xmlserialize(document xmlparse(content 'x<a>b</a>' preserve whitespace) a
 2200L
 
 feature X072
-# no SQL/XML
-xfail flatql
 query
 select upper(xmlserialize(content xmlelement(name "a", 'b') as varchar(20))) || '!', character_length(xmlserialize(content xmlelement(name "a", 'b') as varchar(20)))
 ----
@@ -1157,25 +1090,22 @@ select xmlserialize(document xmlparse(document '<a>b</a>' preserve whitespace) a
 TRUE,'<a>b</a>'
 
 feature X080
-# by hand: 9075-14, 6.14, 6.15; no SQL/XML
+# by hand: 9075-14, 6.14, 6.15
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "p:a", xmlnamespaces('http://x.y' as "p"), 'b') as varchar(200))
 ----
 '<p:a xmlns:p="http://x.y">b</p:a>'
 
-# by hand: 9075-14, 6.14, 6.15; no SQL/XML
+# by hand: 9075-14, 6.14, 6.15
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "a", xmlnamespaces(default 'http://x.y'), xmlattributes(1 as "x"), 'b') as varchar(200))
 ----
 '<a xmlns="http://x.y" x="1">b</a>'
 
-# by hand: 9075-14, 6.14, 6.15; no SQL/XML
+# by hand: 9075-14, 6.14, 6.15
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlforest(xmlnamespaces('http://x.y' as "p"), 1 as "p:a") as varchar(200))
 ----
@@ -1311,17 +1241,15 @@ select f()
 '<p:a xmlns:p="http://x.y">b</p:a>'
 
 feature X085
-# by hand: 9075-14, 6.14, 10.12; no SQL/XML
+# by hand: 9075-14, 6.14, 10.12
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "xs:a", 'b') as varchar(200))
 ----
 '<xs:a xmlns:xs="http://www.w3.org/2001/XMLSchema">b</xs:a>'
 
-# by hand: 9075-14, 6.14, 10.12; no SQL/XML
+# by hand: 9075-14, 6.14, 10.12
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlforest(1 as "sqlxml:a") as varchar(200))
 ----
@@ -1408,20 +1336,14 @@ select xmlexists('/a[' passing by value a) from t
 10608
 
 feature X120
-# no SQL/XML
-xfail flatql
 statement ok
 create function f (a xml, n integer) returns xml language sql return xmlelement(name "f", xmlattributes(n as "n"), a)
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content f(xmlelement(name "a", 'b'), 2) as varchar(50))
 ----
 '<f n="2"><a>b</a></f>'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content f(null, 2) as varchar(50)) like '<f n="2"%'
 ----
@@ -1691,17 +1613,15 @@ select count(*) > 0 from information_schema.xml_schema_namespaces where xml_sche
 TRUE
 
 feature X170
-# by hand: 9075-14, 6.14, 6.15; no SQL/XML
+# by hand: 9075-14, 6.14, 6.15
 skipif postgresql
-xfail flatql
 query
 select xmlelement(name "a", cast(null as integer) option null on null) is null, xmlelement(name "a", cast(null as integer) option empty on null) is null, xmlserialize(content xmlelement(name "a", cast(null as integer), 1 option null on null) as varchar(200))
 ----
 TRUE,FALSE,'<a>1</a>'
 
-# by hand: 9075-14, 6.14, 6.15; no SQL/XML
+# by hand: 9075-14, 6.14, 6.15
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlforest(cast(null as integer) as "a", 1 as "b" option absent on null) as varchar(200)), xmlserialize(content xmlforest(cast(null as integer) as "a", 1 as "b") as varchar(200))
 ----
@@ -2411,15 +2331,11 @@ create table t ("a b" integer, "xmlx" integer, "c:d" integer, "1e" integer, "f_x
 statement ok
 insert into t values (1, 2, 3, 4, 5, 6)
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlforest("a b", "xmlx", "c:d", "1e", "f_x0020_") as varchar(200)) from t
 ----
 '<a_x0020_b>1</a_x0020_b><_x0078_mlx>2</_x0078_mlx><c_x003A_d>3</c_x003A_d><_x0031_e>4</_x0031_e><f_x005F_x0020_>5</f_x005F_x0020_>'
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content xmlelement(name "r", xmlattributes("a b", "1e"), 'x') as varchar(100)) from t
 ----
@@ -2429,23 +2345,17 @@ feature X410
 statement ok
 create table t (id integer, a xml)
 
-# no SQL/XML
-xfail flatql
 statement ok
 insert into t values (1, xmlelement(name "a", 'b'))
 
 statement ok
 alter table t alter column a set data type xml
 
-# no SQL/XML
-xfail flatql
 query
 select xmlserialize(content a as varchar(50)) from t
 ----
 '<a>b</a>'
 
-# no SQL/XML
-xfail flatql
 statement error
 alter table t alter column id set data type xml
 ----

@@ -88,6 +88,25 @@ function M.write(nodes, indent)
     out[n] = s
   end
   local element
+  -- The namespaces declared where the writer is: prefix, "" for the default one, to URI.
+  local scope = { xml = "" }
+
+  local function undo(before)
+    for k = #before, 1, -1 do
+      scope[before[k][1]] = before[k][2]
+    end
+  end
+
+  -- The declaration of a name's namespace, when it is not in scope (a tree put together of others
+  -- has names whose declarations are elsewhere, 10.13; none is written twice); before: what the
+  -- element's end undoes.
+  local function declare(prefix, uri, before)
+    if (scope[prefix] or "") ~= uri and prefix ~= "xml" then
+      before[#before + 1] = { prefix, scope[prefix] }
+      scope[prefix] = uri
+      put((' xmlns%s="%s"'):format(prefix ~= "" and ":" .. prefix or "", M.escape_attribute(uri)))
+    end
+  end
 
   -- level: how deep, for indenting; nil: as it is
   local function node_text(node, level)
@@ -108,11 +127,17 @@ function M.write(nodes, indent)
   end
 
   function element(node, level, above)
-    local name = qualified(node)
+    local name, before = qualified(node), {}
     put("<" .. name)
     for _, list in ipairs({ above or {}, node.decls or {} }) do
       for _, d in ipairs(list) do
-        put((' xmlns%s="%s"'):format(d[1] ~= "" and ":" .. d[1] or "", M.escape_attribute(d[2])))
+        declare(d[1], d[2], before)
+      end
+    end
+    declare(node.prefix or "", node.uri or "", before)
+    for _, a in ipairs(node.attrs) do
+      if a.prefix then
+        declare(a.prefix, a.uri, before)
       end
     end
     for _, a in ipairs(node.attrs) do
@@ -120,6 +145,7 @@ function M.write(nodes, indent)
     end
     if not node.children[1] then
       put("/>")
+      undo(before)
       return
     end
     put(">")
@@ -138,6 +164,7 @@ function M.write(nodes, indent)
       put("\n" .. rep("  ", level))
     end
     put("</" .. name .. ">")
+    undo(before)
   end
 
   local list = nodes

@@ -1,0 +1,471 @@
+# XMLELEMENT, XMLATTRIBUTES (6.14)
+onlyif flatql
+query
+select xmlelement(name "a"), xmlelement(name "a", ''), xmlelement(name "a", 1, 'b', 2.5), xmlelement(name "a", xmlattributes(1 as "x", null as "y", '<"&' as "z"), '<>&"')
+----
+<a/>,<a/>,<a>1b2.5</a>,<a x="1" z="&lt;&quot;&amp;">&lt;&gt;&amp;"</a>
+
+onlyif flatql
+query
+select xmlelement(name "a", xmlparse(content '<b >1</b ><!--c-->t'), xmlelement(name "c"), 'u'), xmlelement(name "a", null)
+----
+<a><b>1</b><!--c-->t<c/>u</a>,<a/>
+
+onlyif flatql
+query
+select xmlelement(name a, 1), xmlelement(name Ab, 1)
+----
+<a>1</a>,<Ab>1</Ab>
+
+onlyif flatql
+statement error
+select xmlelement(name "a b")
+----
+"a b" cannot be the name of an XML element
+
+onlyif flatql
+statement error
+select xmlelement(name "1")
+----
+"1" cannot be the name of an XML element
+
+onlyif flatql
+statement error
+select xmlelement(name "a:b:c")
+----
+"a:b:c" cannot be the name of an XML element
+
+onlyif flatql
+statement error
+select xmlelement("a", 1)
+----
+near ""a"": syntax error
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlattributes(5))
+----
+unnamed XML attribute value must be a column reference
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlattributes(1 as "x", 2 as "x"))
+----
+XML attribute name "x" appears more than once
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlattributes(1 as "xmlns"))
+----
+"xmlns" cannot be the name of an XML attribute
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlattributes(1 as "a b"))
+----
+"a b" cannot be the name of an XML attribute
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlattributes(xmltext('x') as "x"))
+----
+argument of XMLATTRIBUTES must not be type xml
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlattributes(array[1] as "x"))
+----
+argument of XMLATTRIBUTES must not be type integer[]
+
+# OPTION: what NULL contents give (10.13).
+onlyif flatql
+query
+select xmlelement(name "a", null option null on null), xmlelement(name "a", null option absent on null), xmlelement(name "a", null option empty on null), xmlelement(name "a", null, 1 option null on null)
+----
+NULL,,<a/>,<a>1</a>
+
+onlyif flatql
+query
+select xmlelement(name "a", null option nil on null), xmlelement(name "a", xmlcomment('c') option nil on no content), xmlelement(name "a", 'x' option nil on no content)
+----
+<a xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:nil="true"/>,<a xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:nil="true"><!--c--></a>,<a>x</a>
+
+onlyif flatql
+query
+select xmlelement(name "a", xmlattributes('true' as "xsi:nil"))
+----
+<a xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:nil="true"/>
+
+onlyif flatql
+statement error
+select xmlelement(name "a" option null on null)
+----
+near "option": syntax error
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlattributes('true' as "xsi:nil"), 1)
+----
+an XML element with xsi:nil has no content
+
+# XMLFOREST (6.15): an element of each value, none for NULL; a column's name when there is no AS.
+onlyif flatql
+statement ok
+create table t (id integer, "a b" varchar(9), xmlish real, "c:d" integer)
+
+onlyif flatql
+statement ok
+insert into t values (1, 'x', 1.5, 7), (2, null, null, null)
+
+onlyif flatql
+query
+select xmlforest(id, "a b", xmlish, "c:d"), xmlforest(ID as "ID", t."a b") from t
+----
+<id>1</id><a_x0020_b>x</a_x0020_b><_x0078_mlish>1.5</_x0078_mlish><c_x003A_d>7</c_x003A_d>,<ID>1</ID><a_x0020_b>x</a_x0020_b>
+<id>2</id>,<ID>2</ID>
+
+onlyif flatql
+query
+select xmlelement(name "r", xmlattributes(id, "a b")) from t
+----
+<r id="1" a_x0020_b="x"/>
+<r id="2"/>
+
+onlyif flatql
+query
+select xmlforest("a b") is null from t
+----
+0
+1
+
+onlyif flatql
+query
+select xmlforest("a b" option absent on null), xmlforest("a b" as "q" option nil on null), xmlforest("a b" as "q" option empty on null) from t where id = 2
+----
+,<q xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:nil="true"/>,<q/>
+
+onlyif flatql
+statement error
+select xmlforest(id + 1) from t
+----
+unnamed XML element value must be a column reference
+
+onlyif flatql
+query
+select xmlforest(1 as "a", 2 as "a")
+----
+<a>1</a><a>2</a>
+
+onlyif flatql
+statement error
+select xmlforest()
+----
+near ")": syntax error
+
+# XMLCONCAT (6.12), XMLDOCUMENT (6.13), XMLCOMMENT (6.11), XMLPI (6.17), XMLTEXT (6.19)
+onlyif flatql
+query
+select xmlconcat(xmltext('a'), null, xmltext('b'), xmlelement(name "c")), xmlconcat(null, null)
+----
+ab<c/>,NULL
+
+onlyif flatql
+statement error
+select xmlconcat(1, 2)
+----
+argument of XMLCONCAT must be type xml, not type integer
+
+onlyif flatql
+query
+select xmldocument(xmlelement(name "a")), xmldocument(null)
+----
+<a/>,NULL
+
+onlyif flatql
+statement error
+select xmldocument('x' || 'y')
+----
+argument of XMLDOCUMENT must be type xml, not type text
+
+onlyif flatql
+query
+select xmlcomment('a < b'), xmlcomment(''), xmlcomment(null)
+----
+<!--a < b-->,<!---->,NULL
+
+onlyif flatql
+statement error
+select xmlcomment('a--b')
+----
+invalid XML comment
+
+onlyif flatql
+statement error
+select xmlcomment('a-')
+----
+invalid XML comment
+
+onlyif flatql
+statement error
+select xmlcomment(5)
+----
+argument of XMLCOMMENT must be type text, not type integer
+
+onlyif flatql
+query
+select xmlpi(name php), xmlpi(name "p", '  echo 1 '), xmlpi(name "p", null)
+----
+<?php?>,<?p echo 1 ?>,NULL
+
+onlyif flatql
+statement error
+select xmlpi(name "XML")
+----
+invalid XML processing instruction: its name cannot be "XML"
+
+onlyif flatql
+statement error
+select xmlpi(name "a:b")
+----
+"a:b" cannot be the name of an XML processing instruction
+
+onlyif flatql
+statement error
+select xmlpi(name "p", 'a ?> b')
+----
+invalid XML processing instruction: it cannot have "?>" in it
+
+onlyif flatql
+query
+select xmltext('<&>'), xmltext(''), xmltext(null)
+----
+&lt;&amp;&gt;,,NULL
+
+onlyif flatql
+statement error
+select xmltext(1)
+----
+argument of XMLTEXT must be type text, not type integer
+
+# XMLAGG
+onlyif flatql
+query
+select xmlagg(xmlelement(name "i", id) order by id desc), xmlagg(xmltext("a b")), xmlagg(xmlelement(name "i", id)) filter (where id > 2) from t
+----
+<i>2</i><i>1</i>,x,NULL
+
+onlyif flatql
+query
+select id, xmlagg(xmlelement(name "i", id)) over (order by id) from t
+----
+1,<i>1</i>
+2,<i>1</i><i>2</i>
+
+onlyif flatql
+query
+select xmlelement(name "all", xmlagg(xmlforest(id) order by id)) from t
+----
+<all><id>1</id><id>2</id></all>
+
+onlyif flatql
+statement error
+select xmlagg(id) from t
+----
+function xmlagg(integer) does not exist
+
+onlyif flatql
+statement error
+select xmlagg(distinct xmltext('a')) from t
+----
+DISTINCT cannot be used with type xml
+
+# Values as XML Schema has them (9.8).
+onlyif flatql
+query
+select xmlforest(true as "b", cast('1.50' as decimal(5, 2)) as "d", 1e300 as "r", cast('Inf' as real) as "inf", cast('1.5E+400' as decfloat) as "df")
+----
+<b>true</b><d>1.50</d><r>1.0e+300</r><inf>INF</inf><df>1.5E+400</df>
+
+onlyif flatql
+query
+select xmlforest(cast('1.50' as decimal(5, 2)) as "d", 1e300 as "r", x'00ff' as "x", json('{"a": 1}') as "j")
+----
+<d>1.50</d><r>1.0e+300</r><x>AP8=</x><j>{"a":1}</j>
+
+onlyif flatql
+query
+select xmlforest(date '2024-01-02' as "d", time '03:04:05.5' as "t", timestamp '2024-01-02 03:04:05' as "ts", timestamp with time zone '2024-01-02 03:04:05+02' as "tz")
+----
+<d>2024-01-02</d><t>03:04:05.5</t><ts>2024-01-02T03:04:05</ts><tz>2024-01-02T01:04:05+00:00</tz>
+
+onlyif flatql
+query
+select xmlforest(interval '1-2' year to month as "a", interval '1 02:03:04.5' day to second as "b", interval '-3' day as "c", interval '0' second as "d")
+----
+<a>P1Y2M</a><b>P1DT2H3M4.5S</b><c>-P3D</c><d>PT0S</d>
+
+onlyif flatql
+statement error
+select xmlelement(name "a", timestamp 'infinity')
+----
+timestamp out of range: XML has no infinite one
+
+onlyif flatql
+statement error
+select xmlelement(name "a", date '-infinity')
+----
+date out of range: XML has no infinite one
+
+onlyif flatql
+query
+select xmlforest(array[1, null, 3] as "a", multiset['x'] as "m", array[array[1], array[2]] as "aa")
+----
+<a><element>1</element><element xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:nil="true"/><element>3</element></a><m><element>x</element></m><aa><element><element>1</element></element><element><element>2</element></element></aa>
+
+onlyif flatql
+query
+select xmlelement(name "r", cast(row(1, null, xmltext('t')) as row(x integer, "y z" text, x2 xml)))
+----
+<r><x>1</x><x2>t</x2></r>
+
+onlyif flatql
+query
+select xmlelement(name "a", char(1)), xmlelement(name "a", xmlattributes(char(9) || char(10) as "x"))
+----
+<?xml version="1.1"?><a>&#1;</a>,<a x="&#9;&#10;"/>
+
+onlyif flatql
+statement error
+select xmlelement(name "a", unistr('\ffff'))
+----
+SQL/XML mapping error: a text has a character that XML has not
+
+# Distinct types are their source's; structured ones have no XML (X013).
+onlyif flatql
+statement ok
+create type doc as xml final
+
+onlyif flatql
+statement ok
+create type usd as decimal(5, 2)
+
+onlyif flatql
+query
+select xmlelement(name "r", doc(xmlparse(content '<a/>')), cast(1.5 as usd))
+----
+<r><a/>1.50</r>
+
+onlyif flatql
+query
+select xmlforest(cast(1.5 as usd) as "u"), xmlelement(name "a", xmlattributes(cast(1.5 as usd) as "x"), array[cast(1.5 as usd)])
+----
+<u>1.50</u>,<a x="1.50"><element>1.50</element></a>
+
+onlyif flatql
+statement error
+select xmlconcat(doc(xmlparse(content '<a/>')))
+----
+function xmlconcat(doc) does not exist
+
+onlyif flatql
+statement ok
+create type p as (x integer) not final
+
+onlyif flatql
+statement error
+select xmlelement(name "r", p().x(1))
+----
+a value of type p cannot be mapped to XML
+
+# XMLNAMESPACES (11.3): in scope in the element or forest, and in what is written in it.
+onlyif flatql
+query
+select xmlelement(name "p:a", xmlnamespaces('http://x.y' as "p"), xmlattributes(1 as "p:x", 2 as "x"), xmlelement(name "p:b", xmlforest(1 as "p:c")))
+----
+<p:a xmlns:p="http://x.y" p:x="1" x="2"><p:b><p:c>1</p:c></p:b></p:a>
+
+onlyif flatql
+query
+select xmlelement(name "a", xmlnamespaces(default 'u'), xmlelement(name "b", xmlnamespaces(no default), xmlelement(name "c")), xmlparse(content '<d/>'))
+----
+<a xmlns="u"><b xmlns=""><c/></b><d xmlns=""/></a>
+
+onlyif flatql
+query
+select xmlelement(name "a", xmlnamespaces('u' as "p"), 1), xmlforest(xmlnamespaces(default 'u', 'v' as "q"), 1 as "a", 2 as "q:b")
+----
+<a>1</a>,<a xmlns="u">1</a><q:b xmlns:q="v">2</q:b>
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlnamespaces('u' as "p"), 1), xmlelement(name "p:a")
+----
+the XML namespace prefix "p" is not declared
+
+onlyif flatql
+query
+select xmlelement(name "a", xmlattributes(1 as "xml:lang", 2 as "xs:b")), xmlelement(name "sqlxml:a")
+----
+<a xmlns:xs="http://www.w3.org/2001/XMLSchema" xml:lang="1" xs:b="2"/>,<sqlxml:a xmlns:sqlxml="http://standards.iso.org/iso/9075/2003/sqlxml"/>
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlnamespaces('u' as "p", 'u' as "q"), xmlattributes(1 as "p:x", 2 as "q:x"))
+----
+XML attribute name "x" appears more than once
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlnamespaces('u' as "p", 'v' as "p"))
+----
+the prefix "p" is declared twice
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlnamespaces(default 'u', no default))
+----
+the default XML namespace is declared twice
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlnamespaces('u' as "xml"))
+----
+"xml" cannot be an XML namespace prefix
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlnamespaces('' as "p"))
+----
+an XML namespace prefix needs a URI
+
+onlyif flatql
+statement error
+select xmlelement(name "a", xmlnamespaces('http://www.w3.org/2000/xmlns/' as "p"))
+----
+the XML namespace http://www.w3.org/2000/xmlns/ cannot be declared
+
+# In views, whose texts follow a renamed column, and routines.
+onlyif flatql
+statement ok
+create view v as select xmlelement(name "e", xmlattributes(id), xmlforest("a b", id as "n")) as x from t
+
+onlyif flatql
+statement ok
+alter table t rename column id to num
+
+onlyif flatql
+query
+select x from v
+----
+<e num="1"><a_x0020_b>x</a_x0020_b><n>1</n></e>
+<e num="2"><n>2</n></e>
+
+onlyif flatql
+statement ok
+create function item (n integer, x xml) returns xml return xmlelement(name "item", xmlattributes(n as "n"), x)
+
+onlyif flatql
+query
+select item(1, xmlagg(xmlforest(num))) from t
+----
+<item n="1"><num>1</num><num>2</num></item>
