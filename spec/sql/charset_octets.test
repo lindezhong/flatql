@@ -1,0 +1,318 @@
+# octets are those of the character set: OCTET_LENGTH, USING OCTETS, lengths in OCTETS
+onlyif flatql
+statement ok
+CREATE TABLE t (p varchar(9), l varchar(9) CHARACTER SET latin1, u text CHARACTER SET utf16, w text CHARACTER SET utf32, s text CHARACTER SET sql_text)
+
+onlyif flatql
+statement ok
+INSERT INTO t VALUES ('né', 'né', 'aé中😀', 'aé中😀', 'aé中😀')
+
+onlyif flatql
+query
+SELECT octet_length(p), octet_length(l), octet_length(u), octet_length(w), octet_length(s), char_length(u USING OCTETS), char_length(u USING CHARACTERS) FROM t
+----
+3,2,10,16,10,10,4
+
+onlyif flatql
+query
+SELECT octet_length(l || l), octet_length(l || p), octet_length(upper(l)), octet_length(CAST(l AS text)), octet_length(coalesce(l, _latin1'x')), octet_length(CASE WHEN 1 THEN l END), octet_length((SELECT l FROM t)), octet_length(x.l) FROM t AS x
+----
+4,6,2,3,2,2,2,2
+
+onlyif flatql
+query
+SELECT octet_length(q.z), octet_length(q.y) FROM (SELECT l AS z, l || 'a' AS y FROM t) AS q
+----
+2,4
+
+onlyif flatql
+query
+SELECT octet_length(q.z) FROM (SELECT l AS z FROM t UNION ALL SELECT l FROM t) AS q
+----
+2
+2
+
+onlyif flatql
+query
+SELECT octet_length(max(l)), octet_length(min(p)) FROM t
+----
+2,3
+
+onlyif flatql
+query
+SELECT substring(u FROM 1 FOR 2 USING OCTETS), substring(u FROM 2 FOR 3 USING OCTETS), substring(u FROM 3 FOR 4 USING OCTETS), substring(u FROM 7 FOR 3 USING OCTETS), substring(u FROM 7 FOR 4 USING OCTETS), substring(u FROM 0 USING OCTETS), substring(u FROM 11 USING OCTETS) FROM t
+----
+'a','é','é中','','😀','aé中😀',''
+
+onlyif flatql
+query
+SELECT position('中' IN u USING OCTETS), position('中' IN w USING OCTETS), position('中' IN p USING OCTETS), position('中' IN s USING OCTETS), position('é' IN l USING OCTETS) FROM t
+----
+5,9,0,4,2
+
+onlyif flatql
+query
+SELECT overlay(u PLACING 'X' FROM 3 FOR 2 USING OCTETS), overlay(l PLACING 'X' FROM 2 USING OCTETS), overlay(u PLACING 'XY' FROM 1 USING OCTETS) FROM t
+----
+'aX中😀','nX','XY中😀'
+
+onlyif flatql
+query
+SELECT position_regex('中' IN u USING OCTETS), position_regex(AFTER '中' IN w USING OCTETS), position_regex('中' IN s FROM 3 USING OCTETS), position_regex('é' IN u FROM 4 USING OCTETS), position_regex('.' IN u FROM 2 USING OCTETS) FROM t
+----
+5,13,4,0,3
+
+# lengths in octets
+onlyif flatql
+statement ok
+CREATE TABLE o (a varchar(3 OCTETS) CHARACTER SET latin1, b varchar(4 OCTETS) CHARACTER SET utf16, c char(5 OCTETS) CHARACTER SET utf16, d char(3 OCTETS) CHARACTER SET latin1, e varchar(3 OCTETS))
+
+onlyif flatql
+statement ok
+INSERT INTO o VALUES ('ééé', 'é中', 'a', 'é', 'é')
+
+onlyif flatql
+statement error
+INSERT INTO o (a) VALUES ('éééé')
+----
+value too long for type character varying(3 octets)
+
+onlyif flatql
+statement error
+INSERT INTO o (b) VALUES ('é中a')
+----
+value too long for type character varying(4 octets)
+
+onlyif flatql
+statement ok
+INSERT INTO o (b) VALUES ('é中 ')
+
+onlyif flatql
+statement error
+INSERT INTO o (b) VALUES ('a😀')
+----
+value too long for type character varying(4 octets)
+
+onlyif flatql
+statement error
+INSERT INTO o (e) VALUES ('éé')
+----
+value too long for type character varying(3 octets)
+
+onlyif flatql
+query
+SELECT a, b, c || '|', d || '|', e FROM o
+----
+'ééé','é中','a |','é  |','é'
+NULL,'é中',NULL,NULL,NULL
+
+onlyif flatql
+query
+SELECT CAST('a😀' AS varchar(5 OCTETS) CHARACTER SET utf16) || '|', CAST('ééé' AS varchar(2 OCTETS) CHARACTER SET latin1), CAST('é' AS char(8 octets) CHARACTER SET utf32) || '|'
+----
+'a|','éé','é |'
+
+onlyif flatql
+query
+SELECT column_name, character_maximum_length, character_octet_length, character_set_name FROM information_schema.columns WHERE table_name = 'o'
+----
+'a',3,3,'LATIN1'
+'b',4,4,'UTF16'
+'c',5,5,'UTF16'
+'d',3,3,'LATIN1'
+'e',3,3,NULL
+
+onlyif flatql
+query
+PRAGMA integrity_check
+----
+'ok'
+
+onlyif flatql
+query
+SELECT octet_length('é')
+----
+2
+
+onlyif flatql
+statement ok
+SET NAMES 'latin1'
+
+onlyif flatql
+query
+SELECT octet_length('é'), octet_length(p), octet_length(N'é') FROM t
+----
+1,3,2
+
+onlyif flatql
+statement ok
+SET NAMES 'utf8'
+
+onlyif flatql
+query
+SELECT octet_length('é'), octet_length(p) FROM t
+----
+2,3
+
+# a view, CREATE TABLE AS
+onlyif flatql
+statement ok
+CREATE VIEW v AS SELECT _latin1'é' AS a, l || l AS b, l || p AS c, upper(l) AS d, u FROM t
+
+onlyif flatql
+query
+SELECT octet_length(a), octet_length(b), octet_length(c), octet_length(d), octet_length(u) FROM v
+----
+1,4,6,2,10
+
+onlyif flatql
+query
+SELECT column_name, character_set_name FROM information_schema.columns WHERE table_name = 'v'
+----
+'a','LATIN1'
+'b',NULL
+'c',NULL
+'d',NULL
+'u','UTF16'
+
+onlyif flatql
+statement ok
+CREATE TABLE ct AS SELECT * FROM v
+
+onlyif flatql
+query
+SELECT name, type FROM flatql.columns WHERE tbl_name = 'ct'
+----
+'a','TEXT CHARACTER SET latin1'
+'b',NULL
+'c',NULL
+'d',NULL
+'u','TEXT CHARACTER SET utf16'
+
+# SET COLLATION for one character set (19.10)
+onlyif flatql
+statement ok
+SET COLLATION 'nocase' FOR latin1
+
+onlyif flatql
+query
+SELECT l = 'NÉ', p = 'Né', l = 'Né' FROM t
+----
+0,0,1
+
+onlyif flatql
+statement ok
+SET COLLATION 'nocase' FOR utf8, flatql.utf16
+
+onlyif flatql
+query
+SELECT p = 'Né' FROM t
+----
+1
+
+onlyif flatql
+statement ok
+SET NO COLLATION FOR latin1, utf8
+
+onlyif flatql
+query
+SELECT p = 'Né', l = 'Né', u = 'Aé中😀' FROM t
+----
+0,0,1
+
+onlyif flatql
+statement error
+SET COLLATION 'nocase' FOR nope
+----
+invalid character set name: "nope"
+
+onlyif flatql
+statement ok
+SET NO COLLATION
+
+onlyif flatql
+query
+SELECT u = 'Aé中😀' FROM t
+----
+0
+
+# parameters, results, domains, fields, elements
+onlyif flatql
+statement ok
+CREATE FUNCTION f (x text CHARACTER SET latin1) RETURNS integer RETURN octet_length(x)
+
+onlyif flatql
+query
+SELECT f('é'), octet_length(ARRAY['é'][1]), octet_length(12), octet_length(x'0102')
+----
+1,2,2,2
+
+onlyif flatql
+statement ok
+CREATE FUNCTION g (x text) RETURNS text CHARACTER SET latin1 RETURN x
+
+onlyif flatql
+query
+SELECT octet_length(g('é'))
+----
+1
+
+onlyif flatql
+statement ok
+CREATE DOMAIN dl AS varchar(4) CHARACTER SET latin1
+
+onlyif flatql
+statement ok
+CREATE TABLE dt (a dl, r ROW(x varchar(4) CHARACTER SET latin1), k varchar(4) CHARACTER SET latin1 ARRAY)
+
+onlyif flatql
+statement ok
+INSERT INTO dt VALUES ('é', ROW('é'), ARRAY['é'])
+
+onlyif flatql
+query
+SELECT octet_length(a), octet_length(CAST('é' AS dl)), octet_length(dt.r.x), octet_length(k[1]) FROM dt
+----
+1,1,1,1
+
+onlyif flatql
+statement ok
+SET COLLATION 'nocase'
+
+onlyif flatql
+statement ok
+SET NO COLLATION FOR latin1
+
+onlyif flatql
+query
+SELECT l = _latin1'Né', p = 'Né' FROM t
+----
+0,1
+
+onlyif flatql
+statement ok
+CREATE COLLATION mine FROM nocase
+
+onlyif flatql
+statement ok
+SET COLLATION 'mine' FOR latin1
+
+onlyif flatql
+query
+SELECT l = _latin1'Né' FROM t
+----
+1
+
+onlyif flatql
+statement ok
+DROP COLLATION mine
+
+onlyif flatql
+query
+SELECT l = _latin1'Né' FROM t
+----
+0
+
+onlyif flatql
+statement ok
+SET NO COLLATION

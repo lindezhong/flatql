@@ -2586,6 +2586,10 @@ local function call(e, cx)
     { types = T, name = e.name, collate = cmpfn(coll), now = cx.session and now(cx.session) }
   -- SQL/JSON's clauses (sqljson.lua), SQL/XML's (sqlxml.lua)
   ctx.opts = d.plan and d.plan(e, args, cx) or e.opts
+  if T.charsets and args[1] then
+    -- USING OCTETS, octet_length: the octets of the text's character set
+    ctx.units = require("flatql.charset").of_call(e, cx)
+  end
   if d.connection and cx.session then
     ctx.connection = connection(cx.session, e.syntax == "NEXT VALUE FOR" and next_row(cx) or nil)
   end
@@ -3825,6 +3829,12 @@ function compile(e, cx)
     paramtype.note(e, cx)
   end
   local set = e.session_coll or cx.session_coll
+  if set and set.by then
+    set = collations.of_set(set, e, cx)
+    if not set and x.coll and x.coll.session then
+      x.coll = x.own_coll -- (a CAST's operand's: of another character set)
+    end
+  end
   if set and not x.explicit and not x.xtype then
     x.own_coll, x.coll = x.coll, set -- SET COLLATION (collation.lua)
   end

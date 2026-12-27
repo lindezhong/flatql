@@ -41,8 +41,28 @@ M.substring = {
 }
 
 -- SUBSTRING, POSITION and OVERLAY with USING OCTETS (the standard's T062): places and lengths
--- in bytes of UTF-8. No character is split: one that begins before the place, or ends after
--- the last byte, is left out (the standard leaves that open). Of a blob they are the others.
+-- in bytes of UTF-8, or in octets of the text's character set (cx.units: charset.lua). No
+-- character is split: one that begins before the place, or ends after the last octet, is left out
+-- (the standard leaves that open). Of a blob they are the others.
+local function octets_of(cx, text)
+  return cx.units and cx.units.length(text) or #text
+end
+-- The first byte of the character that has the octet at a place; of the first that begins there
+-- or after it.
+local function start_of(cx, text, place)
+  if cx.units then
+    return (cx.units.at(text, place))
+  end
+  return U8.start_of(text, place)
+end
+local function start_from(cx, text, place)
+  if cx.units then
+    local i, first = cx.units.at(text, place)
+    return first and i or U8.skip(text, i)
+  end
+  return U8.start_from(text, place)
+end
+
 M.substring_octets = {
   name = "substring",
   nargs = { 2, 3 },
@@ -55,7 +75,7 @@ M.substring_octets = {
     end
     local text = T.totext(s) --[[@as string]]
     local start = T.intvalue(a)
-    local stop = #text + 1 -- the first byte after
+    local stop = octets_of(cx, text) + 1 -- the first octet after
     if b ~= nil then
       local len = T.intvalue(b)
       if len < 0 then
@@ -63,10 +83,10 @@ M.substring_octets = {
       end
       stop = math.min(stop, start + len)
     end
-    if start > #text or stop <= 1 then
+    if start > octets_of(cx, text) or stop <= 1 then
       return ""
     end
-    return text:sub(U8.start_from(text, math.max(start, 1)), U8.start_of(text, stop) - 1)
+    return text:sub(start_from(cx, text, math.max(start, 1)), start_of(cx, text, stop) - 1)
   end,
 }
 
@@ -76,10 +96,11 @@ M.position_octets = {
   deterministic = true,
   returns_null_on_null = true,
   trusted = true,
-  fn = function(_, s, part)
+  fn = function(cx, s, part)
     local text = T.is_blob(s) and s.s or T.totext(s) --[[@as string]]
     local sought = T.is_blob(part) and part.s or T.totext(part) --[[@as string]]
-    return text:find(sought, 1, true) or 0
+    local at = text:find(sought, 1, true)
+    return at and octets_of(cx, text:sub(1, at - 1)) + 1 or 0
   end,
 }
 
@@ -99,9 +120,10 @@ M.overlay_octets = {
     if from <= 0 then
       E.raise("ERROR", "negative substring length not allowed")
     end
-    local rest = math.max(from + (count == nil and #by or T.intvalue(count)), 1)
-    from, rest = math.min(from, #text + 1), math.min(rest, #text + 1)
-    return text:sub(1, U8.start_of(text, from) - 1) .. by .. text:sub(U8.start_from(text, rest))
+    local rest = math.max(from + (count == nil and octets_of(cx, by) or T.intvalue(count)), 1)
+    local past = octets_of(cx, text) + 1
+    from, rest = math.min(from, past), math.min(rest, past)
+    return text:sub(1, start_of(cx, text, from) - 1) .. by .. text:sub(start_from(cx, text, rest))
   end,
 }
 
@@ -441,7 +463,9 @@ local function subject(ctx, args)
   local re = require("flatql.regex").compile(pattern, flags)
   local from = whole(ctx, args, "from", 1, 1)
   local at = 1
-  if o.octets then
+  if o.octets and ctx.units then
+    at = from > octets_of(ctx, s) + 1 and #s + 2 or start_from(ctx, s, from)
+  elseif o.octets then
     at = math.min(from, #s + 2)
     while at <= #s and s:byte(at) >= 0x80 and s:byte(at) < 0xC0 do
       at = at + 1
@@ -532,7 +556,8 @@ regex_function("position_regex", function(ctx, args)
     return 0
   end
   local at = ctx.opts.after and after or from
-  return ctx.opts.octets and at or U8.length(s:sub(1, at - 1)) + 1
+  local before = s:sub(1, at - 1)
+  return (ctx.opts.octets and octets_of(ctx, before) or U8.length(before)) + 1
 end)
 
 -- SUBSTRING_REGEX(p [FLAG f] IN s [FROM n] [USING u] [OCCURRENCE n] [GROUP n]): its text.

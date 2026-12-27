@@ -2995,7 +2995,7 @@ local function as_select(session, s, param)
       or m.type and T.affinity(m.type)
       or (e and e.kind == "cast" and T.affinity(e.type))
       or not m.mixed and AS_TYPE[m.aff]
-    local set = ty == "TEXT" and require("flatql.charset").of_type(m.type or e and e.type)
+    local set = ty == "TEXT" and T.charsets and require("flatql.charset").of_column(session, m)
     ty = set and ty .. " CHARACTER SET " .. set.name:lower() or ty
     if distinct.any(session) then
       local t = overload.of_column(session, m)
@@ -4693,11 +4693,8 @@ local function run_set_session(session, s, param)
     session.dbs.gen = (session.dbs.gen or 0) + 1 -- prepared statements plan again
     return { changes = 0 }
   end
-  for _, name in ipairs(s.charsets or {}) do
-    collation.charset(name)
-  end
   if s.what == "collation" and not s.value then
-    collation.set(session, nil) -- SET NO COLLATION
+    collation.set(session, nil, s.charsets) -- SET NO COLLATION
     return { changes = 0 }
   end
   local v = planner.value(s.value, planner.context(session, nil, param))
@@ -4720,7 +4717,7 @@ local function run_set_session(session, s, param)
   elseif s.what == "catalog" and text:gsub('^"(.*)"$', "%1"):lower() ~= "flatql" then
     E.raise("ERROR", 'invalid catalog name: "%s"', text)
   elseif s.what == "collation" then
-    collation.set(session, text)
+    collation.set(session, text, s.charsets)
   elseif s.what == "names" then
     require("flatql.charset").set(session, text)
   end

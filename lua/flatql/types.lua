@@ -1597,6 +1597,10 @@ local row_types = {}
 ---Whether a type name of a row, or a row value, was met since the start.
 M.rows = false
 
+---Whether a character set was named in a type, or by SET NAMES, since the start: only then have
+---expressions one to look for (charset.of).
+M.charsets = false
+
 -- The name at i in a row type's name, quoted or not, and where it ends.
 local function field_name(s, i)
   if sub(s, i, i) ~= '"' then
@@ -2248,6 +2252,30 @@ end
 
 local CUT = { blob = true, json = true } -- the kinds besides text whose text a CAST cuts
 
+-- What limit_of gives for a length in OCTETS that are not UTF-8's (charset.lua units); nil for
+-- another type. A character is not split, nor is a space: CHAR(5 OCTETS) of UTF16 has 4.
+local function octet_limit(name, units)
+  local base, args = name:upper():match("^%s*([^%(]-)%s*%((.*)%)%s*$")
+  local n, octets = M.length_of(args)
+  if not n or not octets or n == 0 or not (FIXED[base] or VARYING[base]) then
+    return nil
+  end
+  local fixed = FIXED[base]
+  local what = ("%s(%d octets)"):format(fixed and "character" or "character varying", n)
+  return function(v, cast, loose)
+    local len = units.length(v)
+    if len > n and not loose then
+      local i = units.at(v, n + 1)
+      if not cast and find(v, "[^ ]", i) then
+        require("flatql.error").raise("MISMATCH", "value too long for type %s", what)
+      end
+      v = sub(v, 1, i - 1)
+      len = units.length(v)
+    end
+    return fixed and len < n and v .. rep(" ", math.floor((n - len) / units.space)) or v
+  end
+end
+
 local limits = {} -- name -> what limit_of gives
 
 -- What a type's length or range does to a value of it (converted already, not NULL): a
@@ -2268,8 +2296,9 @@ function limit_of(name)
   local plain, set = charset().split(name)
   if set then
     local x = charset().named(set)
+    local units = charset().units(x)
     ---@diagnostic disable-next-line: need-check-nil
-    local own = limit_of(plain)
+    local own = units and octet_limit(plain, units) or limit_of(plain)
     limit = function(v, cast, loose)
       v = own and own(v, cast, loose) or v
       if not loose then

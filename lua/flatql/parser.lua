@@ -7572,7 +7572,9 @@ function M.parse(sql, file, dynamic)
         if accept_kw("FOR") then
           s.charsets = {}
           repeat
-            s.charsets[#s.charsets + 1] = (name(true))
+            local from = peek().pos
+            qualified()
+            s.charsets[#s.charsets + 1] = sql:sub(from, toks[i - 1].stop)
           until not accept_op(",")
         end
         return s

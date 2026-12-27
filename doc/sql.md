@@ -1852,7 +1852,8 @@ A type's length and range are checked when a value is written:
   bytes at its end are cut. `BINARY(n)` (`BINARY` is `BINARY(1)`) fills a shorter one with zero
   bytes, which count in comparisons, unlike `CHAR(n)`'s spaces: `x'0a'` stored in a `BINARY(2)`
   equals `x'0a00'`, not `x'0a'`.
-- `VARCHAR(20 OCTETS)`, `CHAR(5 OCTETS)`, `CLOB(100 OCTETS)` count bytes of UTF-8;
+- `VARCHAR(20 OCTETS)`, `CHAR(5 OCTETS)`, `CLOB(100 OCTETS)` count bytes of UTF-8, or of the
+  [character set](#character-sets) the type names;
   `CHARACTERS`, the default, may be written too. A `CAST` that cuts keeps whole characters.
 - The length of a `BLOB` or `CLOB` may have a multiplier: `BLOB(16K)`, `CLOB(2M OCTETS)`; K is
   1024, and M, G, T and P are each 1024 times the one before.
@@ -1891,6 +1892,7 @@ INSERT INTO labels (code) VALUES ('中');
 SELECT CAST('né' AS VARCHAR(5) CHARACTER SET graphic_irv);
 -- error: character U+00E9 is not in the character set GRAPHIC_IRV
 SELECT _latin1'né', _latin1'né' = code FROM labels;      -- né, 1
+SELECT OCTET_LENGTH(code), OCTET_LENGTH(note) FROM labels;   -- 2, 3
 ```
 
 | Character set | Characters |
@@ -1914,6 +1916,14 @@ SELECT _latin1'né', _latin1'né' = code FROM labels;      -- né, 1
 - Files are UTF-8 with every character set: it says what a value may have, not how it is stored.
   It is looked at as a [length](#types) is, when a value is written (`22021`) and by a `CAST`,
   after that has cut it; `PRAGMA integrity_check` lists what a file has besides.
+- Where bytes are counted they are those of the character set: `OCTET_LENGTH`, [`USING
+  OCTETS`](functions.md#places-in-characters-or-bytes) and a length in `OCTETS`. A character has
+  one in `LATIN1`, `ISO8BIT`, `GRAPHIC_IRV` and `SQL_CHARACTER`, two in `UTF16` (four beyond
+  U+FFFF), four in `UTF32`, and one to four, UTF-8's, in the others and without a character set.
+- An expression is of the character set of the column, `CAST`, string, parameter or function result
+  it is; `upper`, `trim`, `substring` and the like keep their first argument's; `CASE`, `COALESCE`,
+  `||` and `UNION` have one when all their values do, else Unicode's: `OCTET_LENGTH(code || 'é')` of
+  a `latin1` column counts UTF-8, `OCTET_LENGTH(code || _latin1'é')` does not.
 - Texts of different character sets compare, by code points unless a collation says otherwise,
   and `||` joins them; the standard leaves that to the implementation.
 - `CREATE TABLE ... AS` and `LIKE` and views keep it. It is no part of a routine's

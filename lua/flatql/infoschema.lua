@@ -935,6 +935,11 @@ function ROWS.columns(cx, emit)
         declared = base_of(dom)
         r.domain_catalog, r.domain_schema, r.domain_name = OWNER, dschema, dom.name
       end
+      if T.charsets and c.meta and declared and not dom and T.affinity(declared) == "TEXT" then
+        local charset = require("flatql.charset") -- (an expression's)
+        local set = not charset.of_type(declared) and charset.of_column(cx.session, c.meta)
+        declared = set and declared .. " CHARACTER SET " .. set.name or declared
+      end
       put_type(r, declared, schema_in(cx, rel.unit, rel.inner))
       r.is_nullable = yes(not (c.notnull or dom and dom.notnull or never_null(rel, i)))
       put_collation(cx, r, c)

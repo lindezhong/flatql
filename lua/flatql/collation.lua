@@ -487,9 +487,7 @@ function M.drop(session, s, run)
         end
         return nil
       end))
-      if session.collation and session.collation.row == x.row then
-        M.set(session, nil)
-      end
+      M.forget(session, x.row)
     end
   end
   return 0
@@ -513,10 +511,20 @@ local function read_name(text)
   return text:match("^[%a_\128-\255][%w_$\128-\255]*$")
 end
 
----SET COLLATION text, SET NO COLLATION (nil).
+---SET COLLATION text, SET NO COLLATION (nil) [FOR charsets] (19.10).
 ---@param session table
 ---@param text string?
-function M.set(session, text)
+---@param sets string[]? the character sets' names as written; nil: every one
+function M.set(session, text, sets)
+  local charset = require("flatql.charset")
+  local names = {} -- (strings without a character set are of UTF8 and SQL_TEXT, one here)
+  for i, name in ipairs(sets or {}) do
+    local ok, x = pcall(charset.named, name)
+    if not ok then
+      E.raise("ERROR", 'invalid character set name: "%s"', name)
+    end
+    names[i] = x.name == "SQL_TEXT" and "UTF8" or x.name
+  end
   local set
   if text then
     local name = read_name(text)
@@ -527,8 +535,55 @@ function M.set(session, text)
     set = { name = d.name, compare = d.compare, key = d.key, row = d.row, session = true }
     setmetatable(set, {}) -- (no node of a statement: mark)
   end
+  if sets then
+    -- One for each character set: those not named keep theirs (by[name], or all's).
+    local before = session.collation
+    local by = {}
+    for k, v in pairs(before and before.by or {}) do
+      by[k] = v
+    end
+    for _, name in ipairs(names) do
+      by[name] = set or false
+    end
+    local all = before and (before.by and before.all or not before.by and before) or nil
+    set = setmetatable({ by = by, all = all, session = true }, {})
+  end
   session.collation = set
   session.dbs.gen = (session.dbs.gen or 0) + 1 -- prepared statements plan again
+end
+
+---The session has no collation any more that was dropped (row).
+---@param session table
+---@param row table
+function M.forget(session, row)
+  local set = session.collation
+  if set and set.row == row then
+    M.set(session, nil)
+  elseif set and set.by then
+    for k, c in pairs(set.by) do
+      if c and c.row == row then
+        set.by[k] = false
+      end
+    end
+    if set.all and set.all.row == row then
+      set.all = nil
+    end
+    session.dbs.gen = (session.dbs.gen or 0) + 1
+  end
+end
+
+---The session's collation of an expression, when character sets have one each.
+---@param set table
+---@param e table
+---@param cx table
+---@return table?
+function M.of_set(set, e, cx)
+  local x = T.charsets and require("flatql.charset").of(e, cx)
+  local c = set.by[x and x.name ~= "SQL_TEXT" and x.name or "UTF8"]
+  if c == nil then
+    c = set.all
+  end
+  return c or nil
 end
 
 -- The statements that make an object: what is in them is not the session's.

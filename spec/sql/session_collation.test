@@ -195,9 +195,9 @@ select 'a' = 'A', a = b, a = c from t
 
 onlyif flatql
 statement error
-set collation 'ucs_basic' for latin1
+set collation 'ucs_basic' for latin
 ----
-invalid character set name: "latin1"
+invalid character set name: "latin"
 
 onlyif flatql
 statement error

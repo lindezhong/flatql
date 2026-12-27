@@ -32,7 +32,7 @@ arithmetic and aggregates).
 | `greatest(X, ...)`, `least(X, ...)` | the largest / smallest argument that is not NULL; NULL when all are (the standard's and PostgreSQL's) |
 | `nullif(X, Y)` | X, or NULL when X equals Y |
 | `normalize(X)`, `NORMALIZE(X, F [, N])` | a text in a normal form of Unicode: F is `NFC` (composed; also without F), `NFD` (decomposed), `NFKC` or `NFKD` (compatibility characters replaced too: `NORMALIZE('ﬁ', NFKC)` is `fi`); a result of more than N characters fails, and so does an X that is no text. `X IS [NOT] [F] NORMALIZED` tests for it |
-| `octet_length(X)`, `CHAR_LENGTH(X USING OCTETS)` | the bytes of X's text or blob |
+| `octet_length(X)`, `CHAR_LENGTH(X USING OCTETS)` | the bytes of X's text or blob; of a text of a [character set](sql.md#character-sets), its octets there |
 | `overlay(X, Y, N [, L])`, `OVERLAY(X PLACING Y FROM N [FOR L])` | X with L characters from the N-th (bytes of a blob) replaced by Y; L is Y's length unless given; N below 1 fails (PostgreSQL's) |
 | `quote(X)` | X as an SQL literal: `'it''s'`, `X'00FF'`, `1.5`, `NULL`, `TRUE`, `ARRAY[1, 2]`, `MULTISET[1, 2]` |
 | `random()` | a random INTEGER between ±(2⁵³−1) |
@@ -61,7 +61,8 @@ as 1.00499999999999989... (SQLite, whose 1.005 is a REAL, gives `1.0` for both).
 
 `CHAR_LENGTH(X USING units)`, `POSITION(Y IN X USING units)`, `SUBSTRING(X FROM Y [FOR Z] USING
 units)` and `OVERLAY(X PLACING Y FROM N [FOR L] USING units)` are the standard's; the units are
-`CHARACTERS` (as without `USING`) or `OCTETS`, bytes of UTF-8:
+`CHARACTERS` (as without `USING`) or `OCTETS`, bytes of UTF-8, or of the [character
+set](sql.md#character-sets) X is of (`CHAR_LENGTH(_latin1'né' USING OCTETS)` is 2):
 
 ```sql
 SELECT CHAR_LENGTH('né' USING OCTETS),               -- 3
@@ -99,8 +100,8 @@ SELECT OCCURRENCES_REGEX('a' IN 'banana'),                      -- 3
   without `OCCURRENCE`, nothing in their place without `WITH`.
 - `GROUP n` is a group in parentheses, 0 the match. A group that matched nothing is not there.
 - `FROM n` begins at the n-th character; places are still counted from the beginning of `s`,
-  and `^` is there. With `USING OCTETS` both are bytes of UTF-8 (a byte inside a character: the
-  next character).
+  and `^` is there. With `USING OCTETS` both are bytes of UTF-8, or of the character set
+  `s` is of (a byte inside a character: the next character).
 - In the replacement `$1` is a group's text, `$0` the match's, `\$` and `\\` a dollar and a
   backslash; other uses of the two are errors. With the flag `q` it is plain text.
 - A match of the empty text counts (`OCCURRENCES_REGEX('x*' IN 'abc')` is 4, as PostgreSQL's
@@ -686,7 +687,10 @@ declares none compares as `RTRIM` does. `UCS_BASIC` (the standard's: by code poi
 for a column of two that differ. `SET COLLATION 'nocase'` makes one the session's: the statements
 given after it compare all texts by it, except where they write `COLLATE`, until `SET NO
 COLLATION`. The views, `CHECK`s, triggers and routines they use keep their meaning, and so do
-indexes: one of another collation is not used.
+indexes: one of another collation is not used. `FOR latin1, utf16` makes it that of the texts of
+these [character sets](sql.md#character-sets) only, or of none with `SET NO COLLATION`; a text
+without one is of `UTF8` and of `SQL_TEXT`, also a string that is compared with a column of
+another.
 
 ```sql
 SET COLLATION 'nocase';
