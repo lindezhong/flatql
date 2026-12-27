@@ -630,7 +630,7 @@ X014	Attributes of XML type	yes
 X015	Fields of XML type	yes	
 X016	Persistent XML values	yes	
 X020	XMLConcat	yes	
-X025	XMLCast	no	no SQL/XML
+X025	XMLCast	yes	
 X030	XMLDocument	yes	
 X031	XMLElement	yes	
 X032	XMLForest	yes	
@@ -683,7 +683,7 @@ X085	Predefined namespace prefixes	yes
 X086	XML namespace declarations in XMLTable	no	no SQL/XML
 X090	XML document predicate	yes	
 X091	XML content predicate	yes	
-X096	XMLExists	no	no SQL/XML
+X096	XMLExists	yes	
 X100	Host language support for XML: CONTENT option	host	XML host variables: embedded SQL, modules, external routines
 X101	Host language support for XML: DOCUMENT option	host	XML host variables: embedded SQL, modules, external routines
 X110	Host language support for XML: VARCHAR mapping	host	XML host variables: embedded SQL, modules, external routines

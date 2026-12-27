@@ -124,9 +124,10 @@ describe("distinct types", function()
       ["[" .. good .. ", " .. good .. "]"] = "type usd is there twice",
     }) do
       write(text)
-      local d, e = flatql.open(dir)
-      if d then
-        d, e = d:exec("SELECT usd(1)")
+      local opened, e = flatql.open(dir)
+      local d
+      if opened then
+        d, e = opened:exec("SELECT usd(1)")
       end
       assert.is_nil(d)
       assert.truthy(tostring(e):find(said, 1, true))

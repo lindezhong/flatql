@@ -4,8 +4,8 @@
 -- and may turn out to be no XML, at its first use.
 --
 -- Those are the values of type XML(CONTENT) and XML(DOCUMENT), a document node. One of
--- XML(SEQUENCE) may be any XQuery sequence: { seq = items }, its items nodes of trees; a sequence
--- of only a document node is a value of the first kind.
+-- XML(SEQUENCE) may be any XQuery sequence: { seq = items }, its items nodes of trees and atomic
+-- values (xmlatomic.lua); a sequence of only a document node is a value of the first kind.
 local E = require("flatql.error")
 local T = require("flatql.types")
 local parse = require("flatql.xmlparse")
@@ -101,7 +101,7 @@ function M.document(items)
 end
 
 ---A value of a sequence.
----@param items table[] nodes
+---@param items table[]
 ---@return table
 function M.of_items(items)
   if items[1] and not items[2] and items[1].kind == "document" then
@@ -124,7 +124,13 @@ function M.is_content(v)
   return not rawget(v, "seq")
 end
 
--- A sequence in a file, and wherever values are JSON: a list of {"element": "<a/>"} and the like.
+-- A sequence in a file, and wherever values are JSON: a list of {"element": "<a/>"},
+-- {"xs:integer": "1"} and the like; an attribute is written as an element a that has only it, a
+-- QName as {uri}prefix:name.
+
+local function atomic()
+  return require("flatql.xmlatomic")
+end
 
 ---@param v table
 ---@return string
@@ -140,6 +146,12 @@ function M.json_text(v)
     elseif kind == "pi" then
       s = x.name .. (s ~= "" and " " .. s or "")
     end
+    if kind == "attribute" then
+      s = write.write({ { kind = "element", name = "a", attrs = { x }, children = {} } })
+    elseif kind == "atomic" then
+      kind, s = "xs:" .. x.type, atomic().text(x)
+      s = x.type == "QName" and x.v[3] and "{" .. x.v[3] .. "}" .. s or s
+    end
     out[i] = ("{%s:%s}"):format(quote(kind), quote(s))
   end
   return "[" .. table.concat(out, ",") .. "]"
@@ -147,6 +159,23 @@ end
 
 local function not_stored()
   E.raise("ERROR", "invalid XML content: a file's sequence is a list of items by their kinds")
+end
+
+-- An atomic value of its type's name and text.
+local function of_atomic(name, s)
+  if name == "QName" then
+    local uri, prefix, local_name = s:match("^{([^}]*)}(.-):?([^:]+)$")
+    if not uri then
+      prefix, local_name = s:match("^(.-):?([^:]+)$")
+    end
+    if not local_name then
+      not_stored()
+    end
+    return atomic().new(name, { prefix ~= "" and prefix or nil, local_name, uri })
+  elseif not atomic().PARENT[name] then
+    not_stored()
+  end
+  return atomic().read(s, name) or not_stored()
 end
 
 ---The value of that JSON.
@@ -159,15 +188,18 @@ function M.of_json(node)
   local items = {}
   for i = 1, node.n do
     local x = node[i]
-    local kind = x.t == "o" and x.keys[1]
+    local kind = x.t == "o" and x.keys[1] ---@type any
     local s = kind and x.map[kind].t == "s" and x.map[kind].v
     if not s then
       not_stored()
     elseif kind == "document" then
       items[i] = M.tree(M.of_text(s))
-    elseif kind == "element" then
+    elseif kind == "element" or kind == "attribute" then
       local e = M.tree(M.of_text(s)).children[1]
-      if not e or e.kind ~= "element" then
+      if e and e.kind == "element" and kind == "attribute" then
+        e = e.attrs[1]
+      end
+      if not e or e.kind ~= kind then
         not_stored()
       end
       e.parent = nil
@@ -177,6 +209,8 @@ function M.of_json(node)
       items[i] = { kind = kind, name = name or not_stored(), value = value }
     elseif kind == "text" or kind == "comment" then
       items[i] = { kind = kind, value = s }
+    elseif kind:find("^xs:") then
+      items[i] = of_atomic(kind:sub(4), s)
     else
       not_stored()
     end

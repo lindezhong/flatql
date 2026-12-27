@@ -1,0 +1,441 @@
+# paths
+
+/lib/book/title
+=> <title>Zeta</title> | <title>Alpha <i>x</i></title> | <title>Mid</title>
+
+//book[2]/title/text()
+=> Alpha 
+
+//title[1]
+=> <title>Zeta</title> | <title>Alpha <i>x</i></title> | <title>Mid</title>
+
+/lib/book[@year > 2000]/@id
+=> @id=b2
+
+/lib/book[price > 10]/title/string()
+=> string:Zeta | string:Mid
+
+//@id[. = "b2"]
+=> @id=b2
+
+//book[last()]/@id, //book[position() < 3]/@id
+=> @id=b3 | @id=b1 | @id=b2
+
+/lib/*[self::book][3]/preceding-sibling::*[1]/@id
+=> @id=b2
+
+//i/ancestor::*/name()
+=> string:lib | string:book | string:title
+
+//comment(), //processing-instruction(), //processing-instruction("pi")
+=> <!--c--> | <?pi v?> | <?pi v?>
+
+declare namespace q = "http://p"; //q:note, //*:note, //q:*
+=> <p:note>n</p:note> | <p:note>n</p:note> | <p:note>n</p:note>
+
+//title is //title
+=> !! XQuery error: is takes nodes, one on each side (XPTY0004)
+
+/lib/book[1] is /lib/book[1], /lib/book[1] << /lib/book[2], //price except /lib/book[1]/price
+=> boolean:true | boolean:true | <price>8</price> | <price>20</price>
+
+(//title | //price)[3]
+=> <title>Alpha <i>x</i></title>
+
+//price/data(.), //price/(. * 2)
+=> untypedAtomic:12.50 | untypedAtomic:8 | untypedAtomic:20 | double:25 | double:16 | double:40
+
+.//title[contains(., "a")]
+=> <title>Zeta</title> | <title>Alpha <i>x</i></title>
+
+/lib/book/price[. = (8, 20)]
+=> <price>8</price> | <price>20</price>
+
+/lib/book[2]/price + 1
+=> double:9
+
+/lib/book/title/following::price
+=> <price>12.50</price> | <price>8</price> | <price>20</price>
+
+//book[@id="b1"]/title/../@year
+=> @year=1999
+
+/lib/book/(title | price)/string(), /lib/(book[1], book[3])/@id
+=> string:Zeta | string:12.50 | string:Alpha x | string:8 | string:Mid | string:20 | @id=b1 | @id=b3
+
+//book/title[../price < 10], //book[title = "Mid"]/@id, //book[not(@year)]/@id
+=> <title>Alpha <i>x</i></title> | @id=b3 | @id=b3
+
+/lib/book[1]/title/ancestor-or-self::*[1]/name(), //i/ancestor::*[2]/name()
+=> string:title | string:book
+
+1/a
+=> !! XQuery error: a step of a path from xs:integer, which is no node (XPTY0020)
+
+/lib/book/(1, title)
+=> !! XQuery error: a step of a path gives nodes and atomic values (XPTY0018)
+
+/lib/book[2]/price * 2, count(/lib/*), /lib/* / title/string()
+=> double:16 | integer:3 | string:Zeta | string:Alpha x | string:Mid
+
+# comparisons and logic
+
+"a" < 1
+=> !! XQuery error: xs:string and xs:integer cannot be compared (XPTY0004)
+
+() = 1, not(()), boolean((//book))
+=> boolean:false | boolean:true | boolean:true
+
+() eq 1, "a" eq 1
+=> !! XQuery error: xs:string and xs:integer cannot be compared (XPTY0004)
+
+not("a"), not(0), not("0"), boolean(number("x"))
+=> boolean:false | boolean:true | boolean:false | boolean:false
+
+boolean((1, 2))
+=> !! XQuery error: a sequence of xs:integer is neither true nor false (FORG0006)
+
+xs:double("INF") = xs:float("INF"), xs:float("0.1") = 0.1, xs:float("0.1") + 0.1
+=> boolean:true | boolean:true | float:0.2
+
+"2" = 2, xs:untypedAtomic("2") = 2, xs:untypedAtomic("2") = "2", xs:untypedAtomic("2") eq 2
+=> !! XQuery error: xs:string and xs:integer cannot be compared (XPTY0004)
+
+position(), "é" = "é", (//title)[string-length(.) > 4]/string()
+=> integer:1 | boolean:true | string:Alpha x
+
+# arithmetic and numbers
+
+1 + 2 * 3, 7 div 2, 7 idiv 2, -7 mod 3, 1.5 * 2, 1e0 div 0, 10 div 3
+=> integer:7 | decimal:3.5 | integer:3 | integer:-1 | decimal:3 | double:INF | decimal:3.3333333333333333
+
+1 div 0
+=> !! XQuery error: division by zero (FOAR0001)
+
+round(2.5), round(-2.5), round-half-to-even(2.5), round-half-to-even(3.567, 2), floor(-1.5), ceiling(1.2), abs(-3)
+=> decimal:3 | decimal:-2 | decimal:2 | decimal:3.57 | decimal:-2 | decimal:2 | integer:3
+
+1.10 * 2, 1.0 + 1, 6.0 div 2, 1.10, xs:decimal("1.10"), 0.1 + 0.2, 1e0 * 0.1
+=> decimal:2.2 | decimal:2 | decimal:3 | decimal:1.1 | decimal:1.1 | decimal:0.3 | double:0.1
+
+5 mod 3, -5 mod 3, 5 mod -3, 1.5 mod 0.4, 5 idiv -3, 1e10 idiv 3
+=> integer:2 | integer:-2 | integer:2 | decimal:0.3 | integer:-1 | integer:3333333333
+
+- 5, --5, +5, -(-5), - /lib/book[2]/price, -xs:double("0")
+=> integer:-5 | integer:5 | integer:5 | integer:5 | double:-8 | double:-0
+
+1 +2, 1- 1, a-b, 5 -2
+=> integer:3 | integer:0 | integer:3
+
+div, or/and, if, for/return
+=>
+
+lib / div
+=>
+
+number("abc"), number("1e2"), number(//none), string(number("-0")), xs:unsignedByte("255") + 1
+=> double:NaN | double:100 | double:NaN | string:-0 | integer:256
+
+error()
+=> !! XQuery error: fn:error (FOER0000)
+
+xquery version "1.0"; declare default element namespace "http://p"; count(//note), count(//lib)
+=> integer:1 | integer:0
+
+round-half-to-even(150.015, 2), round-half-to-even(35612.25, -2), round-half-to-even(-2.5), round-half-to-even(1.5e0), round(1.4999), round(-7.5), floor(1e300), ceiling(-0.5e0)
+=> decimal:150.02 | decimal:35600 | decimal:-2 | double:2 | decimal:1 | decimal:-7 | double:1.0E300 | double:-0
+
+position()
+=> integer:1
+
+# texts
+
+substring("12345", 1.5, 2.6), substring("12345", 0, 3), substring-before("a=b", "="), translate("bar","abc","AB")
+=> string:234 | string:12 | string:a | string:BAr
+
+replace("abracadabra", "bra", "*"), replace("abc", "(b)", "[$1]"), tokenize("a, b,c", ",\s*"), matches("abc", "^a.c$")
+=> string:a*cada* | string:a[b]c | string:a | string:b | string:c | boolean:true
+
+string-join(for $t in //title return string($t), "/")
+=> string:Zeta/Alpha x/Mid
+
+substring("motor car", 6), substring("metadata", 4, 3), substring("12345", 0 div 0E0, 3), substring("12345", -42, 1 div 0E0)
+=> string: car | string:ada | string: | string:12345
+
+translate("--aaa--","abc-","ABC"), normalize-space("  a   b "), string-length("日本"), upper-case("aé"), substring("日本語", 2, 1)
+=> string:AAA | string:a b | integer:2 | string:AÉ | string:本
+
+tokenize("abracadabra", "(ab)|(a)"), tokenize("", ","), tokenize("a,", ",")
+=> string: | string:r | string:c | string:d | string:r | string: | string:a | string:
+
+replace("abracadabra", "a.*?a", "*"), replace("AAAA", "A+", "b"), replace("darted", "^(.*?)d(.*)$", "$1c$2"), replace("abc", "b", "\$")
+=> string:*c*bra | string:b | string:carted | string:a$c
+
+replace("abc", "b", "\")
+=> !! XQuery error: the replacement "\" has \ or $ where it cannot be (FORX0004)
+
+matches("helloworld", "hello world", "x"), matches("a", "x*"), replace("abc", "x*", "-")
+=> !! XQuery error: the pattern of fn:replace matches an empty text (FORX0003)
+
+string(1e6), string(1.5e-7), string(100000.0e0), string(xs:float("0.1")), string(1 div 3), string(12e0)
+=> string:1.0E6 | string:1.5E-7 | string:100000 | string:0.1 | string:0.33333333333333333333 | string:12
+
+compare("a", "b"), codepoint-equal("a", "a"), codepoints-to-string((72, 105)), string-to-codepoints("Hé"), encode-for-uri("a b/ü")
+=> integer:-1 | boolean:true | string:Hi | integer:72 | integer:233 | string:a%20b%2F%C3%BC
+
+starts-with("abc", ""), contains("abc", "b"), ends-with("abc", "c"), substring-after("abc", "b"), starts-with((), "a")
+=> boolean:true | boolean:true | boolean:true | string:c | boolean:false
+
+upper-case("aéß"), lower-case("ÀB"), substring("日本語", 2, 1), substring("日本語", 2), substring("日本語", -1, 3)
+=> string:AÉSS | string:àb | string:本 | string:本語 | string:日
+
+matches("helloworld", "hello world", "x"), matches("a", "x*")
+=> boolean:true | boolean:true
+
+concat("a", (), 1, true())
+=> string:a1true
+
+replace("aXa", "x", "-", "i")
+=> string:a-a
+
+# dates and durations
+
+xs:date("2024-01-31") + xs:yearMonthDuration("P1M"), xs:dateTime("2024-01-01T00:00:00Z") - xs:dayTimeDuration("PT1S")
+=> date:2024-02-29 | dateTime:2023-12-31T23:59:59Z
+
+xs:date("2024-03-01") - xs:date("2024-02-01")
+=> dayTimeDuration:P29D
+
+year-from-date(xs:date("2024-05-06")), hours-from-dateTime(xs:dateTime("2024-05-06T07:08:09.5")), seconds-from-time(xs:time("07:08:09.5"))
+=> integer:2024 | integer:7 | decimal:9.5
+
+adjust-dateTime-to-timezone(xs:dateTime("2024-01-01T12:00:00Z"), xs:dayTimeDuration("PT2H"))
+=> dateTime:2024-01-01T14:00:00+02:00
+
+min((3, "x")), max((1, 2.5)), max((1, 2.5, 3e0)), min(("b", "a")), max(()), min((xs:date("2024-01-02"), xs:date("2023-01-02")))
+=> !! XQuery error: fn:min does not take xs:string (FORG0006)
+
+sum(()), sum((), ()), sum((1, 2.5)), avg((3, 4, 5)), avg((xs:yearMonthDuration("P20Y"), xs:yearMonthDuration("P10M")))
+=> integer:0 | decimal:3.5 | decimal:4 | yearMonthDuration:P10Y5M
+
+1 eq 1.0, "a" lt "b", 1 = (1,2), (1,2) != (1,2), true() = false(), xs:date("2024-01-01") = xs:date("2024-01-01Z")
+=> boolean:true | boolean:true | boolean:true | boolean:true | boolean:false | boolean:true
+
+xs:date("2024-01-01") lt xs:dateTime("2024-01-01T00:00:00")
+=> !! XQuery error: xs:date and xs:dateTime cannot be compared (XPTY0004)
+
+xs:duration("P1Y") = xs:duration("P12M"), xs:duration("P1Y") lt xs:duration("P2Y")
+=> !! XQuery error: xs:duration and xs:duration cannot be compared (XPTY0004)
+
+xs:yearMonthDuration("P1Y") lt xs:yearMonthDuration("P13M"), xs:dayTimeDuration("P1D") * 1.5, xs:dayTimeDuration("P2D") div xs:dayTimeDuration("PT12H")
+=> boolean:true | dayTimeDuration:P1DT12H | decimal:4
+
+node-name(//*:note), local-name-from-QName(node-name(//*:note)), namespace-uri-from-QName(node-name(//*:note)), prefix-from-QName(node-name(//*:note))
+=> QName:p:note | NCName:note | anyURI:http://p | NCName:p
+
+years-from-duration(xs:duration("P21M")), months-from-duration(xs:duration("P21M")), days-from-duration(xs:duration("P3DT10H")), hours-from-duration(xs:duration("-PT36H")), seconds-from-duration(xs:duration("PT1M2.5S"))
+=> integer:1 | integer:9 | integer:3 | integer:-12 | decimal:2.5
+
+timezone-from-dateTime(xs:dateTime("2024-01-01T00:00:00-05:00")), adjust-date-to-timezone(xs:date("2024-01-01+02:00"), xs:dayTimeDuration("-PT5H")), adjust-time-to-timezone(xs:time("10:00:00+02:00"), ())
+=> dayTimeDuration:-PT5H | date:2023-12-31-05:00 | time:10:00:00
+
+xs:date("2024-02-30")
+=> !! XQuery error: "2024-02-30" is no xs:date (FORG0001)
+
+max((1, 2.5, 3e0)), min(("b", "a")), max(()), min((xs:date("2024-01-02"), xs:date("2023-01-02")))
+=> double:3 | string:a | date:2023-01-02
+
+xs:duration("P1Y") = xs:duration("P12M"), string(100000.0e0)
+=> boolean:true | string:100000
+
+# sequences
+
+count(//book), sum(//price), avg(//price), min(//price), max(//price)
+=> integer:3 | double:40.5 | double:13.5 | double:8 | double:20
+
+1 to 5, reverse(1 to 3), $x
+=> integer:1 | integer:2 | integer:3 | integer:4 | integer:5 | integer:3 | integer:2 | integer:1 | integer:3 | integer:5
+
+$x[. > 3], $x[2]
+=> integer:5 | integer:5
+
+distinct-values((1, 1.0, "1", 2)), index-of((10, 20, 10), 10), deep-equal(//book[1], //book[1])
+=> integer:1 | string:1 | integer:2 | integer:1 | integer:3 | boolean:true
+
+max(("a", "b", "c")), min((1, number("x")))
+=> string:c | double:NaN
+
+sum(("a", 1))
+=> !! XQuery error: fn:sum does not take xs:string (FORG0006)
+
+(1, 2, 3)[2], (1 to 10)[. mod 2 = 0][2], ("a", "b")[last()], (1, 2)[position() = (1, 2)]
+=> integer:2 | integer:4 | string:b | integer:1 | integer:2
+
+insert-before((1, 2), 2, (8, 9)), remove((1, 2, 3), 2), subsequence((1, 2, 3, 4), 2, 2), zero-or-one(()), exactly-one(1)
+=> integer:1 | integer:8 | integer:9 | integer:2 | integer:1 | integer:3 | integer:2 | integer:3 | integer:1
+
+exactly-one(())
+=> !! XQuery error: fn:exactly-one has 0 items (FORG0005)
+
+deep-equal((1, "a"), (1.0, "a")), deep-equal(1, "1"), deep-equal(/lib, /lib/book[1])
+=> boolean:true | boolean:false | boolean:false
+
+"a", (), 'b', ((1), (2, (3)))
+=> string:a | string:b | integer:1 | integer:2 | integer:3
+
+distinct-values((1, 2.0, 2, "2", xs:untypedAtomic("2"))), reverse(()), string-join(("a","b"), ""), string-join((), ",")
+=> integer:1 | decimal:2 | string:2 | string:ab | string:
+
+$x
+=> integer:3 | integer:5
+
+# FLWOR, if, some and every
+
+for $b in //book order by $b/title return string($b/title)
+=> string:Alpha x | string:Mid | string:Zeta
+
+for $b at $i in //book let $t := $b/title where $i > 1 order by $t descending return concat($i, $t)
+=> string:3Mid | string:2Alpha x
+
+some $p in //price satisfies $p > 15, every $p in //price satisfies $p > 15
+=> boolean:true | boolean:false
+
+if (//book) then "y" else "n"
+=> string:y
+
+for $i in (3,1,2) return $i * 2
+=> integer:6 | integer:2 | integer:4
+
+let $a := 1, $b := $a + 1 return ($a, $b), for $x in (1, 2), $y in ($x to 2) return concat($x, $y)
+=> integer:1 | integer:2 | string:11 | string:12 | string:22
+
+for $a in (1, 2, 3) order by $a mod 2, $a descending return $a
+=> integer:2 | integer:3 | integer:1
+
+for $a in ("b", (), "a") order by $a empty greatest return $a
+=> string:a | string:b
+
+for $b in //book order by number($b/@year) empty least return string($b/@id)
+=> string:b3 | string:b1 | string:b2
+
+if (1 = 1) then 2 else 1 div 0
+=> integer:2
+
+some $a in (1, 2), $b in (2, 3) satisfies $a = $b, every $a in () satisfies false()
+=> boolean:true | boolean:true
+
+for $i in (1, 2) where $i = 2 return $i, count(for $a in //book return $a)
+=> integer:2 | integer:3
+
+# types
+
+"10" cast as xs:integer, "x" castable as xs:integer, xs:integer("7") instance of xs:decimal
+=> integer:10 | boolean:false | boolean:true
+
+"x" cast as xs:integer
+=> !! XQuery error: "x" is no xs:integer (FORG0001)
+
+dateTime(xs:date("2024-01-02"), xs:time("03:04:05Z")), xs:dateTime("2024-01-02T03:04:05") cast as xs:gYearMonth
+=> dateTime:2024-01-02T03:04:05Z | gYearMonth:2024-01
+
+xs:hexBinary("0aFF"), xs:base64Binary(xs:hexBinary("0aFF")), xs:hexBinary("0a") = xs:hexBinary("0A")
+=> hexBinary:0AFF | base64Binary:Cv8= | boolean:true
+
+1 instance of xs:integer, 1 instance of xs:decimal, (1, 2) instance of xs:integer+, () instance of empty-sequence(), /lib instance of element(), /lib instance of element(lib), //@id instance of attribute()*, . instance of document-node(), "a" instance of xs:string?, 1 instance of item()
+=> boolean:true | boolean:true | boolean:true | boolean:true | boolean:true | boolean:true | boolean:true | boolean:true | boolean:true | boolean:true
+
+/lib/book[1]/@id instance of attribute(id), . instance of document-node(element(lib)), (1, 2) treat as xs:integer+
+=> boolean:true | boolean:true | integer:1 | integer:2
+
+"a" treat as xs:integer
+=> !! XQuery error: treat as: the value is not of that type (XPDY0050)
+
+1 castable as xs:boolean, "2024-13-01" castable as xs:date, () castable as xs:integer?, () castable as xs:integer
+=> boolean:true | boolean:false | boolean:true | boolean:false
+
+. , data(/lib/book[1]/@year) instance of xs:untypedAtomic, string(/lib/book[2]/title)
+=> <lib><book id="b1" year="1999"><title>Zeta</title><price>12.50</price></book><book id="b2" year="2005"><title>Alpha <i>x</i></title><price>8</price><p:note>n</p:note></book><!--c--><?pi v?><book id="b3"><title>Mid</title><price>20</price></book></lib> | boolean:true | string:Alpha x
+
+xs:integer(3.7), xs:integer(-3.7), xs:string(1.0), xs:boolean("1"), xs:untypedAtomic("1") + 1, xs:byte(200)
+=> !! XQuery error: "200" is no xs:byte (FORG0001)
+
+/ lib, /lib, count(/), (/) instance of document-node()
+=> <lib><book id="b1" year="1999"><title>Zeta</title><price>12.50</price></book><book id="b2" year="2005"><title>Alpha <i>x</i></title><price>8</price><p:note>n</p:note></book><!--c--><?pi v?><book id="b3"><title>Mid</title><price>20</price></book></lib> | <lib><book id="b1" year="1999"><title>Zeta</title><price>12.50</price></book><book id="b2" year="2005"><title>Alpha <i>x</i></title><price>8</price><p:note>n</p:note></book><!--c--><?pi v?><book id="b3"><title>Mid</title><price>20</price></book></lib> | integer:1 | boolean:true
+
+xs:integer(3.7), xs:integer(-3.7), xs:string(1.0), xs:boolean("1"), xs:untypedAtomic("1") + 1
+=> integer:3 | integer:-3 | string:1 | boolean:true | double:2
+
+# names and nodes
+
+name(/*), local-name(//*:note), namespace-uri(//*:note)
+=> string:lib | string:note | anyURI:http://p
+
+QName("http://p", "z:note") = node-name(//*:note)
+=> boolean:true
+
+root(//i) is /, //i/root()/lib/@none, count(//node()), count(//@*)
+=> boolean:true | integer:22 | integer:5
+
+lang("en"), nilled(/lib), nilled(/lib/book[1]/@id)
+=> boolean:false | boolean:false
+
+# errors when it is read
+
+"a" || "b"
+=> !! invalid XQuery expression: syntax error at "|" (XPST0003)
+
+/lib/book[
+=> !! invalid XQuery expression: it ends too early (XPST0003)
+
+foo(1)
+=> !! invalid XQuery expression: there is no function foo of 1 arguments (XPST0017)
+
+$nope
+=> !! invalid XQuery expression: there is no variable $nope (XPST0008)
+
+a:b
+=> !! invalid XQuery expression: the namespace prefix "a" is not declared (XPST0081)
+
+typeswitch (1) default return 2
+=> !! XQuery: typeswitch is not supported
+
+<a/>
+=> !! XQuery: a constructor is not supported
+
+xs:QName("a")
+=> !! XQuery: xs:QName() is not supported
+
+/ lib, /lib , count(/) , / instance of document-node()
+=> !! invalid XQuery expression: syntax error at "of" (XPST0003)
+
+trace(1, "a")
+=> !! XQuery: the function trace() is not supported
+
+doc("x")
+=> !! XQuery: the function doc() is not supported
+
+"&unknown;"
+=> !! invalid XQuery expression: &unknown is no character (XPST0003)
+
+declare variable $x := 1; $x
+=> !! XQuery: declare variable is not supported
+
+concat("a", (), 1, true()), concat("a")
+=> !! invalid XQuery expression: there is no function concat of 1 arguments (XPST0017)
+
+# lexical
+
+(: comment (: nested :) :) 5
+=> integer:5
+
+'it''s &lt; &#65;'
+=> string:it's < A
+
+(1,2) + 1
+=> !! XQuery error: + takes one value, not 2 (XPTY0004)
+
+'&#x41;&amp;'
+=> string:A&
+
+1 (: c :) + (: d :) 2
+=> integer:3

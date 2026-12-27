@@ -965,7 +965,7 @@ local M = {
   { "X015", "Fields of XML type", "yes" },
   { "X016", "Persistent XML values", "yes" },
   { "X020", "XMLConcat", "yes" },
-  { "X025", "XMLCast", "no", "no SQL/XML" },
+  { "X025", "XMLCast", "yes" },
   { "X030", "XMLDocument", "yes" },
   { "X031", "XMLElement", "yes" },
   { "X032", "XMLForest", "yes" },
@@ -1018,7 +1018,7 @@ local M = {
   { "X086", "XML namespace declarations in XMLTable", "no", "no SQL/XML" },
   { "X090", "XML document predicate", "yes" },
   { "X091", "XML content predicate", "yes" },
-  { "X096", "XMLExists", "no", "no SQL/XML" },
+  { "X096", "XMLExists", "yes" },
   {
     "X100",
     "Host language support for XML: CONTENT option",

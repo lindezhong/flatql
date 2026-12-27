@@ -22,9 +22,10 @@ describe("overloaded routines", function()
 
   -- The error of a database that does not open, or whose first statement fails.
   local function refused()
-    local ok, e = flatql.open(dir)
-    if ok then
-      ok, e = ok:exec("SELECT f(1)")
+    local opened, e = flatql.open(dir)
+    local ok
+    if opened then
+      ok, e = opened:exec("SELECT f(1)")
     end
     assert.is_nil(ok)
     return tostring(e)

@@ -2575,7 +2575,7 @@ local function call(e, cx)
   local ctx =
     { types = T, name = e.name, collate = cmpfn(coll), now = cx.session and now(cx.session) }
   -- SQL/JSON's clauses (sqljson.lua), SQL/XML's (sqlxml.lua)
-  ctx.opts = d.plan and d.plan(e, args) or e.opts
+  ctx.opts = d.plan and d.plan(e, args, cx) or e.opts
   if d.connection and cx.session then
     ctx.connection = connection(cx.session, e.syntax == "NEXT VALUE FOR" and next_row(cx) or nil)
   end
@@ -4110,7 +4110,8 @@ end
 local ZONE_FUNCTIONS = {}
 for name in
   ([[timezone date_trunc date_part extract age overlaps make_timestamptz json_value json_query
-    json_exists json_object json_array json_quote json_scalar to_json cast_format]]):gmatch("%S+")
+    json_exists json_object json_array json_quote json_scalar to_json cast_format xmlcast
+    xmlexists xmlquery]]):gmatch("%S+")
 do
   ZONE_FUNCTIONS[name] = true
 end

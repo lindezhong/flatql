@@ -56,7 +56,7 @@ An inferred type widens on a write instead of refusing it: INTEGER to REAL, else
 | BOOLEAN | `true` / `false` | `true` / `false` | `true` / `false` |
 | JSON | nested, as written | a nested block or flow collection | the JSON text |
 | [XML](sql.md#xml) | a string: its text | a string, quoted when needed | its text |
-| `XML(SEQUENCE)` | a list of its items by their kinds: `[{"element": "<a/>"}, {"text": "b"}]` | the same list | the list as JSON |
+| `XML(SEQUENCE)` | a list of its items by their kinds: `[{"element": "<a/>"}, {"xs:integer": "1"}]` | the same list | the list as JSON |
 | BLOB | base64 text | base64 text | base64 text |
 | an [array](sql.md#arrays) | an array of its elements, each as in this table | a nested block or flow collection | the JSON array's text |
 | a [row](sql.md#rows), a value of a [structured type](sql.md#structured-types) | an object of its fields or attributes, each as in this table | a nested block or flow collection | the JSON object's text |

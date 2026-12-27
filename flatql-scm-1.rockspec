@@ -358,10 +358,13 @@ build = {
     ["flatql.viewjoin"] = "lua/flatql/viewjoin.lua",
     ["flatql.viewwrite"] = "lua/flatql/viewwrite.lua",
     ["flatql.window"] = "lua/flatql/window.lua",
+    ["flatql.xmlatomic"] = "lua/flatql/xmlatomic.lua",
     ["flatql.xmlmap"] = "lua/flatql/xmlmap.lua",
     ["flatql.xmlparse"] = "lua/flatql/xmlparse.lua",
     ["flatql.xmlvalue"] = "lua/flatql/xmlvalue.lua",
     ["flatql.xmlwrite"] = "lua/flatql/xmlwrite.lua",
+    ["flatql.xquery"] = "lua/flatql/xquery.lua",
+    ["flatql.xqueryrun"] = "lua/flatql/xqueryrun.lua",
     ["flatql.xtype"] = "lua/flatql/xtype.lua",
   },
   install = {

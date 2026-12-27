@@ -181,25 +181,22 @@ select xmlconcat(1, 2)
 42804
 
 feature X025
-# by hand: 9075-14, 6.6; no SQL/XML
+# by hand: 9075-14, 6.6
 skipif postgresql
-xfail flatql
 query
 select xmlcast(xmlparse(content '<a>12</a>' preserve whitespace) as integer), xmlcast(xmlparse(content '<a>x<b>y</b></a>' preserve whitespace) as varchar(10)), xmlcast(xmlparse(content '<a>2024-01-02</a>' preserve whitespace) as date)
 ----
 12,'xy',2024-01-02
 
-# by hand: 9075-14, 6.6; no SQL/XML
+# by hand: 9075-14, 6.6
 skipif postgresql
-xfail flatql
 query
 select xmlserialize(content xmlcast('a < b' as xml) as varchar(200)), xmlserialize(content xmlcast(12 as xml) as varchar(200))
 ----
 'a &lt; b','12'
 
-# by hand: 9075-14, 6.6; no SQL/XML
+# by hand: 9075-14, 6.6
 skipif postgresql
-xfail flatql
 query
 select xmlcast(cast(null as xml) as integer), xmlcast(null as xml) is null
 ----
@@ -1294,8 +1291,6 @@ select cast(null as xml) is content, cast(null as xml) is not content
 NULL,NULL
 
 feature X096
-# no SQL/XML
-xfail flatql
 query
 select xmlexists('/a/b[@x = "2"]' passing by value xmlparse(document '<a><b x="1"/><b x="2"/></a>' preserve whitespace)), xmlexists('/a/c' passing by value xmlparse(document '<a><b/></a>' preserve whitespace)), xmlexists('/a' passing by value cast(null as xml))
 ----
@@ -1307,15 +1302,11 @@ create table t (id integer, a xml)
 statement ok
 insert into t values (1, xmlparse(document '<a><b>1</b></a>' preserve whitespace)), (2, xmlparse(document '<a><c>1</c></a>' preserve whitespace)), (3, null)
 
-# no SQL/XML
-xfail flatql
 query
 select id from t where xmlexists('/a/b' passing by value a)
 ----
 1
 
-# no SQL/XML
-xfail flatql
 statement error
 select xmlexists('/a[' passing by value a) from t
 ----
@@ -1783,8 +1774,6 @@ select xmlparse(document '<?xml version="1.0"?><a>&#1;</a>' preserve whitespace)
 ----
 
 feature X221
-# no SQL/XML
-xfail flatql
 query
 select xmlexists('/a/b' passing by value xmlparse(document '<a><b>1</b></a>' preserve whitespace)), xmlexists('/a/c' passing by value xmlparse(document '<a><b>1</b></a>' preserve whitespace))
 ----

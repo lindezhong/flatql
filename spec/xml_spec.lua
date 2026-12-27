@@ -85,7 +85,9 @@ describe("XML in Lua", function()
         (2, XMLTEXT('[1]'), ARRAY[XMLTEXT('d')]),
         (3, XMLCONCAT(XMLCOMMENT('c' RETURNING SEQUENCE), XMLTEXT('t' RETURNING SEQUENCE),
           XMLPI(NAME "p", 'v w' RETURNING SEQUENCE), XMLPI(NAME "e" RETURNING SEQUENCE),
-          XMLTEXT('f') RETURNING SEQUENCE), NULL)]]))
+          XMLTEXT('f') RETURNING SEQUENCE), NULL),
+        (4, XMLCONCAT(XMLCAST(1 AS XML(SEQUENCE)), XMLCAST(DATE '2024-01-02' AS XML(SEQUENCE)),
+          XMLCAST('b "c"' AS XML(SEQUENCE)) RETURNING SEQUENCE), NULL)]]))
         db:close()
         db = assert(flatql.open(dir))
         local rows = {}
@@ -98,7 +100,13 @@ describe("XML in Lua", function()
           { "<a>1</a><b>2</b>", 0, 0 },
           { "[1]", 1, 1 },
           { "<!--c-->t<?p v w?><?e?>f", 0, NULL },
+          { '1 2024-01-02 b "c"', 0, NULL },
         }, rows)
+        local types = "$s[1] instance of xs:integer and $s[2] - xs:date('2024-01-01')"
+          .. " = xs:dayTimeDuration('P1D') and $s[3] = 'b \"c\"'"
+        local sql = "SELECT XMLCAST(XMLELEMENT(NAME a, XMLEXISTS('(1)[%s]' PASSING BY REF s AS \"s\")) "
+          .. "AS INTEGER) FROM t WHERE id = 4"
+        assert.same({ 1 }, (one(db, sql:format((types:gsub("'", "''"))))))
         db:close()
       end)
     end

@@ -300,6 +300,9 @@ local RULES = {
     { "^XML attribute name .* appears more than once$", "42601" },
     { "^argument of XMLATTRIBUTES must not be type ", "42804" },
     { "^XQuery serialization error", "2200W" },
+    { "^invalid XQuery context item", "2200V" },
+    { "^invalid XQuery expression", "10608" }, -- PostgreSQL's, of class 10
+    { "^XQuery error", "10000" },
     { " cannot be used with type xml$", "42883" },
     { "^values of type xml cannot be compared$", "42883" },
     { "^cannot subscript type ", "42804" },

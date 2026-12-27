@@ -118,19 +118,47 @@ local function of_11(s)
   return find(s, "[\1-\8\11\12\14-\31]") ~= nil
 end
 
+-- An attribute node among an element's content (XQuery 1.0, 3.7.1.3).
+local function attribute(node, x)
+  if node.kind ~= "element" then
+    E.raise("ERROR", "XQuery error: an attribute cannot be in a document node (XPTY0004)")
+  elseif node.children[1] then
+    E.raise("ERROR", "XQuery error: an attribute after an element's other content (XQTY0024)")
+  end
+  for _, a in ipairs(node.attrs) do
+    if a.name == x.name and (a.uri or "") == (x.uri or "") then
+      E.raise("ERROR", "XQuery error: two attributes with the name %s (XQDY0025)", x.name)
+    end
+  end
+  local a = M.copy(x, node)
+  node.attrs[#node.attrs + 1] = a
+end
+
 ---Adds to a node, the doc or an element of it, what a value is as its content (9.8, 10.13 GR 4 c).
 ---@param doc table the document node of the tree
 ---@param node table doc or an element
 ---@param v any not NULL
 ---@param o { hex: boolean?, null: "nil"|nil } how binary strings and a row's NULLs are written
-function M.append(doc, node, v, o)
+---@param before boolean? what was added last was an atomic value: a space is then between two
+---@return boolean? before for the next one
+function M.append(doc, node, v, o, before)
   local list = node.children
   if T.is_xml(v) then
     for _, x in ipairs(require("flatql.xmlvalue").items(v)) do
-      if x.version == "1.1" or x.value and of_11(x.value) then
+      local s = x.value
+      if x.kind == "atomic" then
+        s = require("flatql.xmlatomic").text(x)
+        s = before and " " .. s or s
+      end
+      if x.version == "1.1" or s and of_11(s) then
         doc.version = "1.1"
       end
-      if x.kind == "document" then
+      before = x.kind == "atomic"
+      if before then
+        M.add_text(node, s)
+      elseif x.kind == "attribute" then
+        attribute(node, x)
+      elseif x.kind == "document" then
         for _, c in ipairs(x.children) do
           M.adopt(node, c)
         end
@@ -138,6 +166,7 @@ function M.append(doc, node, v, o)
         M.adopt(node, x)
       end
     end
+    return before
   elseif T.is_collection(v) or T.is_row(v) then
     if v.ty and v.ty.object then
       E.raise("ERROR", "a value of type %s cannot be mapped to XML", v.ty.title)
@@ -200,16 +229,19 @@ function M.add_text(node, s)
   end
 end
 
--- A copy of a node with all that is in it.
+---A copy of a node with all that is in it.
+---@param node table
+---@param parent table?
+---@return table
 local function copy(node, parent)
   local out = {}
   for k, v in pairs(node) do
     out[k] = v
   end
   out.parent = parent
-  if node.kind == "element" then
-    out.attrs, out.children = {}, {}
-    for i, a in ipairs(node.attrs) do
+  if node.children then
+    out.attrs, out.children = node.attrs and {}, {}
+    for i, a in ipairs(node.attrs or {}) do
       out.attrs[i] = copy(a, out)
     end
     for i, c in ipairs(node.children) do
@@ -218,6 +250,7 @@ local function copy(node, parent)
   end
   return out
 end
+M.copy = copy
 
 ---Adds a copy of a node of another tree to a node's children.
 function M.adopt(node, c)

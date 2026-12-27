@@ -695,7 +695,10 @@ local function of_call(e, cx)
   elseif name == "xmlagg" then
     return (e.opts or {}).sequence and SEQUENCE or "XML"
   elseif e.std and name:find("^xml") then
-    return name == "xmlserialize" and "VARCHAR" or e.opts.sequence and SEQUENCE or "XML"
+    return name == "xmlserialize" and "VARCHAR"
+      or name == "xmlexists" and "BOOLEAN"
+      or e.opts.sequence and SEQUENCE
+      or "XML"
   elseif name == "iif" or name == "if" then
     local types, n = {}, 0
     for k = 2, #args do

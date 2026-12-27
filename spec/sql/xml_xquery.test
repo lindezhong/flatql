@@ -1,0 +1,424 @@
+# XMLCAST, XMLEXISTS and what they pass to XQuery (9075-14 6.6, 8.4, 6.18). The expressions of XQuery
+# themselves are in spec/xquery.test.
+onlyif flatql
+query
+select xmlcast(xmlparse(content '<a>12</a>' preserve whitespace) as integer), xmlcast(xmlparse(content '<a>x<b>y</b></a>' preserve whitespace) as varchar(10)), xmlcast(xmlparse(content '<a>2024-01-02</a>' preserve whitespace) as date)
+----
+12,'xy',2024-01-02
+
+onlyif flatql
+query
+select xmlcast('a < b' as xml), xmlcast(12 as xml), xmlcast(12 as xml(sequence)), xmlcast(date '2024-01-02' as xml)
+----
+a &lt; b,12,12,2024-01-02
+
+onlyif flatql
+query
+select xmlcast(cast(null as xml) as integer), xmlcast(null as xml) is null
+----
+NULL,1
+
+onlyif flatql
+statement error
+select xmlcast(xml '<a>x</a>' as integer)
+----
+XQuery error: "x" is no xs:integer (FORG0001)
+
+onlyif flatql
+statement error
+select xmlcast(1 as varchar(5))
+----
+XMLCAST is from or to a value of type xml
+
+onlyif flatql
+statement error
+select xmlcast(null as integer)
+----
+XMLCAST is from or to a value of type xml
+
+onlyif flatql
+query
+select xmlcast(xml '<a>2024-01-02T03:04:05+02:00</a>' as timestamp), xmlcast(xml '<a>2024-01-02T03:04:05+02:00</a>' as timestamp with time zone), xmlcast(xml '<a>23:30:00-02:00</a>' as time), xmlcast(xml '<a>10:00:00</a>' as time with time zone)
+----
+2024-01-02 01:04:05,2024-01-02 01:04:05+00,01:30:00,10:00:00+00
+
+onlyif flatql
+query
+select xmlcast(xml '<a>P1Y2M</a>' as interval year to month), xmlcast(xml '<a>-P1DT2H</a>' as interval day to second), xmlcast(xml '<a>P1Y2DT3H</a>' as interval)
+----
+1 year 2 mons,-1 days -02:00:00,1 year 2 days 03:00:00
+
+onlyif flatql
+query
+select xmlcast(xml '<a>1.5</a>' as decimal(5,2)), xmlcast(xml '<a>1e3</a>' as double precision), xmlcast(xml '<a>true</a>' as boolean), xmlcast(xml '<a>AQI=</a>' as blob), xmlcast(xml '<a> abcdef </a>' as varchar(3))
+----
+1.50,1000.0,true,x'0102',' ab'
+
+onlyif flatql
+statement error
+select xmlcast(xml '<a>INF</a>' as real)
+----
+numeric value out of range: INF
+
+onlyif flatql
+statement error
+select xmlcast(xml '<a>1.5</a>' as integer)
+----
+XQuery error: "1.5" is no xs:integer (FORG0001)
+
+onlyif flatql
+statement error
+select xmlcast(xml '<a/><b/>' as varchar(3))
+----
+XQuery error: XMLCAST takes one value, not 2 (XPTY0004)
+
+onlyif flatql
+query
+select xmlcast(xml '' as varchar(3))
+----
+NULL
+
+onlyif flatql
+statement error
+select xmlcast(xml '<a>-0044-01-02</a>' as date)
+----
+invalid datetime format: -0044-01-02
+
+onlyif flatql
+statement error
+select xmlcast(xml '<a>1</a>' as integer array)
+----
+XMLCAST cannot give a value of type integer array
+
+onlyif flatql
+query
+select xmlcast(xml '<a>1</a>' as xml by ref), xmlcast(xml '<a>1</a>' as xml(sequence) by value)
+----
+<a>1</a>,<a>1</a>
+
+onlyif flatql
+statement error
+select xmlcast(xml '<a>1</a>' as integer by ref)
+----
+BY REF and BY VALUE are only for a value of type xml
+
+onlyif flatql
+query
+select xmlexists('/a/b[@x = "2"]' passing by value xmlparse(document '<a><b x="1"/><b x="2"/></a>' preserve whitespace)), xmlexists('/a/c' passing by value xml '<a><b/></a>'), xmlexists('/a' passing by value cast(null as xml))
+----
+1,0,NULL
+
+onlyif flatql
+statement error
+select xmlexists('/a[' passing by value xml '<a/>')
+----
+invalid XQuery expression: it ends too early (XPST0003)
+
+onlyif flatql
+query
+select xmlexists('$x > 3 and $y = "q"' passing by value 5 as "x", 'q' as "y"), xmlexists('$x[. > 3]' passing by ref 5 as "x"), xmlexists('$x' passing by ref null as "x"), xmlexists('()')
+----
+1,1,0,0
+
+onlyif flatql
+statement error
+select xmlexists('foo:a' passing xml '<a/>')
+----
+invalid XQuery expression: the namespace prefix "foo" is not declared (XPST0081)
+
+onlyif flatql
+query
+with xmlnamespaces('http://p' as p, default 'http://d') select xmlexists('/a/p:b' passing by ref xml '<a xmlns="http://d"><b xmlns="http://p"/></a>')
+----
+1
+
+onlyif flatql
+statement ok
+create domain dd as integer check (value > 5)
+
+onlyif flatql
+query
+select xmlcast(xml '<a>7</a>' as dd)
+----
+7
+
+onlyif flatql
+statement error
+select xmlcast(xml '<a>3</a>' as dd)
+----
+value for domain dd violates check constraint "dd_check"
+
+onlyif flatql
+statement ok
+create type dt as decimal(4,1) final
+
+onlyif flatql
+query
+select xmlcast(xml '<a>3</a>' as dt)
+----
+3.0
+
+onlyif flatql
+query
+select xmlcast(cast(3 as dt) as xml)
+----
+3.0
+
+onlyif flatql
+statement ok
+create table q (id integer, a xml, s xml(sequence))
+
+onlyif flatql
+statement ok
+insert into q values (1, '<a><b>1</b></a>', xmlcast(5 as xml(sequence)))
+
+onlyif flatql
+query
+select id, a, s from q where xmlexists('/a/b' passing a)
+----
+1,<a><b>1</b></a>,5
+
+onlyif flatql
+statement ok
+create view v as select id, xmlexists('/a/b' passing by ref a) as e from q
+
+onlyif flatql
+query
+select * from v
+----
+1,1
+
+onlyif flatql
+query
+select xmlexists('//b[1]/.. is /a' passing by ref xml '<a><b/></a>')
+----
+1
+
+onlyif flatql
+statement error
+select xmlexists('.' passing by value 1 by value)
+----
+BY REF and BY VALUE are only for a value of type xml
+
+onlyif flatql
+query
+select xmlexists('.' passing by value xml '<a/>' by ref, 2 as x, 3 as y)
+----
+1
+
+onlyif flatql
+statement error
+select xmlexists('.' passing by value xml '<a/>', xml '<b/>')
+----
+an XQuery expression has one context item
+
+onlyif flatql
+statement error
+select xmlexists(id passing by value a) from q
+----
+near "id": syntax error
+
+reset
+
+onlyif flatql
+statement ok
+create table c (a xml check (xmlexists('/a' passing by ref a)), n integer generated always as (xmlcast(a as integer)) stored)
+
+onlyif flatql
+statement ok
+insert into c (a) values ('<a>4</a>')
+
+onlyif flatql
+statement error
+insert into c (a) values ('<b>4</b>')
+----
+CHECK constraint failed: xmlexists('/a' passing by ref a)
+
+onlyif flatql
+query
+select * from c
+----
+<a>4</a>,4
+
+onlyif flatql
+statement ok
+create index ci on c (xmlcast(a as integer))
+
+onlyif flatql
+query
+select n from c where xmlcast(a as integer) = 4
+----
+4
+
+onlyif flatql
+statement ok
+create domain small as integer
+
+onlyif flatql
+statement ok
+create view w as select xmlcast(a as small) + 1 as m from c
+
+onlyif flatql
+statement ok
+alter domain small rename to tiny
+
+onlyif flatql
+query
+select * from w
+----
+5
+
+onlyif flatql
+statement error
+drop domain tiny
+----
+cannot drop type tiny because other objects depend on it
+
+onlyif flatql
+statement ok
+create function g (x xml) returns integer return xmlcast(x as integer)
+
+onlyif flatql
+query
+select g('<a>8</a>')
+----
+8
+
+onlyif flatql
+statement ok
+create function h (x integer) returns varchar(9) return 'int'
+
+onlyif flatql
+statement ok
+create function h (x boolean) returns varchar(9) return 'bool'
+
+onlyif flatql
+query
+select h(xmlexists('/a' passing by ref xml '<a/>')), h(xmlcast(xml '<a>1</a>' as integer))
+----
+'bool','int'
+
+onlyif flatql
+statement error
+select xmlcast(x'0aff' as xml), xmlcast(true as xml), xmlcast(1.50 as xml), xmlcast(array[1,2] as xml)
+----
+XMLCAST cannot take a value of type integer[]
+
+onlyif flatql
+query
+with xmlnamespaces('http://p' as p), xmlbinary hex select xmlcast(x'0aff' as xml), xmlcast(xml '<a>0aFF</a>' as blob)
+----
+0AFF,x'0aff'
+
+onlyif flatql
+statement error
+select xmlcast(xmlcast(1.50 as xml(sequence)) as xml), xmlcast(xmlcast(interval '1' year as xml(sequence)) as interval year), xmlcast(1 as xml(sequence)) is content
+----
+not an XQuery document node
+
+onlyif flatql
+query
+select xmlelement(name "a", xmlcast(1 as xml(sequence)), xmlcast('b' as xml(sequence)))
+----
+<a>1 b</a>
+
+onlyif flatql
+query
+select xmlconcat(xmlcast(1 as xml(sequence)), xmlcast('b' as xml(sequence)) returning sequence), xmlconcat(xmlcast(1 as xml(sequence)), xmlcast('b' as xml(sequence)) returning content)
+----
+1 b,1 b
+
+onlyif flatql
+query
+select xmldocument(xmlconcat(xmlcast(1 as xml(sequence)), xmlcast('b' as xml(sequence)) returning sequence))
+----
+1 b
+
+onlyif flatql
+query
+select xmlexists('$x[2] = "b" and count($x) = 2' passing by value xmlconcat(xmlcast(1 as xml(sequence)), xmlcast('b' as xml(sequence)) returning sequence) as "x")
+----
+1
+
+onlyif flatql
+statement error
+select xmlexists('.' passing by value xmlconcat(xmlcast(1 as xml(sequence)), xmlcast('b' as xml(sequence)) returning sequence))
+----
+invalid XQuery context item: a sequence of 2 items
+
+onlyif flatql
+statement error
+select xmlexists('doc("a")')
+----
+XQuery: the function doc() is not supported
+
+onlyif flatql
+statement error
+select xmlexists('1 div 0')
+----
+XQuery error: division by zero (FOAR0001)
+
+onlyif flatql
+statement error
+select xmlexists('$x' passing by value array[1] as "x")
+----
+a value of type integer[] cannot be passed to an XQuery expression
+
+onlyif flatql
+statement error
+select xmlexists('$x' passing by value 1 as "x", 2 as "x")
+----
+two XQuery variables have the name x
+
+onlyif flatql
+statement error
+select xmlcast(1 as xml(document))
+----
+XMLCAST to xml(DOCUMENT) is of a value of type xml
+
+onlyif flatql
+query
+select xmlcast(xml '<a/>' as xml(document)), xmlcast(null as xml(document)) is null
+----
+<a/>,1
+
+onlyif flatql
+query
+select xmlexists('/a' passing by value xml '<a/>') = true, not xmlexists('/b' passing by value xml '<a/>')
+----
+1,1
+
+onlyif flatql
+statement ok
+create table s (x xml(sequence))
+
+onlyif flatql
+statement ok
+insert into s values (xmlcast(1 as xml(sequence))), (xmlcast('a "b"' as xml(sequence))), (xmlcast(date '2024-01-02' as xml(sequence))), (xmlcast(1.5e0 as xml(sequence))), (xmlcast(x'01' as xml(sequence)))
+
+onlyif flatql
+query
+select x, cast(cast(array[x] as json) as varchar(80)) from s
+----
+1,'[[{"xs:integer":"1"}]]'
+a "b",'[[{"xs:string":"a \"b\""}]]'
+2024-01-02,'[[{"xs:date":"2024-01-02"}]]'
+1.5,'[[{"xs:double":"1.5"}]]'
+AQ==,'[[{"xs:base64Binary":"AQ=="}]]'
+
+onlyif flatql
+query
+select xmlexists('$x instance of xs:integer' passing by ref x as "x") from s
+----
+1
+1
+1
+1
+1
+
+# nodes passed BY REF are the ones of the value, BY VALUE others
+onlyif flatql
+query
+select xmlexists('if ($a is $b) then 1 else ()' passing by ref x as "a", x as "b"), xmlexists('if ($a is $b) then 1 else ()' passing by value x as "a", x as "b"), xmlexists('if ($a is $b) then 1 else ()' passing by ref x as "a", x as "b" by value) from (values (xml '<a/>')) as t (x)
+----
+1,0,0

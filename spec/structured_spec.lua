@@ -307,9 +307,10 @@ describe("structured types", function()
       f = assert(io.open(path, "wb"))
       f:write(text:sub(1, at - 1), to, text:sub(stop + 1))
       f:close()
-      local d, e = flatql.open(dir)
-      if d then
-        d, e = d:exec("SELECT NEW p().m()")
+      local opened, e = flatql.open(dir)
+      local d
+      if opened then
+        d, e = opened:exec("SELECT NEW p().m()")
       end
       f = assert(io.open(path, "wb"))
       f:write(text)
@@ -338,9 +339,10 @@ describe("structured types", function()
       local f = assert(io.open(dir .. "/.flatql/types.json", "wb"))
       f:write('[{"schema": "main", "name": "addr", "attributes": "' .. attributes .. '"}]')
       f:close()
-      local d, e = flatql.open(dir)
-      if d then
-        d, e = d:exec("SELECT NEW addr()")
+      local opened, e = flatql.open(dir)
+      local d
+      if opened then
+        d, e = opened:exec("SELECT NEW addr()")
       end
       assert.is_nil(d)
       assert.truthy(tostring(e):find(said, 1, true))

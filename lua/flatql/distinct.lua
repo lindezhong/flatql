@@ -276,7 +276,7 @@ local COLLECTIONS = {
 }
 
 -- Those that make XML of a value of a distinct type, as of one of its source type (9075-14 6.14).
-local PUBLISHES = { xmlelement = true, xmlforest = true }
+local PUBLISHES = { xmlelement = true, xmlforest = true, xmlcast = true, xmlexists = true }
 
 local CHECK = {}
 

@@ -2153,8 +2153,9 @@ UPDATE letters SET body = '<letter>' WHERE id = 1;
 ```
 
 The standard's SQL/XML (ISO/IEC 9075-14): the type, `XMLPARSE`, `XMLSERIALIZE` and `IS DOCUMENT`
-(`X010`, `X060` to `X078`, `X090`), and [the functions that make XML of rows and
-values](#xml-of-rows-and-values). PostgreSQL has most of it, SQLite nothing.
+(`X010`, `X060` to `X078`, `X090`), [the functions that make XML of rows and
+values](#xml-of-rows-and-values) and [those that look into it](#looking-into-xml). PostgreSQL has
+most of it but XQuery, SQLite nothing.
 
 - **A value of the type `XML`** is a document, or content: texts, elements, comments and processing
   instructions, in any number. Its text is kept as it was written, as in PostgreSQL (`<a ></a>`
@@ -2163,7 +2164,8 @@ values](#xml-of-rows-and-values). PostgreSQL has most of it, SQLite nothing.
 - **`XML(DOCUMENT)`** takes only documents (one element, with comments and processing instructions
   beside it; else error `2200L`), **`XML(CONTENT)`**, which `XML` alone is, those and other
   content; `(ANY)` or `(UNTYPED)` may follow the word, `XML(DOCUMENT(UNTYPED))`.
-  **`XML(SEQUENCE)`** takes any sequence of nodes too, as `RETURNING SEQUENCE` makes them:
+  **`XML(SEQUENCE)`** takes any sequence of nodes and of values such as `xs:integer`s
+  (`XMLCAST(1 AS XML(SEQUENCE))`) too, as `RETURNING SEQUENCE` makes them:
   `XMLFOREST(1 AS "a", 2 AS "b" RETURNING SEQUENCE)` is two elements, without it (or with
   `RETURNING CONTENT`) one document node with them in it. **`x IS CONTENT`** tells the two apart
   (8.2, `X091`), and a sequence is no value of the other types (`2200U`); `XMLDOCUMENT(x)` makes
@@ -2197,7 +2199,7 @@ values](#xml-of-rows-and-values). PostgreSQL has most of it, SQLite nothing.
   `xml '<a/>'` is such a `CAST` too (PostgreSQL's). It is read as content, or after
   **`SET XML OPTION DOCUMENT`** as a document; `SET XML OPTION CONTENT` goes back. A `CAST` of XML
   to a character string gives the text. Numbers and other values are not converted (`42846`, for a
-  column `42804`).
+  column `42804`), but by [`XMLCAST`](#looking-into-xml).
 - **XML values are not compared** (4.2.4): `=`, `<`, `IN`, `ORDER BY`, `GROUP BY`, `DISTINCT`,
   `min`, `UNION` (but not `UNION ALL`), `UNIQUE`, a key or an index of them is an error (`42883`).
   Compare or index their text: `CAST(x AS VARCHAR(100))`. `IS NULL` and `count()` take them.
@@ -2282,6 +2284,65 @@ SELECT XMLELEMENT(NAME "team", XMLATTRIBUTES(team AS "name"),
   `INFORMATION_SCHEMA` has them. PostgreSQL has neither.
 - **The result is written anew**: XML that goes into one of these loses what makes no difference,
   `<b ></b >` becomes `<b/>`.
+
+#### Looking into XML
+
+```sql
+CREATE TABLE orders (id INTEGER PRIMARY KEY, doc XML);
+INSERT INTO orders VALUES
+  (1, '<order day="2024-05-01"><item price="2.50">tea</item><item price="8">pot</item></order>'),
+  (2, '<order day="2024-06-01"><item price="3">jam</item></order>');
+SELECT id FROM orders WHERE XMLEXISTS('/order/item[@price > 5]' PASSING BY REF doc);
+-- 1
+SELECT id FROM orders
+  WHERE XMLEXISTS('$d/order/item[. = $what]' PASSING BY REF doc AS "d", 'jam' AS "what");
+-- 2
+SELECT XMLCAST(XML '<n>12</n>' AS INTEGER) + 1, XMLCAST('a < b' AS XML);
+-- 13 | a &lt; b
+```
+
+- **`XMLEXISTS('query' [PASSING BY {REF | VALUE} x [AS name], ...])`** is true when an XQuery
+  expression gives any item, false when it gives none (8.4, `X096`). The one value without `AS` is
+  the context item, which paths begin at; NULL as such makes the result NULL. The others are the
+  expression's variables, a NULL no item. Any value but an array, a multiset or a row can be passed:
+  a number is an `xs:integer` or `xs:decimal`, a date an `xs:date`. After each value may stand `BY
+  REF` or `BY VALUE` of its own, for XML: `BY VALUE` its nodes are copies, others than those of
+  another value (`$a is $b` is false). PostgreSQL ignores the words, and has neither variables nor
+  XQuery.
+- **`XMLCAST(x AS type)`** is a value of XML as one of SQL, or the reverse (6.6, `X025`): the text
+  of its nodes read as XML Schema writes the type's values, without the spaces around it. No node is
+  NULL, more than one an error, and so is what is no value of the type (`10000`): `1.5` as an
+  `INTEGER`. A `TIMESTAMP`, a `TIME` or a `DATE` with an offset is the one in UTC. A `CAST` from
+  XML, PostgreSQL's, gives the XML's own text instead, tags and all.
+
+**The expressions** are a subset of XQuery 1.0, which has XPath 2.0 in it:
+
+| Part | What there is |
+|---|---|
+| paths | `/a/b`, `//b`, `@x`, `.`, `..`, `*`, `p:*`, `*:b`, all axes but `namespace`, `[predicates]`, the tests `node()`, `text()`, `comment()`, `processing-instruction()`, `element()`, `attribute()`, `document-node()` |
+| operators | `=` `!=` `<` `<=` `>` `>=` (some pair of the items), `eq` `ne` `lt` `le` `gt` `ge` (one value each), `is` `<<` `>>`, `and` `or`, `+` `-` `*` `div` `idiv` `mod`, `to`, `union` `\|` `intersect` `except`, `instance of`, `treat as`, `cast as`, `castable as` |
+| other forms | `for $x at $i in ... let $y := ... where ... order by ... return ...`, `some` and `every ... satisfies`, `if (...) then ... else ...`, sequences `(1, 2)`, comments `(: ... :)` |
+| types | the atomic ones of XML Schema: `xs:integer("1")`, `xs:date`, `xs:dayTimeDuration` ... |
+| functions | those of XPath 2.0: `count` `sum` `avg` `min` `max`, `position` `last`, `string` `data` `number` `name` `local-name`, `contains` `substring` `concat` `string-join` `matches` `replace` `tokenize`, `not` `empty` `exists` `distinct-values` `deep-equal`, `round` `floor`, `year-from-date` `current-date` ... |
+| before it | `declare namespace p = "uri";`, `declare default element namespace "uri";` |
+
+- What XQuery has and is not there is an error that says so: functions and variables of one's own,
+  `typeswitch`, `validate`, modules, `doc()` and what else reads a file or an address.
+- An expression is a literal, read with the statement: one that is no XQuery is an error before
+  anything runs (`10608`), one that fails while it is evaluated is `10000`. The message has XQuery's
+  own code: `division by zero (FOAR0001)`.
+- What a node has is untyped: compared with a number it is one, compared with a text a text. Two
+  nodes are compared as texts, where XPath 1.0 has numbers for `<` (PostgreSQL's `xpath()`):
+  `@a < @b` finds `"10"` less than `"9"`. Write `number(@a) < number(@b)`.
+- Integers and decimals are exact, as SQL's; a text's order is that of its characters.
+- The prefixes `xs`, `xsi`, `fn`, `xml`, `local` and `sqlxml` are declared, and those of
+  [`XMLNAMESPACES`](#xml-of-rows-and-values) around it; its default is that of elements' names:
+
+  ```sql
+  WITH XMLNAMESPACES('http://x.y' AS "p", DEFAULT 'http://z')
+  SELECT XMLEXISTS('/a/p:b' PASSING BY REF XML '<a xmlns="http://z"><b xmlns="http://x.y"/></a>');
+  -- 1
+  ```
 
 ### Dates and times
 
@@ -4326,7 +4387,7 @@ it would without. What is flagged:
 - **Dynamic SQL**: PostgreSQL's forms, and a name, a text or a value of `USING` that is no
   parameter. What is in the text is flagged when it runs.
 - **XML**: `xml '...'`, `XMLPARSE` without `PRESERVE` or `STRIP WHITESPACE`, a text as what
-  `XMLSERIALIZE` takes.
+  `XMLSERIALIZE` takes, `PASSING` without `BY REF` or `BY VALUE`.
 
 Not flagged: type names (SQLite's `TEXT`, a column without a type), and what fails anyway. A
 keyword used as a name is not its keyword.

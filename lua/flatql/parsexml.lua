@@ -158,6 +158,17 @@ function M.new(p)
     return nil
   end
 
+  -- [BY {REF | VALUE}] (11.5): "ref" or "value".
+  local function mechanism()
+    if not (is_kw("BY") and (is_word("REF", 1) or is_kw("REF", 1) or is_word("VALUE", 1))) then
+      return nil
+    end
+    advance(1)
+    local ref = not accept_word("VALUE")
+    advance(ref and 1 or 0)
+    return ref and "ref" or "value"
+  end
+
   ---XMLAGG's, at the end of its call.
   function P.aggregate_options(e)
     e.opts = { sequence = returning() }
@@ -420,6 +431,81 @@ function M.new(p)
     return node(fname, args, "xmlpi", { name = name, sequence = returning() }, t)
   end
 
+  -- An XQuery expression, a literal, and [PASSING BY {REF | VALUE} x [AS name] [BY ...], ...]
+  -- (6.18): into args and o, whose passed has a { name, ref } of each; its errors are the
+  -- statement's.
+  local function query(args, o)
+    local qt = peek()
+    o.query = text()
+    o.hex, o.passed = scope[HEX] or nil, {}
+    local vars, item = {}, false
+    if accept_word("PASSING") or accept_kw("PASSING") then
+      local default = mechanism()
+      if not default then
+        p.nonstd("PASSING without BY REF or BY VALUE")
+      end
+      repeat
+        local t, x = peek(), parse_expr()
+        local as ---@type string?
+        if accept_kw("AS") then
+          local nt = peek()
+          as = p.name(true)
+          if not names.ncname(as) then
+            p.fail_at(nt, "SYNTAX", '"%s" cannot be the name of an XQuery variable', as)
+          elseif vars[as] then
+            p.fail_at(nt, "SYNTAX", "two XQuery variables have the name %s", as)
+          end
+          vars[as], vars[#vars + 1] = true, as
+        elseif item then
+          p.fail_at(t, "SYNTAX", "an XQuery expression has one context item")
+        end
+        item = item or not as
+        args[#args + 1] = x
+        local how = mechanism()
+        o.passed[#args] = { name = as, ref = (how or default) == "ref", how = how }
+      until not accept_op(",")
+    end
+    o.vars, o.ns = vars, {}
+    for k, v in pairs(scope) do
+      if k ~= HEX then
+        o.ns[k] = v
+      end
+    end
+    for i in ipairs(vars) do
+      vars[vars[i]] = nil
+    end
+    local ok, err = pcall(require("flatql.xquery").parse, o.query, o)
+    if not ok then
+      if type(err) ~= "table" or not err.code then
+        error(err, 0)
+      end
+      p.fail_at(qt, err.code, "%s", err.message)
+    end
+  end
+
+  -- XMLEXISTS(query [PASSING ...]) (8.4)
+  function parse.xmlexists(fname, t)
+    local args, o = {}, {}
+    query(args, o)
+    return node(fname, args, "xmlexists", o, t)
+  end
+
+  -- XMLCAST(x AS type [BY REF | BY VALUE]) (6.6)
+  function parse.xmlcast(fname, t)
+    local x = parse_expr()
+    expect_kw("AS")
+    local tt = peek()
+    local ty = p.type_name(function()
+      return is_kw("BY")
+    end)
+    if not ty then
+      p.syntax()
+    end
+    local tytok = { pos = tt.pos, stop = peek(-1).stop, quoted = tt.quoted }
+    local o = { type = ty, hex = scope[HEX] or nil, how = mechanism() }
+    return node(fname, { x }, "xmlcast", o, t), ty, tytok
+  end
+
   ---A function's call after its "(", the cursor then at its ")"; the type its result is made one
   ---of and where that is. Nil when the name is no function's here.
   ---@param fname string
@@ -436,6 +522,9 @@ function M.new(p)
   ---The call converted to the type it names, as a value stored is (10.2).
   function P.returned(e, ty, tytok)
     local c = { kind = "cast", expr = e, type = ty, tytok = tytok, assign = true }
+    if e.std == "xmlcast" then
+      c.assign, c.within = nil, true
+    end
     c.line, c.col = e.line, e.col
     return c
   end

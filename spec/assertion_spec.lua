@@ -217,9 +217,10 @@ describe("an assertion", function()
     local text = f:read("*a")
     f:close()
     write(path, (text:gsub('"x"', '"main"'):gsub('"a"', '"few"')))
-    local ok, e = flatql.open(dir)
-    if ok then
-      ok, e = ok:exec("SELECT * FROM t")
+    local opened, e = flatql.open(dir)
+    local ok
+    if opened then
+      ok, e = opened:exec("SELECT * FROM t")
     end
     assert.is_nil(ok)
     assert.truthy(tostring(e):find("assertion .- is there twice"))

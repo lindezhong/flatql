@@ -10,6 +10,7 @@ local write = require("flatql.xmlwrite")
 local M = {}
 
 local NULL = T.NULL
+local unpack = rawget(_G, "unpack") or rawget(table, "unpack") -- 5.1 / 5.2+
 
 -- What a function takes that must be XML.
 local function xml(v, what)
@@ -75,11 +76,11 @@ function M.concat(list, from, to, sequence)
     end
     return items and values.of_items(items) or NULL
   end
-  local doc
+  local doc, before
   for i = from, to do
     if list[i] ~= NULL then
       doc = doc or new_doc()
-      map.append(doc, doc, list[i], {})
+      before = map.append(doc, doc, list[i], {}, before)
     end
   end
   return doc and values.of_tree(doc) or NULL
@@ -100,9 +101,10 @@ local function construct(doc, name, attrs, list, from, to, option, o)
     a.parent = e
     e.attrs[#e.attrs + 1] = a
   end
+  local before
   for i = from, to do
     if list[i] ~= NULL then
-      map.append(doc, e, list[i], o)
+      before = map.append(doc, e, list[i], o, before)
     end
   end
   local nilled = option == "nil" and all_null
@@ -353,6 +355,224 @@ M.xmlserialize = {
       bom = enc.always
     end
     return T.blob((bom and enc.bom or "") .. enc.encode(text))
+  end,
+}
+
+-- An expression with what it is passed (6.18): ready to be evaluated.
+local function planned(e, args)
+  local o = e.opts
+  for i, how in ipairs(o.passed) do
+    if how.how and args[i].aff and args[i].aff ~= "xml" then
+      E.raise("ERROR", "BY REF and BY VALUE are only for a value of type xml")
+    end
+  end
+  local query = require("flatql.xqueryrun").prepare(o.query, o)
+  return setmetatable({ run = query }, { __index = o })
+end
+
+-- The items a value is passed as (6.18 GR 1): BY VALUE they are copies, of which there is only
+-- need where the expression could tell, or go up from one.
+local function passed(v, how, query, o)
+  if not T.is_xml(v) then
+    if how.how then
+      E.raise("ERROR", "BY REF and BY VALUE are only for a value of type xml")
+    end
+    local x = require("flatql.xmlatomic").of_sql(v, o.hex)
+    if not x then
+      E.raise(
+        "ERROR",
+        "a value of type %s cannot be passed to an XQuery expression",
+        T.type_name(v)
+      )
+    end
+    return { x }
+  end
+  local items = values.items(v)
+  if how.ref then
+    return items
+  end
+  local out = items
+  for i, x in ipairs(items) do
+    if x.kind ~= "atomic" and (query.identity or x.parent) then
+      if out == items then
+        out = { unpack(items) }
+      end
+      out[i] = map.copy(x)
+    end
+  end
+  return out
+end
+
+-- What an expression gives of the values passed to it; nil when its context item is NULL.
+local function evaluated(ctx, list)
+  local o = ctx.opts
+  local query = o.run
+  local env, item = {}, nil
+  for i, how in ipairs(o.passed) do
+    local v = list[i]
+    if how.name then
+      env[query.vars[how.name]] = v == NULL and {} or passed(v, how, query, o)
+    elseif v == NULL then
+      return nil
+    else
+      local items = passed(v, how, query, o)
+      if items[2] then
+        E.raise("ERROR", "invalid XQuery context item: a sequence of %d items", #items)
+      end
+      item = items[1]
+    end
+  end
+  return query.run(env, item, { now = ctx.now, not_pure = ctx.not_pure })
+end
+
+-- XMLEXISTS(query [PASSING ...]) (8.4)
+M.xmlexists = {
+  name = "xmlexists",
+  nargs = -1,
+  clock = true,
+  trusted = true,
+  plan = planned,
+  fn = function(ctx, ...)
+    local items = evaluated(ctx, { ... })
+    return items and (items[1] and 1 or 0) or NULL
+  end,
+}
+
+-- XMLCAST(x AS type) (6.6) ------------------------------------------------------------------
+
+-- The type of atomic values an SQL type's are (6.6 SR 15, 9.5).
+local XS = {
+  TEXT = "string",
+  JSON = "string",
+  DECIMAL = "decimal",
+  DECFLOAT = "decimal",
+  INTEGER = "integer",
+  REAL = "double",
+  DATE = "date",
+  TIME = "time",
+  TIMETZ = "time",
+  TIMESTAMP = "dateTime",
+  TIMESTAMPTZ = "dateTime",
+  INTERVAL = "duration",
+  BOOLEAN = "boolean",
+}
+
+local function cast_plan(e, args, cx)
+  local o = e.opts
+  local name, base = o.type, o.type
+  local dom = cx.session
+    and cx.session.dbs
+    and require("flatql.domain").of_cast(cx.session, name, e.home or cx.home)
+  while dom do
+    base = dom.base
+    if dom.ty then
+      E.raise("ERROR", "XMLCAST cannot give a value of type %s", name)
+    end
+    dom = require("flatql.domain").of_cast(cx.session, base, e.home or cx.home)
+  end
+  local aff = T.affinity(base)
+  local x, a = args[1], e.args[1]
+  local null = a.kind == "literal" and a.value == NULL
+  if T.collection_type(base) or T.row_type(base) or T.ref_type(base) then
+    E.raise("ERROR", "XMLCAST cannot give a value of type %s", name)
+  elseif aff ~= "XML" and (null or x.aff and x.aff ~= "xml") then
+    E.raise("ERROR", "XMLCAST is from or to a value of type xml")
+  elseif o.how and (aff ~= "XML" or x.aff and x.aff ~= "xml") then
+    E.raise("ERROR", "BY REF and BY VALUE are only for a value of type xml")
+  end
+  local xs = aff == "BLOB" and (o.hex and "hexBinary" or "base64Binary") or XS[aff] or "string"
+  local fields = aff == "INTERVAL" and base:upper()
+  if fields and fields:find("DAY") or fields and fields:find("SECOND") then
+    xs = "dayTimeDuration"
+  elseif fields and (fields:find("YEAR") or fields:find("MONTH")) then
+    xs = "yearMonthDuration"
+  end
+  return {
+    name = name,
+    aff = aff,
+    xs = xs,
+    document = aff == "XML" and base:upper():find("DOCUMENT") ~= nil,
+    param = x.param,
+    hex = o.hex,
+    sequence = aff == "XML" and base:upper():find("SEQUENCE") ~= nil,
+  }
+end
+
+-- An atomic value as SQL's (6.6 GR 4 i).
+local function to_sql(x, aff)
+  local v = x.v
+  if x.type == "boolean" then
+    return v
+  elseif x.type == "double" then
+    if v ~= v or v == math.huge or v == -math.huge then
+      E.raise("ERROR", "numeric value out of range: %s", require("flatql.xmlatomic").text(x))
+    end
+    return T.real(v)
+  elseif type(v) == "string" then
+    return aff == "BLOB" and T.blob(v) or v
+  elseif x.type:find("Duration$") or x.type == "duration" then
+    local dt = require("flatql.datetime")
+    local days = v.us - math.fmod(v.us, dt.US_DAY)
+    return dt.interval(v.m, days / dt.US_DAY, v.us - days)
+  elseif x.type == "decimal" or x.type == "integer" then
+    return T.cast(require("flatql.xmlatomic").text(x), "DECIMAL")
+  end
+  -- a date or a time without a zone is the one in UTC, one of a type with a zone in UTC
+  local run = require("flatql.xqueryrun")
+  local zoned = aff == "TIMESTAMPTZ" or aff == "TIMETZ"
+  if not zoned and v.tz then
+    x = run.in_zone(run.in_zone(x, 0), nil)
+  elseif zoned and not v.tz then
+    x = run.in_zone(x, 0)
+  end
+  if require("flatql.datetime").civil(x.v.d) <= 0 then
+    E.raise("ERROR", "invalid datetime format: %s", require("flatql.xmlatomic").text(x))
+  end
+  return T.cast(require("flatql.xmlatomic").text(x), aff)
+end
+
+M.xmlcast = {
+  name = "xmlcast",
+  nargs = 1,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  plan = cast_plan,
+  fn = function(ctx, x)
+    local o = ctx.opts
+    if o.aff == "XML" then
+      if T.is_xml(x) or o.param then
+        return x
+      elseif T.is_collection(x) or T.is_row(x) then
+        E.raise("ERROR", "XMLCAST cannot take a value of type %s", T.type_name(x))
+      elseif o.document then
+        E.raise("ERROR", "XMLCAST to %s is of a value of type xml", o.name)
+      elseif o.sequence then
+        return values.of_items({ require("flatql.xmlatomic").of_sql(x, o.hex) })
+      end
+      local doc = new_doc()
+      map.append(doc, doc, x, o)
+      return values.of_tree(doc)
+    elseif not T.is_xml(x) then
+      if o.param then
+        return x -- (a parameter is of the type it is cast to, SR 10 a)
+      end
+      E.raise("ERROR", "XMLCAST is from or to a value of type xml")
+    end
+    local run = require("flatql.xqueryrun")
+    local items = {}
+    for _, item in ipairs(values.items(x)) do
+      for _, c in ipairs(item.kind == "document" and item.children or { item }) do
+        items[#items + 1] = c
+      end
+    end
+    items = run.atomize(items)
+    if not items[1] then
+      return NULL
+    elseif items[2] then
+      run.err("XPTY0004", "XMLCAST takes one value, not %d", #items)
+    end
+    return to_sql(run.cast(items[1], o.xs), o.aff)
   end,
 }
 
