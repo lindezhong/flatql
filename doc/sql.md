@@ -275,7 +275,8 @@ table:   [db.]name [[AS] alias] | [LATERAL] (SELECT ...) [[AS] alias]
          | FINAL | NEW | OLD TABLE (INSERT | UPDATE | DELETE | MERGE ...) [[AS] alias]
          -- each alias may name the columns too: [AS] alias (columns)
 targ:    TABLE (table | SELECT ... | f(args)) [[AS] alias [(columns)]]    -- a whole table
-         [PARTITION BY column | (columns)] [ORDER BY tkey | (tkey, ...)]
+         [PARTITION BY column | (columns)] [PRUNE | KEEP WHEN EMPTY]
+         [ORDER BY tkey | (tkey, ...)]
 tkey:    column [ASC|DESC] [NULLS FIRST|LAST]
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
 group:   expr | () | ROLLUP (unit, ...) | CUBE (unit, ...) | GROUPING SETS (group | unit, ...)
@@ -495,13 +496,19 @@ WHERE u.field <> 'id';
 - `PARTITION BY` splits it by columns of its own: the function runs once for each partition, and
   sees that one only. `ORDER BY` is the order it gets the rows in. Several columns are in
   parentheses, `PARTITION BY (a, b)`, as a comma starts the next argument. Without `PARTITION
-  BY` the table is one partition, an empty one too. A function may work row by row instead
-  (*row semantics*): its table takes neither clause, and an empty one gives no rows.
+  BY` the table is one partition. A function may work row by row instead (*row semantics*): its
+  table takes neither clause.
 - `NULL`s are one partition. The partitions come in the order of their columns, which is no
   promise: `ORDER BY` of the query orders its result.
-- The result has the function's own columns, then the columns of `PARTITION BY`. The alias after
-  the call, `AS u (names)`, is of its own columns only; the others keep the name of the
-  argument, `o.id`, or that of its table when it has no alias. The two aliases must differ.
+- The result has the function's own columns, then the columns of `PARTITION BY`; or every column
+  of the table, when the function *passes it through* (B205): each row then has the values of one
+  row of the table, or `NULL`s. The alias after the call, `AS u (names)`, is of its own columns
+  only; the others keep the name of the argument, `o.id`, or that of its table when it has no
+  alias. The two aliases must differ.
+- An empty table: the function runs once, or not at all when it is declared so (`prune`, and row
+  semantics always). `PRUNE WHEN EMPTY` and `KEEP WHEN EMPTY` (B204) say it for one call, but not
+  of row semantics.
+- A function with no columns of its own, only those passed through, takes no alias.
 - Arguments are given all by place or all by name, `f(t => TABLE (orders), n => 2)`; those with a
   default may be left out. One that is a value may read the FROM terms before the function.
 - `WITH ORDINALITY`, `TABLESAMPLE` and `MATCH_RECOGNIZE` do not go with such a function. The

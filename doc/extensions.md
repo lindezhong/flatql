@@ -365,7 +365,9 @@ return {
   | Field | |
   |---|---|
   | `table = true` | the argument is a table |
-  | `semantics` | of a table: `"set"` (the default), its partitions one by one; `"row"`, the rows one by one: no `PARTITION BY` or `ORDER BY`, and no call when there are none. One table at most |
+  | `semantics` | of a table: `"set"` (the default), its partitions one by one; `"row"`, the rows one by one: no `PARTITION BY` or `ORDER BY`. One table at most |
+  | `pass_through = true` | of a table: all its columns are in the result, below |
+  | `empty` | of a table: `"keep"` (the default), the function runs for an empty one too; `"prune"`, it does not. A call may say otherwise (`PRUNE \| KEEP WHEN EMPTY`). With row semantics it is always `"prune"` |
   | `default` | of a value: what it is when left out. Without one it must be given |
 
 - **`columns`**: names, or `{ name =, type = }`, whose values are converted to the type. As a
@@ -377,6 +379,24 @@ return {
   SQL NULL as `ctx.types.NULL`. A column of a query may have no `type`. The rows are copies.
 - **`rows(ctx, args)`** gives the function's own columns, as a list or an iterator. The columns of
   `PARTITION BY` are added to each row.
+- **Passing rows through**: a row has, under the parameter's name, one of the rows of `rows` it
+  got; the engine adds that row's columns, or `NULL`s when there is none. `columns` may then be
+  `{}`:
+
+  ```lua
+  -- SELECT * FROM TABLE (top_rows(TABLE (orders) PARTITION BY customer ORDER BY total DESC, 3))
+  return {
+    columns = {},
+    params = { { name = "t", table = true, pass_through = true, empty = "prune" }, "n" },
+    rows = function(ctx, args)
+      local out = {}
+      for i = 1, math.min(args[2], #args[1].rows) do
+        out[i] = { t = args[1].rows[i] }
+      end
+      return out
+    end,
+  }
+  ```
 - Such a function has no hidden columns: WHERE gives it no arguments, and there is no
   `ctx.constraints`. `check(ctx, given)` is as above.
 

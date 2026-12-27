@@ -835,6 +835,9 @@ function M.table_rows(d, ctx, args)
           out[i] = NULL -- a parameter's column left out is its argument (the caller's)
         end
       end
+      for _, name in ipairs(d.passes or {}) do
+        out[name] = row[name] -- a row of a table argument passed through (ptf.lua)
+      end
       row = out
     end
     return row

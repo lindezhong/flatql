@@ -719,15 +719,20 @@ function M.parse(sql, file, dynamic)
 
   local later_parsers -- below
 
+  local built = {} -- the later parsers, by kind; tables: arguments may be tables
+
   -- The arguments of a routine's call: expr, ..., then the named ones (the standard's
   -- T521, T524), name => expr, ...; and their names, { [place] = name }, or nil. One may be
   -- x AS t, x as a value of the structured type t (S023, 10.4).
   -- tables: a function's in FROM, which may be tables (parseptf.lua).
   local function arguments(tables)
     local list, names, seen = {}, nil, {}
+    local around = built.tables -- (a call may be a table argument: its own may be tables)
+    tables = tables or around
     if is_op(")") then
       return list, nil
     end
+    built.tables = tables
     repeat
       local t, eq = peek(), peek(1)
       if is_name() and is_op("=", 1) and is_op(">", 2) and peek(2).pos == eq.pos + 1 then
@@ -742,11 +747,12 @@ function M.parse(sql, file, dynamic)
         fail_at(t, "ERROR", "positional argument cannot follow named argument")
       end
       local x = tables and is_kw("TABLE") and later_parsers("ptf").argument() or parse_expr()
-      if tables and x.kind == "call" and (is_kw("PARTITION") or is_kw("ORDER")) then
+      if tables and x.kind == "call" and not is_op(",") and not is_op(")") then
         x = later_parsers("ptf").after(x, t)
       end
       list[#list + 1] = is_kw("AS") and later_parsers("type").as_type(x, t) or x
     until not accept_op(",")
+    built.tables = around
     return list, names
   end
 
@@ -4812,7 +4818,6 @@ function M.parse(sql, file, dynamic)
   -- Functions made at their first use (later_parsers): SQL/MED's (gram.y), the standard's
   -- string forms', MERGE's, typed literals', dynamic SQL's. They are one closure, as each parse
   -- makes it anew.
-  local built = {} -- by kind
 
   -- A ":" after a key of JSON_OBJECT (T814), which the lexer may have read as a parameter's
   -- (:x, :1, :f(x)): that token is then the ":" and the tokens of the rest.
@@ -8301,6 +8306,7 @@ function dump_expr(e)
   elseif k == "table_arg" then
     local out = { "(table-argument " .. M.dump_inline(e.select) }
     out[2] = e.partition and "(partition " .. dump_list(e.partition) .. ")"
+    out[#out + 1] = e.empty
     for _, o in ipairs(e.order or {}) do
       out[#out + 1] = ("(order-by %s%s%s)"):format(
         dump_expr(o.expr),

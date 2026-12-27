@@ -2,9 +2,10 @@
 -- parser.lua, whose helpers it gets as p. Made at the first use (parser.lua later_parsers). The
 -- arguments a function in FROM may have besides expressions:
 --
---   TABLE (t | query | f(args)) [[AS] alias [(columns)]] [PARTITION BY ...] [ORDER BY ...]
+--   TABLE (t | query | f(args)) [[AS] alias [(columns)]] [PARTITION BY ...]
+--     [PRUNE | KEEP WHEN EMPTY] [ORDER BY ...]
 --     { kind = "table_arg", select = SELECT * FROM the table as a FROM term, partition = {
---       columns }?, order = { ORDER BY terms }?, tok }
+--       columns }?, empty = "prune" | "keep"?, order = { ORDER BY terms }?, tok }
 --
 -- f(args) alone is one too when such a clause follows it; TABLE (query) alone is the multiset it
 -- also is, with that node as its table_arg. ptf.lua plans them.
@@ -14,9 +15,13 @@ function M.new(p)
   local peek, is_kw, is_op, is_word = p.peek, p.is_kw, p.is_op, p.is_word
   local P = {}
 
+  local function pruning_next()
+    return (is_word("PRUNE") or is_word("KEEP")) and is_kw("WHEN", 1) and is_word("EMPTY", 2)
+  end
+
   -- Whether one of the clauses of a table argument is next.
   local function clause_next()
-    return (is_kw("PARTITION") or is_kw("ORDER")) and is_kw("BY", 1)
+    return (is_kw("PARTITION") or is_kw("ORDER")) and is_kw("BY", 1) or pruning_next()
   end
 
   local function column()
@@ -48,6 +53,10 @@ function M.new(p)
     if is_kw("PARTITION") and is_kw("BY", 1) then
       p.advance(2)
       node.partition = list_of(column, true)
+    end
+    if pruning_next() then
+      node.empty = is_word("PRUNE") and "prune" or "keep"
+      p.advance(3)
     end
     if is_kw("ORDER") and is_kw("BY", 1) then
       p.advance(2)
@@ -132,8 +141,13 @@ function M.new(p)
         p.expect_op(")")
       end
     end
+    if item.args and item.alias then -- (the argument's, not the call's: of all its columns)
+      local call = { schema = item.schema, name = item.name, ntok = item.ntok, stok = item.stok }
+      call.args, call.arg_names = item.args, item.arg_names
+      item = { select = table_arg(call, t).select, alias = item.alias, columns = item.columns }
+    end
     local node = clauses(table_arg(item, t))
-    if item.select and not item.alias and not item.select.order_by then
+    if item.select and not item.alias and not item.args and not item.select.order_by then
       if not (node.partition or node.order or node.empty) then
         -- TABLE (query) is a multiset too (6.41, T326): for a function that takes a value.
         return {

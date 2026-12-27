@@ -4,9 +4,10 @@
 -- among its params, or a function for its columns.
 --
 -- A call is a FROM item whose def has the function's own columns, then those of each table argument
--- that go with a row: the ones it is partitioned by. They keep the name of the argument's table
--- (qual), as the columns of joins in parentheses do: the call's alias and its list of columns are
--- for the function's own only (7.6).
+-- that go with a row: the ones it is partitioned by, or all when the table is passed through (B205:
+-- the function gives, with each of its rows, one of the table's or none). They keep the name of
+-- the argument's table (qual), as the columns of joins in parentheses do: the call's alias and its
+-- list of columns are for the function's own only (7.6).
 --
 -- Each table argument is computed, split by PARTITION BY and ordered; the function runs once for
 -- each partition (the standard's virtual processors), one after another. A table with row
@@ -24,7 +25,8 @@ local lower = string.lower
 local M = {}
 
 ---Check a module of table_functions as a polymorphic one, into d.parameters: { name, table?,
----semantics?, default? }...; false when it is none: its columns and its params are names.
+---semantics?, empty?, pass_through?, default? }...; false when it is none: its columns and its
+---params are names.
 ---@param d table
 ---@param ext string the extension's name
 ---@param name string
@@ -60,8 +62,22 @@ function M.declared(d, ext, name)
       bad("one table may have row semantics")
     end
     rowwise = rowwise or p.table and semantics == "row"
-    params[i] = { name = p.name, table = p.table or nil, semantics = semantics }
-    params[i].default = p.default
+    local empty = p.empty or semantics == "row" and "prune" or "keep"
+    if empty ~= "prune" and (empty ~= "keep" or semantics == "row") then
+      bad('%s: empty is "keep" or "prune", the latter with row semantics', p.name)
+    end
+    params[i] = {
+      name = p.name,
+      table = p.table or nil,
+      semantics = semantics,
+      empty = empty,
+      pass_through = p.table and p.pass_through or nil,
+      default = p.default,
+    }
+    if params[i].pass_through then
+      d.passes = d.passes or {}
+      table.insert(d.passes, p.name)
+    end
   end
   d.parameters = params
   return true
@@ -129,10 +145,14 @@ local function table_input(cx, f, p, node, outer, planner)
   for i, c in ipairs(inner.def.columns) do
     x.names[i], x.types[i] = c.name, type_name(session, plan.cols[i])
   end
-  if (node.partition or node.order) and p.semantics == "row" then
-    local what = node.partition and "PARTITION BY" or "ORDER BY"
+  if (node.partition or node.order or node.empty) and p.semantics == "row" then
+    local what = node.partition and "PARTITION BY"
+      or node.order and "ORDER BY"
+      or node.empty:upper() .. " WHEN EMPTY"
     E.raise("ERROR", "%s(): %s has row semantics: no %s", f.name, p.name, what)
   end
+  x.prune = (node.empty or p.empty) == "prune"
+  x.pass = p.pass_through and p.name or nil
   x.qual = visible and { schema = not item.alias and item.schema or nil, table = visible } or nil
   -- PARTITION BY and ORDER BY: its columns, by its name too.
   local pcx = planner.context(session, nil, cx.param)
@@ -283,6 +303,11 @@ function M.def(cx, f, d, outer, planner)
   local own = realm.table_columns(d, ctx, args)
   local def = planner.typed_def(f, own, cx)
   local convs = def.tvf.convs
+  if #own == 0 and not d.passes then -- (10.4)
+    E.raise("ERROR", "%s() gives no columns", f.name)
+  elseif #own == 0 and f.alias then -- (7.6)
+    E.raise("ERROR", "%s() gives no columns of its own: it takes no alias", f.name)
+  end
   planner.column_list(f.columns, #own, f.alias) -- (checked)
   def.by_name = {}
   for i, c in ipairs(def.columns) do
@@ -301,10 +326,11 @@ function M.def(cx, f, d, outer, planner)
   local names, cols, quals, from, origin = {}, {}, {}, {}, {}
   for k = 1, #params do
     local x = inputs[k]
-    for i, cid in ipairs(x and x.partition or {}) do
+    for i = 1, x and (x.pass and #x.names or #x.partition) or 0 do
       local n = #names + 1
+      local cid = x.pass and i or x.partition[i]
       names[n], cols[n], quals[n] = x.names[cid], x.plan.cols[cid], x.qual or false
-      from[n] = { input = k, key = i }
+      from[n] = { input = k, key = i, pass = x.pass }
       origin[#own + n] = { x.inner, cid }
     end
   end
@@ -312,9 +338,6 @@ function M.def(cx, f, d, outer, planner)
   for _, c in ipairs(added.columns) do
     def.columns[#def.columns + 1] = c
     def.by_name[lower(c.name)] = def.by_name[lower(c.name)] or #def.columns
-  end
-  if #def.columns == 0 then
-    E.raise("ERROR", "%s() gives no columns", f.name)
   end
   def.nested, def.ptf = true, true
 
@@ -330,6 +353,7 @@ function M.def(cx, f, d, outer, planner)
     return fs
   end
   local called = { name = d.name, columns = own, params = {}, rows = d.rows, trusted = d.trusted }
+  called.passes = d.passes
   def.tvf.open = function(fs)
     return function(row)
       local values = {}
@@ -343,26 +367,46 @@ function M.def(cx, f, d, outer, planner)
       local out = {}
       local function processor(parts)
         local now = {}
+        local rows = {} -- the function's copy of a row -> the row
         for k = 1, #params do
           local x = inputs[k]
           if x then
             now[k] = described(x)
             now[k].rows = {}
             for i, r in ipairs(parts[k].rows) do
-              now[k].rows[i] = copy(r, #x.names)
+              local c = copy(r, #x.names)
+              now[k].rows[i] = c
+              if x.pass then
+                rows[c] = { x, r }
+              end
             end
           else
             now[k] = values[k]
           end
         end
         for r in realm.table_rows(called, ctx, now) do
+          for _, x in pairs(inputs) do
+            local passed = x.pass and r[x.pass]
+            if passed and passed ~= NULL and not (rows[passed] and rows[passed][1] == x) then
+              E.raise("ERROR", "%s: %s of a row is one of the table's rows", d.name, x.pass)
+            end
+          end
           for i, conv in ipairs(convs) do
             if own[i].type then
               r[i] = conv.finish(r[i])
             end
           end
           for i, c in ipairs(from) do
-            r[#own + i] = parts[c.input].key[c.key]
+            if c.pass then
+              local row_of = r[c.pass] ~= nil and r[c.pass] ~= NULL and rows[r[c.pass]]
+              if row_of then
+                r[#own + i] = row_of[2][c.key]
+              else
+                r[#own + i] = NULL
+              end
+            else
+              r[#own + i] = parts[c.input].key[c.key]
+            end
           end
           out[#out + 1] = r
         end
@@ -376,7 +420,7 @@ function M.def(cx, f, d, outer, planner)
         return out
       end
       for _, part in ipairs(partitions(inputs[only])) do
-        if #part.rows > 0 or params[only].semantics ~= "row" then
+        if #part.rows > 0 or not inputs[only].prune then
           processor({ [only] = part })
         end
       end

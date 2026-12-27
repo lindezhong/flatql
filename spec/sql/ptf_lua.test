@@ -506,3 +506,178 @@ CREATE TABLE emp (name text, dept integer)
 onlyif flatql
 statement ok
 EXPLAIN QUERY PLAN SELECT * FROM TABLE (top_n(TABLE (emp) PARTITION BY dept, 1))
+
+# pass-through columns (B205)
+onlyif flatql
+statement ok
+CREATE TABLE pay (who text, dept integer, pay integer)
+
+onlyif flatql
+statement ok
+INSERT INTO pay VALUES ('a',1,10),('b',1,30),('c',2,20),('d',2,5),('e',NULL,7)
+
+onlyif flatql
+query
+SELECT * FROM TABLE (top_rows(TABLE (pay) PARTITION BY dept ORDER BY pay DESC, 1))
+----
+'e',NULL,7
+'b',1,30
+'c',2,20
+
+onlyif flatql
+query
+SELECT p.who, p.dept FROM TABLE (top_rows(TABLE (pay) AS p PARTITION BY dept ORDER BY pay DESC, 1)) WHERE p.pay > 7
+----
+'b',1
+'c',2
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_rows(TABLE (pay) PARTITION BY dept, 1)) AS x
+----
+top_rows() gives no columns of its own: it takes no alias
+
+onlyif flatql
+query
+SELECT x.*, p.who FROM TABLE (padded(TABLE (pay) AS p PARTITION BY dept)) AS x
+----
+1,'e'
+-1,NULL
+1,'a'
+2,'b'
+-2,NULL
+1,'c'
+2,'d'
+-2,NULL
+
+onlyif flatql
+query
+SELECT x.*, p.* FROM TABLE (padded(TABLE (pay) AS p PARTITION BY dept ORDER BY pay)) AS x (n) WHERE n < 0
+----
+-1,NULL,NULL,NULL
+-2,NULL,NULL,NULL
+-2,NULL,NULL,NULL
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (stray(TABLE (pay)))
+----
+stray: t of a row is one of the table's rows
+
+onlyif flatql
+query
+SELECT who, d.name FROM TABLE (top_rows(TABLE (pay) PARTITION BY dept, 1)) JOIN (VALUES (1, 'one'), (2, 'two')) AS d (id, name) ON d.id = pay.dept
+----
+'a','one'
+'c','two'
+
+onlyif flatql
+query
+SELECT * FROM TABLE (top_rows(TABLE (top_rows(TABLE (pay) PARTITION BY dept ORDER BY pay DESC, 1)) AS q ORDER BY pay, 2))
+----
+'e',NULL,7
+'c',2,20
+
+# PRUNE and KEEP WHEN EMPTY (B204)
+onlyif flatql
+query
+SELECT * FROM TABLE (padded(TABLE (SELECT * FROM pay WHERE false)))
+----
+0,NULL,NULL,NULL
+
+onlyif flatql
+query
+SELECT * FROM TABLE (padded(TABLE (SELECT * FROM pay WHERE false) PRUNE WHEN EMPTY))
+----
+
+onlyif flatql
+query
+SELECT * FROM TABLE (padded(TABLE (SELECT * FROM pay WHERE false) PARTITION BY dept KEEP WHEN EMPTY ORDER BY pay))
+----
+0,NULL,NULL,NULL
+
+onlyif flatql
+query
+SELECT * FROM TABLE (shape(TABLE (SELECT dept FROM pay WHERE false) PARTITION BY dept PRUNE WHEN EMPTY))
+----
+
+onlyif flatql
+query
+SELECT count(*) FROM TABLE (padded(TABLE (pay) PARTITION BY dept PRUNE WHEN EMPTY))
+----
+8
+
+onlyif flatql
+query
+SELECT * FROM TABLE (padded(top_rows(TABLE (pay), 0) PRUNE WHEN EMPTY))
+----
+
+onlyif flatql
+query
+SELECT * FROM TABLE (padded(top_rows(TABLE (pay), 0)))
+----
+0,NULL,NULL,NULL
+
+onlyif flatql
+query
+SELECT * FROM TABLE (padded(TABLE (padded(TABLE (pay) PARTITION BY dept)) AS q (n, w, d, p) PARTITION BY d ORDER BY q.n DESC)) WHERE n = 1
+----
+1,1,'e',NULL,7
+2,1,'a',1,10
+2,1,'c',2,20
+
+onlyif flatql
+statement error
+SELECT f(TABLE (pay))
+----
+near "TABLE": syntax error
+
+onlyif flatql
+statement error
+SELECT abs(TABLE (pay)) FROM pay
+----
+near "TABLE": syntax error
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (top_rows(TABLE (pay), abs(TABLE (pay))))
+----
+a table is an argument of a table function in FROM only
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (firsts(TABLE (pay) PRUNE WHEN EMPTY))
+----
+firsts(): t has row semantics: no PRUNE WHEN EMPTY
+
+onlyif flatql
+query
+SELECT count(*) FROM TABLE (padded(TABLE (pay) prune PARTITION BY prune.dept))
+----
+8
+
+onlyif flatql
+statement ok
+CREATE VIEW best AS SELECT * FROM TABLE (top_rows(TABLE (pay) PARTITION BY dept ORDER BY pay DESC, 1))
+
+onlyif flatql
+statement ok
+ALTER TABLE pay RENAME COLUMN who TO person
+
+onlyif flatql
+statement ok
+ALTER TABLE pay ADD COLUMN extra text DEFAULT 'x'
+
+onlyif flatql
+query
+SELECT * FROM best
+----
+'e',NULL,7,'x'
+'b',1,30,'x'
+'c',2,20,'x'
+
+onlyif flatql
+query
+SELECT person FROM best WHERE dept = 2
+----
+'c'

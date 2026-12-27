@@ -3788,6 +3788,9 @@ local function compile_node(e, cx)
   elseif k == "call" then
     return call(e, cx)
   end
+  if k == "table_arg" then
+    E.raise("ERROR", "a table is an argument of a table function in FROM only")
+  end
   error("unknown expression " .. tostring(k))
 end
 function compile(e, cx)
