@@ -288,13 +288,16 @@ function M.above(session, s, d, sc, dom)
     end
   end
   local up = d.catalog:def(sc, under.name)
+  local view = s.kind == "create_view"
   if not up then
-    E.raise("ERROR", "no such table: %s", under.name)
+    E.raise("ERROR", "no such %s: %s", view and "view" or "table", under.name)
+  elseif view and not (up.view and up.of_type) then -- (11.32 SR 21 i)
+    E.raise("ERROR", "%s is no view of a type", up.name)
   elseif s.ref then
     E.raise("ERROR", "subtable %s has the self-referencing column of its supertable", s.name)
   elseif s.primary_key then
     E.raise("ERROR", "subtable %s cannot have a PRIMARY KEY", s.name)
-  elseif not up.of_type then
+  elseif not up.of_type or up.view and not view then
     E.raise("ERROR", "table %s is no typed table", up.name)
   elseif not require("flatql.reference").self_column(up) then
     E.raise("ERROR", "table %s has no self-referencing column: it has no subtables", up.name)
@@ -306,7 +309,7 @@ function M.above(session, s, d, sc, dom)
   local root = M.root(d.catalog, up)
   for _, r in ipairs(M.proper(d.catalog, sc, root.name)) do
     local other = d.catalog:domain(sc, r[12])
-    if other and other.key == dom.key then
+    if other and other.key == dom.key and lower(r[2]) ~= lower(s.name) then
       E.raise("ERROR", "the family of table %s has a table of type %s: %s", up.name, dom.name, r[2])
     end
   end

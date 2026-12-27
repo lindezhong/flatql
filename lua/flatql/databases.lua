@@ -392,6 +392,13 @@ function M.validate(self, sql)
       if not ok or #s ~= 1 or s[1].kind ~= "create_view" then
         fail("tables", row, "the view %s is not CREATE VIEW ... AS SELECT ...", row[2])
       end
+      local of = s[1].of or {} -- (a view of a type: typedview.lua)
+      local under = of.under and of.under.name
+      if (type(row[12]) == "string" and row[12] or nil) ~= of.type then
+        fail("tables", row, "the of_type of view %s is not that of its sql", row[2])
+      elseif (type(row[13]) == "string" and row[13] or nil) ~= under then
+        fail("tables", row, "the under of view %s is not that of its sql", row[2])
+      end
     elseif row[3] == "trigger" then
       local ok, s = pcall(parser.parse, tostring(row[6]))
       if not ok or #s ~= 1 or s[1].kind ~= "create_trigger" then

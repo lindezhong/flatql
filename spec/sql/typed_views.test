@@ -1,0 +1,763 @@
+# Views of structured types (9075-2 11.32): references to their rows, subviews. PostgreSQL has none
+onlyif flatql
+statement ok
+create type person as (name varchar(10), age integer) not final ref using integer
+
+onlyif flatql
+statement ok
+create type student under person as (school varchar(10), boss ref (person)) not final
+
+onlyif flatql
+statement ok
+create type phd under student as (thesis varchar(10)) not final
+
+# over a table without references
+onlyif flatql
+statement ok
+create table folk (id integer primary key, n varchar(10), a integer, note text)
+
+onlyif flatql
+statement ok
+insert into folk values (1, 'Ann', 30, 'x'), (2, 'Bob', 40, 'y')
+
+onlyif flatql
+statement ok
+create view v1 of person (ref is oid user generated) as select cast(id as ref (person)), n, a from folk
+
+onlyif flatql
+query
+select * from v1
+----
+1,'Ann',30
+2,'Bob',40
+
+onlyif flatql
+query
+select oid -> name, deref(oid).age() from v1 where oid = cast(2 as ref (person))
+----
+'Bob',40
+
+onlyif flatql
+statement ok
+create table pets (pet text, owner ref (person) scope v1)
+
+onlyif flatql
+statement ok
+insert into pets values ('Rex', cast(2 as ref (person))), ('Tom', cast(9 as ref (person)))
+
+onlyif flatql
+query
+select pet, owner -> name, deref(owner) from pets
+----
+'Rex','Bob',{"name":"Bob","age":40}
+'Tom',NULL,NULL
+
+# written through: the self-referencing column is a CAST, not written
+onlyif flatql
+query
+update v1 set age = age + 1 where oid -> name = 'Ann' returning oid -> age, age
+----
+31,31
+
+onlyif flatql
+query
+insert into v1 (name, age) values ('Cy', 50) returning *
+----
+3,'Cy',50
+
+onlyif flatql
+statement error
+insert into v1 values (cast(7 as ref (person)), 'Cy', 50)
+----
+cannot insert into column "oid" of view "v1"
+
+onlyif flatql
+statement error
+update v1 set oid = cast(5 as ref (person))
+----
+cannot update column "oid" of view "v1"
+
+onlyif flatql
+statement ok
+delete from v1 where name = 'Cy'
+
+onlyif flatql
+query
+select * from folk
+----
+1,'Ann',31,'x'
+2,'Bob',40,'y'
+
+# a view of the view
+onlyif flatql
+statement ok
+create view w1 as select oid, name as who from v1 where age > 35
+
+onlyif flatql
+query
+select oid -> age, who from w1
+----
+40,'Bob'
+
+onlyif flatql
+statement ok
+update w1 set who = 'Rob'
+
+onlyif flatql
+statement ok
+create view w2 of person (ref is r) as select cast(cast(oid as integer) as ref (person)), name, age from only (v1)
+
+onlyif flatql
+query
+select r, r -> name from w2
+----
+1,'Ann'
+2,'Rob'
+
+# a view depends on the scope of a reference
+onlyif flatql
+statement error
+drop view v1
+----
+cannot drop view v1 because other objects depend on it
+
+onlyif flatql
+statement ok
+drop view v1 cascade
+
+onlyif flatql
+query
+select type, name from flatql.tables where name in ('v1', 'w1', 'w2')
+----
+
+onlyif flatql
+statement error
+select owner -> name from pets
+----
+a reference of type REF(person) has no scope
+
+# subviews (9.28): over subtables, each its own rows
+onlyif flatql
+statement ok
+create table people of person (ref is id user generated)
+
+onlyif flatql
+statement ok
+create table students of student under people
+
+onlyif flatql
+statement ok
+create table phds of phd under students
+
+onlyif flatql
+statement ok
+insert into people values (cast(1 as ref (person)), 'Ann', 30)
+
+onlyif flatql
+statement ok
+insert into students values (cast(2 as ref (student)), 'Bob', 20, 'MIT', cast(1 as ref (person)))
+
+onlyif flatql
+statement ok
+insert into phds values (cast(3 as ref (phd)), 'Cy', 25, 'ETH', cast(2 as ref (person)), 'SQL')
+
+onlyif flatql
+statement ok
+create view pv of person (ref is oid user generated) as select cast(cast(id as integer) as ref (person)), name, age from only (people)
+
+onlyif flatql
+statement ok
+create view sv of student under pv (boss with options scope pv) as select cast(cast(id as integer) as ref (student)), name, age, school, boss from only (students)
+
+# what is updatable in the superview is so in the subview, of the same columns
+onlyif flatql
+statement error
+create view hv of phd under sv as select cast(cast(id as integer) as ref (phd)), name, age + 1, school, boss, thesis from only (phds)
+----
+column "age" of view hv is not column age of phds, as in view sv
+
+onlyif flatql
+statement error
+create view hv of phd under sv as select distinct cast(cast(id as integer) as ref (phd)), name, age, school, boss, thesis from only (phds)
+----
+view sv is updatable, its subview hv is not
+
+onlyif flatql
+statement error
+create view hv of phd under pv as select cast(cast(id as integer) as ref (phd)), name, age, school, boss, thesis from only (phds)
+----
+type phd is no direct subtype of person
+
+onlyif flatql
+statement ok
+create view hv of phd under sv as select cast(cast(id as integer) as ref (phd)), name, age, school, boss, thesis from only (phds)
+
+onlyif flatql
+query
+select * from pv order by oid -> age
+----
+2,'Bob',20
+3,'Cy',25
+1,'Ann',30
+
+onlyif flatql
+query
+select * from only (pv)
+----
+1,'Ann',30
+
+onlyif flatql
+query
+select oid -> name, boss -> name, school from sv order by age
+----
+'Bob','Ann','MIT'
+'Cy','Bob','ETH'
+
+onlyif flatql
+statement error
+select boss -> name from hv
+----
+a reference of type REF(person) has no scope
+
+onlyif flatql
+statement ok
+create table o (r ref (person) scope pv)
+
+onlyif flatql
+statement ok
+insert into o select oid from pv
+
+onlyif flatql
+query
+select r -> name, deref(r) is of (student), deref(r) is of (only student), deref(r) from o order by r -> age desc
+----
+'Ann',false,false,{"name":"Ann","age":30}
+'Cy',true,false,{"name":"Cy","age":25,"school":"ETH","boss":2,"thesis":"SQL"}
+'Bob',true,true,{"name":"Bob","age":20,"school":"MIT","boss":1}
+
+onlyif flatql
+statement error
+select treat(r as ref (student)) from o
+----
+invalid target type specification: a value of type REF(person) SCOPE pv is not of type REF(student)
+
+onlyif flatql
+query
+select treat(r as ref (phd)) from o where cast(r as integer) = 3
+----
+3
+
+onlyif flatql
+statement error
+select treat(r as ref (phd)) from o where cast(r as integer) < 3
+----
+invalid target type specification: a value of type REF(person) SCOPE pv is not of type REF(phd)
+
+onlyif flatql
+statement ok
+update pv set age = age + 1
+
+onlyif flatql
+statement ok
+update only (pv) set age = age + 1
+
+onlyif flatql
+query
+update sv set school = 'S' where boss -> name = 'Bob' returning name, boss -> name
+----
+'Cy','Bob'
+
+onlyif flatql
+query
+select name, age from people order by name
+----
+'Ann',32
+'Bob',21
+'Cy',26
+
+onlyif flatql
+query
+select name, school from students order by name
+----
+'Bob','MIT'
+'Cy','S'
+
+onlyif flatql
+statement error
+insert into pv (name, age) values ('Di', 1)
+----
+NOT NULL constraint failed: people.id
+
+onlyif flatql
+query
+delete from pv where name like 'B%' returning name
+----
+'Bob'
+
+onlyif flatql
+query
+select count(*) from students
+----
+1
+
+onlyif flatql
+query
+select count(*) from pv p join only (pv) q on p.oid = q.oid
+----
+1
+
+onlyif flatql
+statement ok
+create view j as select o.r, p.name, p.age from o join only (pv) p on p.oid = o.r
+
+onlyif flatql
+query
+select name from j
+----
+'Ann'
+
+onlyif flatql
+statement ok
+drop view j
+
+# constraints that dereference see the subviews' rows
+onlyif flatql
+statement ok
+create table young (r ref (person) scope pv, check (r -> age < 90))
+
+onlyif flatql
+statement ok
+insert into young values (cast(3 as ref (person)))
+
+onlyif flatql
+statement error
+update phds set age = 95
+----
+CHECK constraint failed: r -> age < 90
+
+onlyif flatql
+statement ok
+drop table young
+
+# INSTEAD OF triggers of a subview, and of the view
+onlyif flatql
+statement ok
+create table log (x text)
+
+onlyif flatql
+statement ok
+create trigger t1 instead of delete on hv begin insert into log values ('hv ' || old.name); end
+
+onlyif flatql
+statement ok
+delete from pv
+
+onlyif flatql
+query
+select * from pv
+----
+3,'Cy',26
+
+onlyif flatql
+statement ok
+create trigger t2 instead of update on pv begin insert into log values ('pv ' || new.name); end
+
+onlyif flatql
+statement ok
+update pv set name = 'E'
+
+onlyif flatql
+query
+select x from log
+----
+'hv Cy'
+'pv E'
+
+onlyif flatql
+statement ok
+drop trigger t1
+
+onlyif flatql
+statement ok
+drop trigger t2
+
+# texts follow their tables and types
+onlyif flatql
+statement ok
+alter table people rename to folks
+
+onlyif flatql
+statement ok
+alter type person rename to human
+
+onlyif flatql
+statement ok
+alter type human rename attribute name to nom cascade
+
+onlyif flatql
+query
+select type, name, of_type, under, sql from flatql.tables where type = 'view'
+----
+'view','pv','human',NULL,'CREATE VIEW pv OF human (REF IS oid USER GENERATED) AS select cast(cast(id as integer) as REF(human)), nom, age from only (folks)'
+'view','sv','student','pv','CREATE VIEW sv OF student UNDER pv (boss WITH OPTIONS SCOPE pv) AS select cast(cast(id as integer) as ref (student)), nom, age, school, boss from only (students)'
+'view','hv','phd','sv','CREATE VIEW hv OF phd UNDER sv AS select cast(cast(id as integer) as ref (phd)), nom, age, school, boss, thesis from only (phds)'
+
+onlyif flatql
+query
+select oid -> nom from pv
+----
+'Cy'
+
+onlyif flatql
+statement error
+alter type human add attribute zip integer cascade
+----
+cannot alter type "human" because it is the type of view pv
+
+onlyif flatql
+statement error
+alter type student rename attribute boss to chief cascade
+----
+error in view sv after rename: column "boss" does not exist
+
+# DROP
+onlyif flatql
+statement error
+drop view pv
+----
+cannot drop view pv because other objects depend on it
+
+onlyif flatql
+statement error
+drop type phd
+----
+cannot drop type phd because other objects depend on it
+
+onlyif flatql
+statement ok
+drop type phd cascade
+
+onlyif flatql
+query
+select name from flatql.tables where type = 'view'
+----
+'pv'
+'sv'
+
+onlyif flatql
+statement ok
+drop table folks cascade
+
+onlyif flatql
+query
+select name from flatql.tables where type = 'view'
+----
+
+# a scope that goes from a view's column
+onlyif flatql
+statement ok
+create table t (a integer primary key, b varchar(10), c integer)
+
+onlyif flatql
+statement ok
+create type rt as (k integer, r ref (human)) not final ref using integer
+
+onlyif flatql
+statement ok
+create table rr (k integer primary key, r ref (human))
+
+onlyif flatql
+statement ok
+create view x1 of human (ref is oid) as select cast(a as ref (human)), b, c from t
+
+onlyif flatql
+statement ok
+create view x2 of rt (ref is o, r with options scope x1) as select cast(k as ref (rt)), k, r from rr
+
+onlyif flatql
+statement ok
+insert into t values (1, 'q', 2)
+
+onlyif flatql
+statement ok
+insert into rr values (1, cast(1 as ref (human)))
+
+onlyif flatql
+query
+select r -> nom, o -> k from x2
+----
+'q',1
+
+onlyif flatql
+statement error
+drop view x1
+----
+cannot drop view x1 because other objects depend on it
+
+onlyif flatql
+statement ok
+drop view x1 cascade
+
+onlyif flatql
+query
+select sql from flatql.tables where type = 'view'
+----
+'CREATE VIEW x2 OF rt (REF IS o) AS select cast(k as ref (rt)), k, r from rr'
+
+onlyif flatql
+statement error
+select r -> nom from x2
+----
+a reference of type REF(human) has no scope
+
+# derived references
+onlyif flatql
+statement ok
+create type d as (a integer, b varchar(5)) not final ref from (a)
+
+onlyif flatql
+statement ok
+create table td (x integer not null unique, y varchar(5))
+
+onlyif flatql
+statement ok
+insert into td values (5, 'e')
+
+onlyif flatql
+statement ok
+create view dv of d (ref is o derived) as select * from td
+
+onlyif flatql
+query
+update dv set b = 'f' where o -> b = 'e' returning o -> b
+----
+'f'
+
+onlyif flatql
+statement ok
+insert into dv (a, b) values (6, 'g')
+
+onlyif flatql
+query
+select o, a, o -> b from dv
+----
+5,5,'f'
+6,6,'g'
+
+onlyif flatql
+statement ok
+create type d2 as (a integer, b varchar(5)) not final ref from (b, a)
+
+onlyif flatql
+statement ok
+create table td2 (x integer, y varchar(5), primary key (x, y))
+
+onlyif flatql
+statement ok
+insert into td2 values (5, 'e')
+
+onlyif flatql
+statement ok
+create view dv2 of d2 (ref is o) as select x, y from td2
+
+onlyif flatql
+query
+select o, o -> a from dv2
+----
+'["e",5]',5
+
+# WITH CHECK OPTION
+onlyif flatql
+statement ok
+create view cv of human (ref is oid) as select cast(a as ref (human)), b, c from t where c < 10 with check option
+
+onlyif flatql
+statement error
+update cv set age = 11
+----
+new row violates check option for view "cv"
+
+# a type changed under a view
+onlyif flatql
+statement error
+alter table t alter column b type varchar(20)
+----
+cannot alter type of a column used by a view or rule
+
+onlyif flatql
+statement error
+alter table t drop column b
+----
+error in view cv after drop column: no such column: b
+
+# the rules of SR 21
+onlyif flatql
+statement error
+create view bad of human as select cast(a as ref (human)), b, c from t
+----
+view bad, of a type, needs REF IS: a self-referencing column
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid system generated) as select cast(a as ref (human)), b, c from t
+----
+the references of view bad cannot be SYSTEM GENERATED
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid derived) as select cast(a as ref (human)), b, c from t
+----
+the references to type human are USER GENERATED, not DERIVED
+
+onlyif flatql
+statement error
+create view bad of human (ref is age) as select cast(a as ref (human)), b, c from t
+----
+column "age" specified more than once
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid, ref is oie) as select cast(a as ref (human)), b, c from t
+----
+table "bad" has two self-referencing columns
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid) as select a, b, c from t
+----
+column 1 of the query of view bad is of type integer, not REF(human) as "oid"
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid) as select cast(c as ref (human)), b, c from t
+----
+column 1 of the query of view bad is no CAST of a key of t, NOT NULL, as REF(human)
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid) as select cast(a + 1 as ref (human)), b, c from t
+----
+column 1 of the query of view bad is no CAST of a key of t, NOT NULL, as REF(human)
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid) as select cast(a as ref (human)), b from t
+----
+the query of view bad has 2 columns, not 3: those of type human
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid) as select cast(a as ref (human)), b, b from t
+----
+column 3 of the query of view bad is of type varchar(10), not integer as "age"
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid) as select cast(a as ref (human)), cast(b as varchar(20)), c from t
+----
+column 2 of the query of view bad is of type varchar(20), not varchar(10) as "nom"
+
+onlyif flatql
+statement ok
+create view good of human (ref is oid) as select cast(a as ref (human)), cast(b as varchar(10)), c + 1 from t
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid) as select cast(a as ref (human)), b, c from t order by 1
+----
+the query of view bad, of a type, is one SELECT without WITH, ORDER BY, LIMIT
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid) as select cast(a as ref (human)), b, c from t group by a, b, c
+----
+the query of view bad, of a type, has no GROUP BY nor HAVING
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid) as select cast(t.a as ref (human)), b, c from t, td
+----
+the query of view bad, of a type, reads one table
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid) as select cast(a as ref (human)), b, c from (select * from t)
+----
+the query of view bad, of a type, reads one table
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid) as select cast(cast(oid as integer) as ref (human)), nom, age from only (cv) c, t
+----
+the query of view bad, of a type, reads one table
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid) as select cast(cast(oid as integer) as ref (human)), nom, age from cv
+----
+the query of view bad, of a type, reads ONLY (cv): it has references
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid, nom with options scope cv) as select cast(a as ref (human)), b, c from t
+----
+column "nom" of type varchar(10) has no scope
+
+onlyif flatql
+statement error
+create view bad of human (ref is oid, zip with options scope cv) as select cast(a as ref (human)), b, c from t
+----
+column "zip" does not exist
+
+onlyif flatql
+statement error
+create view bad of d (ref is o) as select c, b from t
+----
+column 2 of the query of view bad is of type varchar(10), not varchar(5) as "b"
+
+onlyif flatql
+statement error
+create view bad of nope (ref is oid) as select 1
+----
+type "nope" does not exist
+
+onlyif flatql
+statement error
+create view bad of student under t as select 1
+----
+t is no view of a type
+
+onlyif flatql
+statement error
+create view bad of student under nope as select 1
+----
+no such view: nope
+
+onlyif flatql
+statement error
+create view bad of student under cv (ref is z) as select 1
+----
+subtable bad has the self-referencing column of its supertable
+
+onlyif flatql
+statement error
+create view bad of human under cv as select cast(a as ref (human)), b, c from t
+----
+type human is no direct subtype of human
+
+onlyif flatql
+statement error
+create view bad of student under cv as select cast(a as ref (student)), b, c, b, cast(null as ref (human)) from t
+----
+t is not under t, the table of view cv
+
+onlyif flatql
+statement error
+create table bad of student under cv
+----
+table cv is no typed table
+
+onlyif flatql
+query
+select name from flatql.tables where name = 'bad'
+----

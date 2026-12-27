@@ -72,6 +72,7 @@ local function texts_of(session, d, sc, tname, routines)
           db = ty == "trigger" and schema ~= "temp" and db_name(session, d, schema) or nil,
           home = schema == "temp" and "temp" or db_name(session, d, schema), -- a view's
           t = "tables",
+          d = d,
           row = row,
           col = 6,
           text = tostring(row[6]),
@@ -640,6 +641,10 @@ local function plan_tree(session, x, def, tree, names)
     end
     if names and #names ~= #plan.names then
       E.raise("ERROR", "expected %d columns for '%s' but got %d", #names, x.name, #plan.names)
+    end
+    if x.t ~= "routines" and type(x.row[12]) == "string" and not session.renaming then
+      -- (a view of a type: its columns are of the attributes' types)
+      planner.view_def(session, at, assert(x.d.catalog:def(x.schema, x.name)), true)
     end
   elseif x.kind == "check" then
     local of = x.of and assert(x.d.catalog:def(x.schema, x.of)) or def

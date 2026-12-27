@@ -474,6 +474,27 @@ function M.new(p)
     return true
   end
 
+  ---OF [db.]t [UNDER [db.]view] [(REF IS ..., column WITH OPTIONS SCOPE [db.]t, ...)], after CREATE
+  ---VIEW's name (11.32 <referenceable view specification>), into s: of, ref, options.
+  ---@param s table
+  function P.view_of(s)
+    s.of = P.of_type()
+    if not accept_op("(") then
+      return
+    end
+    s.options = {}
+    repeat
+      if not P.ref_is(s) then
+        local o = { name = (name(true)) }
+        expect_kw("WITH")
+        expect_word("OPTIONS")
+        o.scope = P.scope() or syntax()
+        s.options[#s.options + 1] = o
+      end
+    until not accept_op(",")
+    expect_op(")")
+  end
+
   ---FOR [db.]t.
   ---@return table { type, tytok }
   function P.method_of()

@@ -1353,19 +1353,29 @@ function Catalog:add_view(schema, s)
   local undo = self:snapshot()
   self:drop_table_comments(schema, lower(s.name))
   local r = self.rows
+  local row = { schema, s.name, "view", NULL, NULL, M.view_sql(s), NULL, NULL, NULL, NULL, NULL }
+  row[12] = s.of and s.of.type or NULL -- a view of a type (typedview.lua)
+  row[13] = s.of and s.of.under and s.of.under.name or NULL
+  r.tables[#r.tables + 1] = row
+  return undo
+end
+
+---A view's text, as flatql.tables has it.
+---@param s table the create_view statement
+---@return string
+function M.view_sql(s)
   local cols = {}
   for i, c in ipairs(s.columns or {}) do
     cols[i] = M.quote_name(c)
   end
-  local sql = ("CREATE VIEW %s%s AS %s%s"):format(
+  return ("CREATE VIEW %s%s AS %s%s"):format(
     M.quote_name(s.name),
-    #cols > 0 and (" (" .. table.concat(cols, ", ") .. ")") or "",
+    s.of and require("flatql.typedview").header(s)
+      or #cols > 0 and (" (" .. table.concat(cols, ", ") .. ")")
+      or "",
     s.select_sql,
     s.check_option and (" WITH %s CHECK OPTION"):format(s.check_option:upper()) or ""
   )
-  r.tables[#r.tables + 1] =
-    { schema, s.name, "view", NULL, NULL, sql, NULL, NULL, NULL, NULL, NULL, NULL, NULL }
-  return undo
 end
 
 ---Record a trigger from its CREATE TRIGGER statement (its text as SQLite keeps it); returns
@@ -1957,6 +1967,15 @@ function Catalog:def(schema, name)
       by_name = {},
       indexes = {},
     }
+    if type(trow[12]) == "string" then -- a view of a type (typedview.lua)
+      d.of_type, d.cat = trow[12], self
+      if type(trow[13]) == "string" then
+        d.under = trow[13]
+        d.above = function()
+          return self:def(schema, d.under)
+        end
+      end
+    end
     self.defs[key] = d
     return d
   end
@@ -2512,6 +2531,7 @@ local function type_sql(typename)
   local at, name = M.type_parts(typename)
   return (at and quote_name(at) .. "." or "") .. quote_name(name or typename)
 end
+M.type_sql = type_sql
 
 ---The CREATE TABLE statement of a definition (the catalog keeps rows, not the text: it is
 ---made from them, as .schema shows it). Single-column keys are written on their column.

@@ -3396,7 +3396,7 @@ DELETE FROM humans WHERE name = 'Ann';
 SELECT owner IS NULL, owner->name FROM cats;                                       -- 0 | NULL
 ```
 
-The standard's S026, S041, S094, S162 and S274, and S043 in part: a value of the type `REF(t)`
+The standard's S026, S041, S043, S094, S162 and S274: a value of the type `REF(t)`
 refers to a row of a table of the structured type `t`. PostgreSQL and SQLite have none.
 
 - **`REF IS c`** among the elements of a [typed table](#typed-tables) makes its self-referencing
@@ -3412,9 +3412,10 @@ refers to a row of a table of the structured type `t`. PostgreSQL and SQLite hav
   g` in `CREATE TYPE` name the two functions. Others are converted by [casts of your
   own](#casts-of-your-own) only: a plain value is not stored in a column of references (`42804`),
   but for a parameter's.
-- **`SCOPE table`** after the type says whose rows it refers to: a table of the type `t` with a
-  self-referencing column, of the same database. In a typed table it is a column's option (`boss
-  WITH OPTIONS SCOPE staff`). Only a reference with a scope can be followed (`42809`).
+- **`SCOPE table`** after the type says whose rows it refers to: a table or a
+  [view](#views-of-a-type) of the type `t` with a self-referencing column, of the same database. In
+  a typed table it is a column's option (`boss WITH OPTIONS SCOPE staff`). Only a reference with a
+  scope can be followed (`42809`).
 - **`r->a`** is an attribute of the row, **`r->m(...)`** a [method](#methods) called on it, and
   **`DEREF(r)`** the row as a value of its type; `NULL` when `r` is or its row is gone. They are
   subqueries: not for an index, a generated column or a `DEFAULT`; a `CHECK` with one is checked at
@@ -3430,6 +3431,47 @@ refers to a row of a table of the structured type `t`. PostgreSQL and SQLite hav
   leaves the references without one. `ALTER TABLE ... RENAME TO` changes the scopes.
 - A file has a reference as its integer or text (of several attributes, a JSON array as text), and
   Lua gets that.
+
+#### Views of a type
+
+```sql
+CREATE TYPE item AS (label varchar(20), cost integer) NOT FINAL REF USING integer;
+CREATE TYPE tool UNDER item AS (volts integer) NOT FINAL;
+CREATE TABLE stock (id integer PRIMARY KEY, label varchar(20), cost integer);
+INSERT INTO stock VALUES (1, 'nail', 2), (2, 'glue', 5);
+CREATE VIEW items OF item (REF IS oid USER GENERATED)
+  AS SELECT CAST(id AS REF(item)), label, cost FROM stock;
+CREATE TABLE wishes (who text, what REF(item) SCOPE items);
+INSERT INTO wishes SELECT 'Ann', oid FROM items WHERE label = 'glue';
+SELECT who, what->label, what->cost FROM wishes;                                -- Ann | glue | 5
+UPDATE items SET cost = 6 WHERE oid->label = 'glue';                            -- stock
+```
+
+`CREATE VIEW v OF type` (the standard's referenceable views, S043) makes the rows of a query rows of
+a structured type, with references to them. PostgreSQL and SQLite have none.
+
+- **The columns** are the self-referencing one, `REF IS c`, whose scope is the view, and the type's
+  attributes, whatever the query calls them. The query gives a value for each attribute in their
+  order, of its type (`42804`; another needs a `CAST`).
+- **The references** are not the system's (`REF IS SYSTEM GENERATED` in the type is refused). For a
+  type with `REF USING` (`USER GENERATED`) the query has one more column, the first: a `CAST` to
+  `REF(type)` of a column that is a key of its table, `NOT NULL`. For one with `REF FROM`
+  (`DERIVED`) they are made of the attributes, which have to include such a key.
+- **The query** is one `SELECT` of one table or view, without `WITH`, `GROUP BY`, `HAVING`,
+  aggregates, `ORDER BY` or `LIMIT`. A table or a view that has references itself is read by `ONLY
+  (t)`.
+- **`(c WITH OPTIONS SCOPE t)`** gives an attribute that is a reference its scope.
+- **`CREATE VIEW w OF subtype UNDER v AS ...`** makes a subview: its rows are rows of `v` too, as a
+  [subtable](#subtables)'s, and `ONLY (v)` is `v` without them. It has no `REF IS`; its table is a
+  subtable (or a subview) of that of `v`; it is updatable when `v` is, a column of `v` that is a
+  table's column being the same one's there. A family has one view of a type.
+- **Written** as any [updatable view](#views): `UPDATE` and `DELETE` of `v` change the rows of its
+  subviews in their tables, `INSERT` is into `v`'s own. The self-referencing column is not written:
+  a table's key gets its value from its own column, when an attribute shows it, or its default.
+- `DROP VIEW` is refused while there are subviews, or references with the view as their scope;
+  `CASCADE` drops the ones, and leaves the others without a scope. `ALTER TYPE` renames an attribute
+  with `CASCADE`, but does not add, drop or change one while its type has a view (`2BP01`).
+- `INFORMATION_SCHEMA.TABLES` and `flatql.tables` have the type as a typed table's.
 
 ### Casts of your own
 

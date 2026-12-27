@@ -427,8 +427,8 @@ local function castable(session, from, to, assign)
 end
 
 CHECK["cast"] = function(e, cx)
-  if e.within then
-    return -- (a domain's to its base type)
+  if e.within or e.made then
+    return -- (a domain's to its base type; typedview.lua's, which converts nothing)
   end
   local session = cx.session
   local from = overload.type_of(e.expr, cx)

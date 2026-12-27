@@ -525,7 +525,8 @@ end
 -- What statements a relation takes without INSTEAD OF triggers (PostgreSQL's
 -- relation_is_updatable): { insert, update, delete, columns = { [name] = true } or true
 -- (all of them) }.
-local function writes(cx, schema, def)
+-- only: of a view of a type without its subviews' rows (typedview.lua).
+local function writes(cx, schema, def, only)
   local w = { insert = false, update = false, delete = false, columns = {} }
   if def.matview then
     return w
@@ -546,7 +547,7 @@ local function writes(cx, schema, def)
   elseif not def.view then
     return { insert = true, update = true, delete = true, columns = true }
   end
-  local ok, info = pcall(require("flatql.viewwrite").analyze, cx.session, schema, def)
+  local ok, info = pcall(require("flatql.viewwrite").analyze, cx.session, schema, def, only)
   if not ok or not info then
     return w
   elseif not info.item then
@@ -557,9 +558,12 @@ local function writes(cx, schema, def)
       end
     end
     w.insert, w.delete = info.all or false, true
+    if def.of_type then -- (a row inserted is one of its own)
+      w.insert = writes(cx, schema, def, true).insert
+    end
     return w
   end
-  local base = writes(cx, info.schema, info.base)
+  local base = writes(cx, info.schema, info.base, info.item.one_table)
   local any = false
   for i, c in ipairs(info.cols) do
     if c.base and (base.columns == true or base.columns[lower(c.base)]) then
@@ -737,7 +741,7 @@ function ROWS.columns(cx, emit)
         ordinal_position = place,
         column_default = c.default_sql,
         dtd_identifier = ("%d"):format(place),
-        is_self_referencing = yes(c.self_ref),
+        is_self_referencing = yes(c.self_ref or rel.def.view and rel.def.of_type and i == 1),
         is_generated = c.generated and "ALWAYS" or "NEVER",
         generation_expression = c.generated and c.generated.sql,
         is_system_time_period_start = yes(c.system == "start"),
@@ -791,7 +795,7 @@ function ROWS.views(cx, emit)
       }
       local on = {}
       if rel.def.view then
-        local _, _, check = planner.view_query(rel.def, rel.schema)
+        local _, _, check = planner.view_query(rel.def, rel.schema, cx.session, true)
         r.view_definition = rel.def.query_sql
         r.check_option = check and check:upper() or "NONE"
         local ok, list = pcall(trigger.of, cx.session, rel.schema, rel.def)

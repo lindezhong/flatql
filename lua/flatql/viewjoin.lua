@@ -86,12 +86,13 @@ end
 ---@param session table
 ---@param schema string
 ---@param def table
+---@param only boolean? without the rows of its subviews
 ---@return integer[][]
-local function keys_of(session, schema, def)
+local function keys_of(session, schema, def, only)
   if not def.view then
     return table_keys(def)
   end
-  local info = require("flatql.viewwrite").analyze(session, schema, def)
+  local info = require("flatql.viewwrite").analyze(session, schema, def, only)
   local keys = {}
   if not info or info.branches then
     return keys
@@ -105,7 +106,10 @@ local function keys_of(session, schema, def)
   for i, c in ipairs(info.cols) do
     shown[c.base and info.base_by_name[lower(c.base)] or 0] = i
   end
-  for _, key in ipairs(keys_of(session, info.schema, info.base)) do
+  if def.of_type then -- (its self-referencing column: typedview.lua)
+    keys[1] = { 1 }
+  end
+  for _, key in ipairs(keys_of(session, info.schema, info.base, info.item.one_table)) do
     local cids = {}
     for m, cid in ipairs(key) do
       cids[m] = shown[cid]
@@ -116,6 +120,8 @@ local function keys_of(session, schema, def)
   end
   return keys
 end
+
+M.keys = keys_of
 
 -- Joins ----------------------------------------------------------------------------------
 
@@ -290,10 +296,10 @@ function M.analyze(session, schema, vdef, sel, check)
       local ok, s, def = pcall(session.dbs.find, session.dbs, f.schema, f.name)
       if ok and not (def.matview or def.system) then
         item.schema, item.def, item.name = s, def, def.name
-        item.cdef = def.view and planner.view_def(session, s, def) or def
+        item.cdef = def.view and planner.view_def(session, s, def, f.one_table) or def
         item.def = item.cdef
         item.target = def
-        item.keys = keys_of(session, s, def)
+        item.keys = keys_of(session, s, def, f.one_table)
       end
     end
     tables[k] = item
@@ -499,7 +505,7 @@ local function leaves(session, sel, out)
     elseif f.name and not f.args then
       local ok, schema, def = pcall(session.dbs.find, session.dbs, f.schema, f.name)
       if ok and def.view then
-        leaves(session, (planner.view_query(def, schema)), out)
+        leaves(session, (planner.view_query(def, schema, session, f.one_table)), out)
       elseif ok then
         out[schema .. "." .. lower(def.name)] = true
       end
@@ -553,6 +559,7 @@ function M.union(session, schema, vdef, sel, check)
       query_columns = names,
       query_schema = schema,
       query_check = check or false,
+      typed = vdef.of_type and require("flatql.typedview").shape(vdef) or nil,
     }
     local info, why = require("flatql.viewwrite").analyze(session, schema, def)
     if not info then

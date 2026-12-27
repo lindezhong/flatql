@@ -579,7 +579,9 @@ function M.uses(session, x, calls, word)
   end
   for _, r in ipairs(require("flatql.typedtable").of(d.catalog, { [x.row] = true })) do
     local names = { { name = r[2] } }
-    add(r, "table " .. r[2], { kind = "drop_table", name = r[2], names = names, tables = names })
+    if r[3] ~= "view" then -- (a view's text names it)
+      add(r, "table " .. r[2], { kind = "drop_table", name = r[2], names = names, tables = names })
+    end
   end
   for _, c in ipairs(own_columns(d, x.row)) do
     local drop = { kind = "alter_table", action = "drop_column", table = c[2], column = c[4] }

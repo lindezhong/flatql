@@ -3327,7 +3327,9 @@ local function compile_node(e, cx)
   elseif k == "case" then
     return case(e, cx)
   elseif k == "cast" then
-    if e.general then
+    if e.made then
+      return require("flatql.typedview").compile(e, cx, compile)
+    elseif e.general then
       require("flatql.method").general(e, cx, compile)
     end
     local by_function = not e.within
@@ -5550,10 +5552,16 @@ M.fix_schema = fix_schema
 ---name; a view not TEMP reads the tables of its database (schema: the name it is found
 ---by, an attached database's, where its definition says main). Its WITH CHECK OPTION
 ---("cascaded", "local") third.
+---A view of a type (typedview.lua) also needs the session; only: its own rows, not its subviews'.
 ---@param def table a view's definition
 ---@param schema string
+---@param session table?
+---@param only boolean?
 ---@return table select, string[]? columns, string? check_option
-function M.view_query(def, schema)
+function M.view_query(def, schema, session, only)
+  if def.of_type then
+    return require("flatql.typedview").query(session --[[@as table]], def, schema, only)
+  end
   if not def.query or def.query_schema ~= schema then
     local s = require("flatql.parser").parse(def.sql)[1]
     if schema ~= "temp" then
@@ -5568,14 +5576,18 @@ end
 
 -- A view's plan (select.c, a view is a subquery in FROM). A view that names itself, at
 -- any depth, is circularly defined.
-local function view_plan(session, schema, def, param)
+local function view_plan(session, schema, def, param, only)
   local key = schema .. "\0" .. lower(def.name)
+  if def.of_type then -- (a view of a type reads itself ONLY, and its subviews)
+    only = only or not require("flatql.typedview").below(def)[1]
+    key = key .. (only and "\0only" or "")
+  end
   local busy = session.views_busy or {}
   session.views_busy = busy
   if busy[key] then
     E.raise("ERROR", "view %s is circularly defined", def.name)
   end
-  local sel, names = M.view_query(def, schema)
+  local sel, names = M.view_query(def, schema, session, only)
   busy[key] = true
   local ctes, trigger, body = session.ctes, session.trigger, session.routine_body
   -- A view does not see the WITH clauses around the query reading it, nor a trigger's NEW,
@@ -5587,7 +5599,9 @@ local function view_plan(session, schema, def, param)
   if not ok then
     error(plan, 0)
   end
-  if names and #names ~= #plan.names then
+  if def.of_type then
+    require("flatql.typedview").type_columns(session, def, schema, plan, only)
+  elseif names and #names ~= #plan.names then
     E.raise("ERROR", "expected %d columns for '%s' but got %d", #names, def.name, #plan.names)
   end
   return plan, names
@@ -5599,11 +5613,12 @@ M.view_plan = view_plan
 ---@param session table
 ---@param schema string
 ---@param def table a view's definition
+---@param only boolean? as view_query's
 ---@return table def a definition of its columns
-function M.view_def(session, schema, def)
+function M.view_def(session, schema, def, only)
   local plan, names = view_plan(session, schema, def, function()
     return NULL
-  end)
+  end, only)
   return subquery_def(plan, def.name, 1, names)
 end
 
@@ -6809,7 +6824,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           -- store of this scope's own (a statement writing it has the table's).
           store = { idx = {}, rows = {} }
         end
-        if def.of_type and not (f.one_table or f.columns or f.tablesample or session.renaming) then
+        local own = f.one_table or f.columns or f.tablesample or session.renaming
+        if def.of_type and not def.view and not own then
           -- With the rows of its subtables; made again when the query runs, if one was written.
           local family = require("flatql.subtable").family(session, schema, def, store)
           if family then
@@ -6834,7 +6850,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           )
         elseif def.view then
           -- Its query, as a subquery (it sees no query around it).
-          local plan, names = materialized(def.name, view_plan, session, schema, def, param)
+          local plan, names =
+            materialized(def.name, view_plan, session, schema, def, param, f.one_table)
           names = over(column_list(f.columns, #plan.names, f.alias), names)
           def = subquery_def(plan, f.alias or def.name, k, names)
           store = { idx = {}, rows = {} }

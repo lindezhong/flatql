@@ -6947,7 +6947,9 @@ function M.parse(sql, file, dynamic)
         s.if_not_exists = true
       end
       s.schema, s.name = qualified()
-      if accept_op("(") then
+      if is_word("OF") and is_name(1) then
+        later_parsers("type").view_of(s)
+      elseif accept_op("(") then
         s.columns = {}
         repeat
           s.columns[#s.columns + 1] = name(true)
@@ -8893,7 +8895,9 @@ function M.dump(s)
       s.temp and " temp" or "",
       s.if_not_exists and " if-not-exists" or "",
       q(s.schema, s.name),
-      s.columns and (" (" .. table.concat(s.columns, ", ") .. ")") or "",
+      s.of and require("flatql.typedview").header(s)
+        or s.columns and (" (" .. table.concat(s.columns, ", ") .. ")")
+        or "",
       M.dump_inline(s.select)
         .. (s.check_option and (" with-" .. s.check_option .. "-check-option") or "")
     )

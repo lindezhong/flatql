@@ -179,9 +179,10 @@ end
 ---@param session table
 ---@param schema string the view's database
 ---@param vdef table the view's definition
+---@param only boolean? a view of a type's own rows, not its subviews' (typedview.lua)
 ---@return table? info, string? why
-function M.analyze(session, schema, vdef)
-  local sel, _, check = planner.view_query(vdef, schema)
+function M.analyze(session, schema, vdef, only)
+  local sel, _, check = planner.view_query(vdef, schema, session, only)
   if sel.compound and not (sel.ctes or sel.limit or sel.offset or sel.fetch) then
     return require("flatql.viewjoin").union(session, schema, vdef, sel, check)
   end
@@ -208,7 +209,8 @@ function M.analyze(session, schema, vdef)
   local ref_alias = lower(item.alias or item.name)
   -- The base's columns (a view's as a query of it sees them), by number: a reference
   -- resolves to one. FROM t AS x (p, q) names them p, q there.
-  local bcols = bdef.view and planner.view_def(session, bschema, bdef).columns or bdef.columns
+  local bcols = bdef.view and planner.view_def(session, bschema, bdef, item.one_table).columns
+    or bdef.columns
   if item.columns and bdef.sysperiod then -- as its columns are named, without the hidden one
     local shown = {}
     for _, bc in ipairs(bcols) do
@@ -243,7 +245,11 @@ function M.analyze(session, schema, vdef)
       c.base = bcols[refs[e]].name
     end
   end
-  local cdef = planner.view_def(session, schema, vdef)
+  local cdef = planner.view_def(session, schema, vdef, only)
+  local typed = vdef.of_type and require("flatql.typedview").shape(vdef) or vdef.typed
+  if typed then -- (its self-referencing column is not written)
+    cols[1].base = nil
+  end
   local by_name = {}
   for i, bc in ipairs(bcols) do
     by_name[lower(bc.name)] = i
@@ -265,6 +271,7 @@ function M.analyze(session, schema, vdef)
     base_by_name = by_name,
     alias = A,
     check = check,
+    typed = typed,
   }
 end
 
@@ -310,11 +317,12 @@ end
 ---@return table
 function M.rewrite(session, s, param, schema, vdef, info)
   local k = s.kind
-  info = info or M.analyze(session, schema, vdef)
+  info = info or M.analyze(session, schema, vdef, s.one_table or k == "insert")
   if not info then
     -- SQLite's text (PostgreSQL adds why as its detail).
     E.raise("ERROR", "cannot modify %s because it is a view", vdef.name)
   end
+  local alone = s.one_table or k == "insert" or nil
   ---@cast info table
   for _, f in ipairs(s.from or {}) do
     if lower(f.alias or f.name or "") == info.alias then
@@ -337,8 +345,8 @@ function M.rewrite(session, s, param, schema, vdef, info)
     end
     return p
   end
-  local vitem = { schema = s.schema, name = s.table, alias = s.alias }
-  local ritem = { schema = s.schema, name = s.table }
+  local vitem = { schema = s.schema, name = s.table, alias = s.alias, one_table = alone }
+  local ritem = { schema = s.schema, name = s.table, one_table = alone }
   local probe, rprobe = probe_of(vitem), probe_of(ritem)
   local function look(e, p, accessor)
     if e and e.kind ~= "default" then
@@ -392,7 +400,11 @@ function M.rewrite(session, s, param, schema, vdef, info)
     local map = {}
     for e, cid in pairs(mine) do
       map[e] = function()
-        return instead(e, view_side(info, info.cols[cid].expr, qual))
+        local x = view_side(info, info.cols[cid].expr, qual)
+        if info.typed then
+          x = require("flatql.typedview").expression(info.typed, cid, schema, x)
+        end
+        return instead(e, x)
       end
     end
     return copy(node, map)

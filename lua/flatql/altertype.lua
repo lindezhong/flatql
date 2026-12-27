@@ -113,12 +113,20 @@ end
 
 -- The tables of the type and of its subtypes, which only CASCADE changes with it: follow(change),
 -- an ALTER TABLE of each.
+-- A view's columns are its query's: only a new name of an attribute goes with it.
 local function typed_tables(session, x, s)
   local set = {}
   for _, r in ipairs(x.family) do
     set[r] = structured.under(x.d.catalog:domain(r[1], r[2]).ty, x.dom.key) or nil
   end
-  local list = require("flatql.typedtable").of(x.d.catalog, set)
+  local list = {}
+  for _, r in ipairs(require("flatql.typedtable").of(x.d.catalog, set)) do
+    if r[3] ~= "view" then
+      list[#list + 1] = r
+    elseif s.action ~= "rename_attribute" then
+      E.raise("ERROR", 'cannot alter type "%s" because it is the type of view %s', x.dom.name, r[2])
+    end
+  end
   if list[1] and not s.cascade then
     E.raise("ERROR", 'cannot alter type "%s" because it is the type of a typed table', x.dom.name)
   end

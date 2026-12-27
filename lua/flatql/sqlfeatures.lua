@@ -608,7 +608,7 @@ local M = {
   { "S027", "Create method by specific method name", "yes" },
   { "S028", "Permutable UDT options list", "yes" },
   { "S041", "Basic reference types", "yes" },
-  { "S043", "Enhanced reference types", "partial", "no referenceable views" },
+  { "S043", "Enhanced reference types", "yes" },
   { "S051", "Create table of type", "yes" },
   { "S071", "SQL paths in function and type name resolution", "yes" },
   { "S081", "Subtables", "yes" },

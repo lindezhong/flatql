@@ -22,6 +22,8 @@ local function generation(dom)
   return ref.rep.using and "USER GENERATED" or ref.rep.from and "DERIVED" or "SYSTEM GENERATED", ref
 end
 
+M.generation = generation
+
 -- The self-referencing column (11.3 SR 11 c vii): UNIQUE NOT NULL, its scope the table.
 local function self_column(s, dom)
   local way, ref = generation(dom)

@@ -436,6 +436,54 @@ describe("structured types", function()
     a:close()
   end)
 
+  it("have views of a type in a file and in an attached database", function()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir))
+    assert(db:exec([[
+      CREATE TYPE p AS (n integer, s text) NOT FINAL REF USING integer;
+      CREATE TYPE q UNDER p AS (up REF(p)) NOT FINAL;
+      CREATE TABLE tp OF p (REF IS id USER GENERATED);
+      CREATE TABLE tq OF q UNDER tp;
+      INSERT INTO tp VALUES (CAST(1 AS REF(p)), 10, 'a');
+      INSERT INTO tq VALUES (CAST(2 AS REF(q)), 20, 'b', CAST(1 AS REF(p)));
+      CREATE VIEW vp OF p (REF IS oid)
+        AS SELECT CAST(CAST(id AS integer) AS REF(p)), n, s FROM ONLY (tp);
+      CREATE VIEW vq OF q UNDER vp (up WITH OPTIONS SCOPE vp)
+        AS SELECT CAST(CAST(id AS integer) AS REF(q)), n, s, up FROM ONLY (tq);
+      CREATE TABLE r (x REF(p) SCOPE vp);
+      INSERT INTO r SELECT oid FROM vp;
+    ]]))
+    db:close()
+    db = assert(flatql.open(dir))
+    assert.same({ "a", "b" }, texts(db, "SELECT x -> s FROM r"))
+    db:close()
+    local main = assert(flatql.open(":memory:"))
+    assert(main:exec("ATTACH '" .. dir .. "' AS d"))
+    assert(main:exec("UPDATE d.vp SET n = n + 1 WHERE oid -> n > 10"))
+    assert.same({ "10", "21" }, texts(main, "SELECT x -> n FROM d.r"))
+    assert.same({ "a" }, texts(main, "SELECT up -> s FROM d.vq"))
+    main:close()
+    -- of_type and under say what the text says
+    local path = dir .. "/.flatql/tables.json"
+    local file = assert(io.open(path, "rb"))
+    local text = file:read("*a")
+    file:close()
+    local function put(from, to)
+      local new, n = text:gsub(from, to)
+      assert.are.equal(1, n)
+      local f = assert(io.open(path, "wb"))
+      f:write(new)
+      f:close()
+    end
+    put('"under": "vp"', '"under": "tp"')
+    local bad, err = flatql.open(dir)
+    assert.is_nil(bad)
+    assert.truthy(assert(err).message:find("the under of view vq is not that of its sql", 1, true))
+    put('"of_type": "q", "under": "vp"', '"of_type": "p", "under": "vp"')
+    err = select(2, flatql.open(dir))
+    assert.truthy(assert(err).message:find("the of_type of view vq", 1, true))
+  end)
+
   it("have a subtable's statement written as CREATE TABLE takes it", function()
     local setup = [[
       CREATE TYPE person AS (name text DEFAULT 'n', boss REF(person)) NOT FINAL;

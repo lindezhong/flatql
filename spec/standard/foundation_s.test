@@ -812,11 +812,162 @@ select owner -> name from pets
 ----
 'Ann'
 
-# by hand: a referenceable view (11.32); flatql: none
 skipif postgresql
-xfail flatql
 statement ok
-create view old of person (ref is oid user generated) as select oid, name, age from people
+create table base (n integer not null unique, a integer)
+
+skipif postgresql
+statement ok
+insert into base values (1, 5), (2, 6)
+
+# by hand: a referenceable view, whose references are a CAST of a key of its table (11.32 SR 21 r)
+skipif postgresql
+statement ok
+create view kv of k (ref is oid user generated) as select cast(n as ref (k)), a from base
+
+# by hand: its columns (11.32 GR 1 e ii): the self-referencing one, whose scope is the view, then the attributes
+skipif postgresql
+query
+select cast(oid as integer), a, oid -> a from kv where oid = cast(2 as ref (k))
+----
+2,6,6
+
+skipif postgresql
+statement ok
+create table uses (r ref (k) scope kv)
+
+skipif postgresql
+statement ok
+insert into uses select oid from kv
+
+skipif postgresql
+query rowsort
+select r -> a from uses
+----
+5
+6
+
+# by hand: it is updatable as its query is (11.32 SR 10)
+skipif postgresql
+statement ok
+update kv set a = a + 1 where a = 6
+
+# by hand: SR 21 h iii
+skipif postgresql
+statement error
+create view bad of person (ref is oid system generated) as select oid, name, age from only (people)
+----
+42P16
+
+# by hand: no key (SR 21 r i)
+skipif postgresql
+statement error
+create view bad of k (ref is oid user generated) as select cast(a as ref (k)), a from base
+----
+42P16
+
+# by hand: the degree (SR 21 j)
+skipif postgresql
+statement error
+create view bad of k (ref is oid user generated) as select cast(n as ref (k)) from base
+----
+42P16
+
+# by hand: the types (SR 21 l)
+skipif postgresql
+statement error
+create view bad of k (ref is oid user generated) as select cast(n as ref (k)), cast(a as smallint) from base
+----
+42804
+
+# by hand: ONLY of a referenceable table (SR 21 p)
+skipif postgresql
+statement error
+create view bad of k (ref is oid user generated) as select cast(cast(id as integer) as ref (k)), a from ks
+----
+42P16
+
+skipif postgresql
+statement ok
+create type k2 under k as (b integer, up ref (k)) not final
+
+skipif postgresql
+statement ok
+create table ks2 of k2 under ks
+
+skipif postgresql
+statement ok
+insert into ks2 (id, a, b) values (cast(8 as ref (k2)), 2, 3)
+
+skipif postgresql
+statement ok
+create view v of k (ref is oid user generated) as select cast(cast(id as integer) as ref (k)), a from only (ks)
+
+# by hand: a subview, over a subtable (SR 21 s), and a scope of a column (SR 21 t)
+skipif postgresql
+statement ok
+create view v2 of k2 under v (up with options scope v) as select cast(cast(id as integer) as ref (k2)), a, b, up from only (ks2)
+
+# by hand: its rows are its superview's too (9.28)
+skipif postgresql
+query rowsort
+select cast(oid as integer), a from v
+----
+7,1
+8,2
+
+# by hand: the original query (11.32 GR 2 b ii)
+skipif postgresql
+query
+select cast(oid as integer), a from only (v)
+----
+7,1
+
+skipif postgresql
+statement ok
+update v2 set up = cast(7 as ref (k))
+
+skipif postgresql
+query
+select up -> a from v2
+----
+1
+
+# by hand: one view of a type in a family (SR 21 d)
+skipif postgresql
+statement error
+create view bad of k2 under v as select cast(cast(id as integer) as ref (k2)), a, b, up from only (ks2)
+----
+42P16
+
+# by hand: references made of the attributes (GR 1 b i)
+skipif postgresql
+statement ok
+create view dv of d (ref is oid derived) as select a, b from only (ds)
+
+skipif postgresql
+query
+select oid -> b from dv
+----
+'x'
+
+# by hand: 11.33 SR 4
+skipif postgresql
+statement error
+drop view v restrict
+----
+2BP01
+
+skipif postgresql
+statement ok
+drop view v cascade
+
+# by hand: 11.33 GR 1
+skipif postgresql
+statement error
+select a from v2
+----
+42P01
 
 feature S051
 statement ok

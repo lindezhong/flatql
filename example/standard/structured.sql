@@ -210,3 +210,21 @@ INSERT INTO coaches (name) VALUES ('Ann');
 DROP TABLE players;
 -- error: cannot drop table players because other objects depend on it
 DROP TABLE players CASCADE;
+
+-- A view of a type: references to the rows of any table.
+CREATE TYPE item AS (label varchar(20), cost integer) NOT FINAL REF USING integer;
+CREATE TABLE stock (id integer PRIMARY KEY, label varchar(20), cost integer);
+INSERT INTO stock VALUES (1, 'nail', 2), (2, 'glue', 5);
+CREATE VIEW items OF item (REF IS oid USER GENERATED)
+  AS SELECT CAST(id AS REF(item)), label, cost FROM stock;
+CREATE TABLE wishes (who text, what REF(item) SCOPE items);
+INSERT INTO wishes SELECT 'Ann', oid FROM items WHERE label = 'glue';
+SELECT who, what->label AS label, what->cost AS cost FROM wishes;
+-- who | label | cost
+-- Ann | glue  | 5
+UPDATE items SET cost = 6 WHERE oid->label = 'glue';
+SELECT cost FROM stock WHERE id = 2;
+-- cost
+-- 6
+DROP VIEW items;
+-- error: cannot drop view items because other objects depend on it

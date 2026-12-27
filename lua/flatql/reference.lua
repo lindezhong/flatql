@@ -208,6 +208,10 @@ end
 ---@param def table
 ---@return table?
 function M.self_column(def)
+  if def.view then
+    local shape = def.of_type and require("flatql.typedview").shape(def)
+    return shape and { name = shape.columns[1].name, generation = shape.generation } or nil
+  end
   local c = def.of_type and def.columns[1]
   if not c or not c.domain or not c.domain.ref then
     return nil
@@ -239,6 +243,9 @@ function M.table_of(session, dom)
         E.raise("ERROR", "no such table: %s", scope.name)
       end
       local column = M.self_column(def)
+      if column and def.view then
+        def = require("flatql.typedview").shape(def)
+      end
       local of = column and def.columns[1].domain
       if not column or not of or of.path[#of.path].key ~= dom.path[#dom.path].key then
         E.raise("ERROR", "table %s is no table of the type %s with references", def.name, dom.of)
@@ -445,6 +452,22 @@ function M.scoped(d, sc, name, new)
       end
       edit(x.row, x.col, text)
     end
+    if x.t == "tables" and type(x.row[12]) == "string" then -- (a view of a type's columns)
+      local own = edits[x.row] and edits[x.row][x.col] or x.text
+      local hit = false
+      local text = require("flatql.typedview").rescoped(own, function(scope)
+        local t = rescoped(cat, T.make_ref_type("x", scope), x.row[1], sc, name, new)
+        if not t then
+          return scope
+        end
+        hit = true
+        return (T.ref_type(t) or {}).scope
+      end)
+      if hit then
+        local mine = x.row[1] == sc and lower(x.row[2]) == lower(name)
+        edit(x.row, x.col, text, not mine and x.label or nil)
+      end
+    end
   end
   for _, r in ipairs(cat.rows.routines) do
     if r[3] == "method" then
@@ -600,6 +623,48 @@ local function subquery(session, dom, e, what)
   return node
 end
 
+-- As subquery, where the scope is a view with subviews: what(names, def, schema, i) is said of the
+-- one of them that the row is in, i its number, the view itself the first. nil for another scope;
+-- second: their definitions.
+local function among(session, dom, e, what)
+  local schema, def = M.table_of(session, dom)
+  local typedview = require("flatql.typedview")
+  local view = def.view and dom.cat:def(def.schema, def.name)
+  local below = view and typedview.below(view) or {}
+  if not below[1] then
+    return nil
+  end
+  local parts, defs = {}, { def }
+  for i, v in ipairs(below) do
+    defs[i + 1] = typedview.shape(v)
+  end
+  for i, v in ipairs(defs) do
+    local names = {}
+    for k in ipairs(v.columns) do
+      names[k] = quoted("\1c" .. k)
+    end
+    parts[i] = ("SELECT %s AS %s, %s AS %s FROM ONLY (%s.%s) AS %s (%s)"):format(
+      names[1],
+      quoted("\1o"),
+      what(names, v, schema, i),
+      quoted("\1v"),
+      quoted(schema),
+      quoted(v.name),
+      quoted("\1ref"),
+      table.concat(names, ", ")
+    )
+  end
+  local sql = ("SELECT (SELECT %s FROM (%s) AS %s WHERE %s = NULL)"):format(
+    quoted("\1v"),
+    table.concat(parts, " UNION ALL "),
+    quoted("\1all"),
+    quoted("\1o")
+  )
+  local node = require("flatql.parser").parse(sql)[1].columns[1].expr
+  node.select.where.right = e
+  return node, defs
+end
+
 ---Whether a -> has a name at its right, as a reference's has.
 ---@param e table
 ---@return boolean
@@ -631,6 +696,11 @@ function M.each_table(d, fn)
       fn(r[1], r[2])
     end
   end
+  for _, r in ipairs(d.catalog.rows.tables) do
+    if r[3] == "view" and type(r[12]) == "string" then
+      fn(r[1], r[2])
+    end
+  end
 end
 
 -- A subquery where none may be (an index's expression, a generated column).
@@ -647,6 +717,9 @@ end
 -- The family of the table a reference type's scope is, when it has subtables (subtable.lua).
 local function family_of(session, dom)
   local schema, def = M.table_of(session, dom)
+  if def.view then -- (its rows are its query's: among)
+    return nil
+  end
   local _, _, st = session.dbs:find(schema, def.name)
   return require("flatql.subtable").family(session, schema, def, st)
 end
@@ -680,25 +753,34 @@ local function subrow(dom, column, cx, f, compile)
   end
 end
 
+-- SQL that makes a value of a table's type of its columns, by their places.
+local function value_of(names, def, schema)
+  local at, name = require("flatql.catalog").type_parts(def.of_type)
+  -- (ALTER TYPE puts new columns last, whatever their attributes' places are)
+  local list = {}
+  for i, a in ipairs(def.of_attributes) do
+    list[i] = names[def.by_name[lower(a.name)]]
+  end
+  return ("CAST(ROW(%s) AS %s.%s)"):format(
+    table.concat(list, ", "),
+    quoted(at or schema),
+    quoted(name or def.of_type)
+  )
+end
+
 -- DEREF(e) as a node: the row as a value of the scoped table's type (6.23).
 local function resolution(session, dom, e)
   if not dom.scope then
     no_scope(dom)
   end
+  local whole = among(session, dom, e, value_of)
+  if whole then
+    return whole
+  end
   local oid
   local node = subquery(session, dom, e, function(names, def, schema)
     oid = names[1]
-    local at, name = require("flatql.catalog").type_parts(def.of_type)
-    -- (ALTER TYPE puts new columns last, whatever their attributes' places are)
-    local list = {}
-    for i, a in ipairs(def.of_attributes) do
-      list[i] = names[def.by_name[lower(a.name)]]
-    end
-    return ("CAST(ROW(%s) AS %s.%s)"):format(
-      table.concat(list, ", "),
-      quoted(at or schema),
-      quoted(name or def.of_type)
-    )
+    return value_of(names, def, schema)
   end)
   local column = require("flatql.parser").parse("SELECT " .. oid)[1].columns[1].expr
   -- (a function: the CAST is walked as a parsed node)
@@ -807,10 +889,23 @@ function M.treat(e, cx, compile)
   if from.scope and not M.above(from, to) then
     -- What the reference refers to is of the type of the table its row is in.
     local fam = family_of(session, from)
+    local which, views = among(session, from, e.args[1], function(_, _, _, i)
+      return tostring(i)
+    end)
+    local number = which and compile(which, cx).f
+    -- The type of the table or the view that has the row.
+    local function type_at(v, row)
+      if number then
+        local view = views and views[number(row)]
+        return view and from.cat:domain(view.schema, view.of_type)
+      end
+      local m = fam and require("flatql.subtable").find(fam, v)
+      return m and type_of_member(session, m)
+    end
     f = function(row)
       local v = x.f(row)
-      local m = fam and require("flatql.subtable").find(fam, v)
-      if v ~= NULL and not (m and M.above(type_of_member(session, m).ty, to)) then
+      local dom = v ~= NULL and type_at(v, row)
+      if v ~= NULL and not (dom and M.above(dom.ty, to)) then
         E.raise(
           "ERROR",
           "invalid target type specification: a value of type %s is not of type %s",

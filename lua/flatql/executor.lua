@@ -1264,7 +1264,7 @@ function instead_of(session, s, param, schema, vdef, fires)
     -- No INSTEAD OF trigger for it: the view's table written, when the view is
     -- automatically updatable (viewwrite.lua; PostgreSQL's rewriteHandler.c).
     local viewwrite = require("flatql.viewwrite")
-    local info = viewwrite.analyze(session, schema, vdef)
+    local info = viewwrite.analyze(session, schema, vdef, s.one_table or k == "insert")
     if info and not info.item then
       return M.stage_view(session, s, param, schema, vdef, info)()
     end
@@ -1338,6 +1338,7 @@ function instead_of(session, s, param, schema, vdef, fires)
     name = s.table,
     schema = schema,
     alias = s.alias,
+    one_table = s.one_table,
     join = s.from and "," or nil,
   }
   local cols = {}
@@ -1852,7 +1853,7 @@ end
 
 -- The family a statement on a table is of, nil when it is on the table alone.
 local function family_of(session, s, schema, def, st)
-  if not def.of_type or s.one_table or s.member then
+  if not def.of_type or def.view or s.one_table or s.member then
     return nil
   end
   return require("flatql.subtable").family(session, schema, def, st)
@@ -3529,10 +3530,13 @@ local function run_create_view(session, s)
     check_view_tables(session, s.select, schema, s.name, {}, "view")
   end
   session.journal:push(d.catalog:add_view(sc, s))
+  if s.of then
+    require("flatql.typedview").check(session, schema, d, sc, s)
+  end
   if s.check_option then
     -- PostgreSQL's view.c: only on a view writes go through
     local _, def = dbs:find(schema, s.name)
-    if not require("flatql.viewwrite").analyze(session, schema, def) then
+    if not require("flatql.viewwrite").analyze(session, schema, def, true) then
       E.raise("ERROR", "WITH CHECK OPTION is supported only on automatically updatable views")
     end
   end
@@ -3615,7 +3619,8 @@ function M.drop_dependents(session, schema, views, fks)
     elseif v.matview then
       M.drop_table_cascade(session, { schema = vs, name = v.name, matview = true, cascade = true })
     else
-      M.drop_view_cascade(session, { schema = vs, name = v.name, cascade = true })
+      -- (a subview may have gone with its superview)
+      M.drop_view_cascade(session, { schema = vs, name = v.name, cascade = true, if_exists = true })
     end
   end
 end
@@ -3630,17 +3635,16 @@ local function with_dependents(session, schema, def, s, what, drop)
   local function refuse()
     E.raise("ERROR", "cannot drop %s %s because other objects depend on it", what, def.name)
   end
-  local reference, scopes = require("flatql.reference"), nil
-  if what == "table" then
-    scopes = select(2, reference.scoped(d, sc, def.name))
-  end
-  local subs = what == "table" and require("flatql.subtable").direct(d.catalog, sc, def.name) or {}
+  local reference = require("flatql.reference")
+  local scopes = select(2, reference.scoped(d, sc, def.name))
+  local subs = require("flatql.subtable").direct(d.catalog, sc, def.name)
   if (#fks > 0 or scopes or subs[1]) and not s.cascade then
     refuse()
   end
   for _, r in ipairs(subs) do -- 11.31 GR 1
-    require("flatql.declare").notify(session, "notice", "drop cascades to table %s", r[2])
-    M.drop_table_cascade(session, { schema = schema, name = r[2], cascade = true })
+    require("flatql.declare").notify(session, "notice", "drop cascades to %s %s", what, r[2])
+    local cascade = def.view and M.drop_view_cascade or M.drop_table_cascade
+    cascade(session, { schema = schema, name = r[2], cascade = true })
   end
   -- (a routine does not keep a table: what it reads is looked for when it runs)
   local broken = scopes and reference.watch(session, "routine")
@@ -5545,7 +5549,8 @@ local function stage(session, s, param)
       return instead_of(session, s, param, schema, def, fires)
     end
     local viewwrite = require("flatql.viewwrite")
-    local info = not fires and viewwrite.analyze(session, schema, def)
+    local info = not fires
+      and viewwrite.analyze(session, schema, def, s.one_table or s.kind == "insert")
     if info and info.item then
       return stage(session, viewwrite.rewrite(session, s, param, schema, def, info), param)
     elseif info then
