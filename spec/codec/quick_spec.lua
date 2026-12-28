@@ -1,5 +1,6 @@
 -- The quick readers of YAML and CSV (yaml.lua quick, csv.lua quick) against the scanner, which
--- parse uses: the same columns, values and messages for every text, whichever of them reads it.
+-- parse uses: the same columns, values and messages for every text, whichever of them reads it;
+-- and the ways to values that spare a string or a column (ctx.integers, ctx.wanted).
 local jsonvalue = require("flatql.jsonvalue")
 local T = require("flatql.types")
 require("flatql")
@@ -7,6 +8,8 @@ require("flatql")
 local function show(v)
   if v == T.NULL then
     return "NULL"
+  elseif type(v) == "table" and getmetatable(v) then -- (a value of SQL's: check_wanted)
+    return T.typeof(v) .. " " .. T.totext(v)
   elseif type(v) == "table" then
     return "tree " .. jsonvalue.encode(v, true)
   end
@@ -97,6 +100,7 @@ local YAML_VALUES = words(table.concat({
   '"q"', '"a\\nb"', '"\\u00e9"', '"a\\"b"', '"a" x', "[1, 'a']", "{a: 1, b: [x]}", "[1", "- x",
   "-", "-x", "?x", "? x", "a: b", "a:", "a: ", "&x 1", "*x", "!t 1", "> x", "|", "%x", "@x", "`x",
   ",x", "]", "}", '"', "'", "1 2", "2020-01-01", "a\rb", "\11x", "a'b", 'a"b', "--- x", "...",
+  "-0", "0", "00", "42", "-42x", "123456789012345", "1234567890123456",
 }, "\0"))
 local KEYS =
   { "a", "b", "c", "d_1", "é", "x-y", "1", "true", "$k", "a b", '"q"', "'s'", "a ", "a:b" }
@@ -152,6 +156,7 @@ end
 local CSV_VALUES = words(table.concat({
   "1", "a", "", "a b", " a ", "é", '"q"', '""', '"a,b"', '"a\nb"', '"a""b"', '"a" ', 'a"b', '"a',
   "a\rb", "a\r", ";", "x,y", '"a\r\nb"', "\r", '"a"\r',
+  "1.5", "007", "0", "12x", "2 ", "-5", "1e3", "123456789012345", "1234567890123456", "42",
 }, "\0"))
 
 local function csv_text()
@@ -170,7 +175,80 @@ local function csv_text()
     .. pick({ eol, eol, "", eol .. eol })
 end
 
+-- stylua: ignore
+local JSON_VALUES = words(table.concat({
+  "1", "0", "-5", "42", "123456789012345", "1234567890123456", "-0", "007", "-", "1.5", "0.5", "10e2",
+  "1E-3", "9007199254740993", "true", "false", "null", '""', '"a"', '"a b, c: d"', '"é 中"',
+  '"a\\"b"', '"\\u00e9\\n"', '"a longer text, more than sixteen bytes"',
+  '"a longer text with an \\"escape\\""', '"a\tb"', '"open', "[1, {\"a\": 2}]", "{}", "[", "1 2",
+}, "\0"))
+
+local function json_text()
+  local out = {}
+  for i = 1, rand(5) - 1 do
+    local fields = {}
+    for f = 1, rand(4) do
+      local value = rand(5) == 1 and pick(JSON_VALUES) or JSON_VALUES[rand(5)]
+      local space = pick({ " ", " ", "", "  ", "\n", " /* c */ " })
+      fields[f] = ('"%s"%s:%s%s'):format(
+        rand(30) == 1 and "a" or KEYS[f],
+        pick({ "", "", " " }),
+        space,
+        value
+      )
+    end
+    out[i] = "{" .. table.concat(fields, pick({ ", ", ",", " , ", ",\n// c\n" })) .. "}"
+  end
+  return pick({ "[", "[\n", " [ " })
+    .. table.concat(out, pick({ ",\n", ", ", "\n,", ",\r\n" }))
+    .. "]\n"
+end
+
+-- A text decoded for storage: each number through ctx.number, and as storage has it (the short
+-- integers from the bytes); then again as a stream does, for some of its columns only.
+local function check_wanted(ext, text)
+  local storage, codec = require("flatql.storage"), require("flatql.codec." .. ext)
+  local ctx = storage.decoding({ name = ext }, { file = "f" })
+  local one = {}
+  for k, v in pairs(ctx) do
+    one[k] = v
+  end
+  one.integers = nil
+  local ok, t = pcall(codec.decode, text, one)
+  local a = shown(ok, t)
+  assert.are.equal(a, shown(pcall(codec.decode, text, ctx)), text)
+  if not ok then
+    return false
+  end
+  ctx.checked, ctx.wanted = true, {}
+  for _, c in ipairs(t.columns) do
+    ctx.wanted[c] = pick({ false, true, ext == "csv" and "integer" or true }) or nil
+  end
+  local got = codec.decode(text, ctx)
+  assert.are.equal(#t.rows, #got.rows, text)
+  for i, row in ipairs(t.rows) do
+    for c, how in pairs(ctx.wanted) do
+      local v, w = row[c], got.rows[i][c]
+      if how == "integer" and type(w) == "number" then
+        w = ("%.0f"):format(w)
+      end
+      assert.are.equal(v == nil and "-" or show(v), w == nil and "-" or show(w), text)
+    end
+  end
+  return true
+end
+
 describe("the quick readers", function()
+  for _, x in ipairs({ { "yaml", yaml_text }, { "csv", csv_text }, { "json", json_text } }) do
+    it("give the same " .. x[1] .. " values for storage, and of the columns wanted", function()
+      local good = 0
+      for _ = 1, 10000 do
+        good = good + (check_wanted(x[1], x[2]()) and 1 or 0)
+      end
+      assert.is_true(good > 2000 and good < 9800)
+    end)
+  end
+
   it("read the files of spec/ and example/ as the scanner does", function()
     local p = assert(io.popen("find spec example -name '*.yaml' -o -name '*.yml' -o -name '*.csv'"))
     local n = 0

@@ -11,6 +11,7 @@ local txt = require("flatql.codec.text")
 local cst = require("flatql.codec.cst")
 
 local byte, sub, find = string.byte, string.sub, string.find
+local digits = txt.digits
 local NULL = T.NULL
 
 local function delimiter(ctx)
@@ -27,8 +28,12 @@ end
 -- The records from i on, their values only, put in rows: where the first one is that has a field
 -- the scanner has to look at (a doubled quote, a quote in the middle, too few or too many
 -- fields), or the end. Without a table for each field.
-local function quick(text, i, columns, d, rows)
+local function quick(text, i, columns, d, rows, wanted)
   local n, ncol, db = #text, #columns, byte(d)
+  local want = {} -- of each column: true, "integer", or false (ctx.wanted)
+  for k = 1, ncol do
+    want[k] = not wanted or wanted[columns[k]] or false
+  end
   local quote = find(text, '"', i, true) or n + 1 -- the next one, and the next delimiter
   local delim = find(text, d, i, true) or n + 1
   while i <= n do
@@ -47,7 +52,10 @@ local function quick(text, i, columns, d, rows)
         if not q then
           return at
         end
-        row[columns[k]], j = sub(text, i + 1, q - 1), q + 1
+        if want[k] then
+          row[columns[k]] = sub(text, i + 1, q - 1)
+        end
+        j = q + 1
         if nl < j then
           nl = find(text, "\n", j, true) or n + 1
         end
@@ -65,7 +73,17 @@ local function quick(text, i, columns, d, rows)
         if k == ncol and nl <= n and nl > i and byte(text, nl - 1) == 13 then
           j = nl - 1
         end
-        row[columns[k]] = j > i and sub(text, i, j - 1) or NULL
+        local w = want[k]
+        if w then
+          local v, after
+          if w == "integer" then
+            v, after = digits(text, i)
+          end
+          if not v or after ~= j then
+            v = j > i and sub(text, i, j - 1) or NULL
+          end
+          row[columns[k]] = v
+        end
       end
       i = j + 1
       if k == ncol then
@@ -86,7 +104,9 @@ end
 -- The scanner: a line at a time. cst: keep text and build records; else values only.
 local function scan(text, ctx, want_cst)
   local file = ctx and ctx.file
-  txt.check(text, file)
+  if not (ctx and ctx.checked) then
+    txt.check(text, file)
+  end
   local d = delimiter(ctx)
   local db = byte(d)
   local n = #text
@@ -183,7 +203,7 @@ local function scan(text, ctx, want_cst)
   local records, rows = {}, {}
   while i <= n do
     if not want_cst then
-      i = quick(text, i, columns, d, rows)
+      i = quick(text, i, columns, d, rows, ctx and ctx.wanted)
     end
     -- Blank lines up to the end of the text are its tail.
     if i > n or not find(text, "[^\r\n]", i) then

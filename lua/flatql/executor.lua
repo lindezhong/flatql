@@ -6203,6 +6203,9 @@ function M.run(session, s, param, cache, into)
   if session.hashed then -- (the plan is kept, its joins' hashes are not: join.lua)
     for st in pairs(session.hashed) do
       st.hash = nil
+      if st.release then
+        st.release()
+      end
     end
     session.hashed = nil
   end

@@ -19,7 +19,7 @@ local cst = require("flatql.codec.cst")
 local jsonvalue = require("flatql.jsonvalue")
 
 local byte, sub, find, char = string.byte, string.sub, string.find, string.char
-local concat = table.concat
+local concat, digits = table.concat, txt.digits
 local NULL = T.NULL
 
 local MAX_DEPTH = 512
@@ -31,12 +31,15 @@ ESCAPES[114], ESCAPES[116] = "\r", "\t"
 -- The scanner. cst: keep text and build records; else build values only.
 local function scan(text, ctx, want_cst)
   local file = ctx and ctx.file
-  txt.check(text, file)
+  if not (ctx and ctx.checked) then
+    txt.check(text, file)
+  end
   local nul = find(text, "\0", 1, true)
   if nul then
     txt.fail(text, file, nul, "a NUL byte is not JSON")
   end
   local n = #text
+  local integers, wanted = not want_cst and ctx and ctx.integers, ctx and ctx.wanted
   local number = ctx and ctx.number or function(lit, _)
     return lit
   end
@@ -50,6 +53,14 @@ local function scan(text, ctx, want_cst)
 
   -- Whitespace and comments from i: the index after them.
   local function skip(i)
+    local first = byte(text, i)
+    if first == 32 then -- (the usual: none, or one space)
+      i = i + 1
+      first = byte(text, i)
+    end
+    if first and first > 32 and first ~= 47 then
+      return i
+    end
     while true do
       local _, e = find(text, "^[ \t\r\n]+", i)
       if e then
@@ -97,6 +108,15 @@ local function scan(text, ctx, want_cst)
   -- A string at i (its opening quote): the index after it, and its value when decode.
   local function str(i, decode)
     local j = i + 1
+    -- A short one of plain characters (a key, most of the time), then any.
+    for k = j, j + 15 do
+      local c = byte(text, k)
+      if c == 34 then
+        return k + 1, decode and sub(text, j, k - 1)
+      elseif not c or c == 92 or c < 32 then
+        break
+      end
+    end
     local pieces = decode and {} or nil
     while true do
       local k = find(text, '["\\\1-\31]', j)
@@ -254,6 +274,13 @@ local function scan(text, ctx, want_cst)
       end
       return j, s
     end
+    if integers and (c == 45 or c and c >= 48 and c <= 57) then
+      local v, after = digits(text, c == 45 and i + 1 or i)
+      local e = byte(text, after)
+      if v and e ~= 46 and e ~= 101 and e ~= 69 and (c ~= 45 or v > 0) then
+        return after, c == 45 and -v or v
+      end
+    end
     local j, kind = value(i, 2)
     if want_cst then
       return j, { text = sub(text, i, j - 1), kind = kind }
@@ -298,7 +325,11 @@ local function scan(text, ctx, want_cst)
       j = skip(j + 1)
       local vs = j
       local v
-      j, v = field_value(j)
+      if wanted and not wanted[key] then
+        j = value(j, 2)
+      else
+        j, v = field_value(j)
+      end
       if want_cst then
         local f = { key = key, value = v }
         f.parts = { sub(text, ks, ke - 1), sub(text, ke, vs - 1), v }
@@ -523,9 +554,11 @@ end
 
 ---The values of a JSON(C) table: { columns (keys in first-seen order), rows = { { [key]
 ---= value } }, schema (an object's members but rows, a tree) } (a missing key is nil, null is
----NULL). Raises CORRUPT.
+---NULL). Raises CORRUPT. What a stream reads again (storage/stream.lua) has ctx.checked (it is
+---UTF-8) and ctx.wanted (the columns to give: { [key] = true or "integer" }; others may be left
+---out); ctx.integers: short integers are given as numbers, not through ctx.number.
 ---@param text string
----@param ctx { file: string?, number: function?, nested: function? }?
+---@param ctx table? { file, number, nested, checked, wanted, integers }
 ---@return table
 function M.decode(text, ctx)
   return scan(text, ctx, false)

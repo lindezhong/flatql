@@ -15,19 +15,19 @@ takes about twice as long:
 | | 1k rows | 10k rows | 100k rows |
 |---|---|---|---|
 | file size (json / csv / yaml) | 93 / 37 / 80 KB | 0.96 / 0.39 / 0.83 MB | 9.9 / 4.2 / 8.5 MB |
-| open and first query: json | 7 ms | 74 ms | 1.1 s |
-| open and first query: csv | 4 ms | 26 ms | 0.4-0.5 s |
-| open and first query: yaml | 6 ms | 50 ms | 0.65 s |
-| a query over every row, after that | 0.05 ms | 0.3-0.9 ms | 20-30 ms |
+| open and first query: json | 5 ms | 40 ms | 0.6 s |
+| open and first query: csv | 3 ms | 22 ms | 0.35 s |
+| open and first query: yaml | 4 ms | 36 ms | 0.6 s |
+| a query over every row, after that | 0.1 ms | 0.6 ms | 5 ms; json 240 ms and yaml 340 ms, [read again](#large-files-stream_size) |
 | a lookup by primary key | 20 µs | 20 µs | 20 µs |
-| UPDATE of one row and its commit: json | 2.2 ms | 31-39 ms | 0.35 s |
-| the same: csv | 1.8 ms | 22 ms | 0.27 s |
-| the same: yaml | 2.7 ms | 42 ms | 0.5 s |
-| memory the open table keeps | 0.4 MB | 5 MB | 30 MB |
+| UPDATE of one row and its commit: json | 2 ms | 32 ms | 0.25 s |
+| the same: csv | 1.8 ms | 13-22 ms | 0.2 s |
+| the same: yaml | 3 ms | 40 ms | 0.4 s |
+| memory the open table keeps | 0.4-0.6 MB | 5 MB | csv 29 MB; json and yaml none until a lookup by index or a write |
 
 - **Opening** reads and decodes the file. YAML is fastest with a field a line and its values
-  plain or quoted: a record with a nested block, a `|` text or in `{...}` takes about six
-  times as long as such a one, a CSV record with a doubled quote four times. A table only
+  plain or quoted: a record with a nested block, a `|` text or in `{...}` takes ten to
+  seventeen times as long as such a one, a CSV record with a doubled quote four times. A table only
   read is decoded to its values;
   the first write to it parses it again with the concrete syntax tree that keeps its
   layout (about twice the time of a read and several times the memory, for as long as
@@ -221,10 +221,10 @@ through its wrapper (a subquery that reads it for each row of a query, each time
 
 | | |
 |---|---|
-| `SELECT count(*)` through file_fdw, each time | 51 ms (111 ms) |
-| the same file as a table of the database: opened and counted / counted again | 48 ms (92 ms) / 3.3 ms (7.3 ms) |
+| `SELECT count(*)` through file_fdw, each time | 15 ms (50 ms) |
+| the same file as a table of the database: opened and counted / counted again | 7 ms (28 ms) / 0.1 ms (3 ms) |
 
-- A file_fdw scan costs what opening the file as a table does, at every statement: the
+- A file_fdw scan costs about twice what opening the file as a table does, at every statement: the
   file decoded, every value converted. `WHERE` narrows nothing it reads (file_fdw takes
   no quals). Copy a file read often into a table (`CREATE TABLE t AS SELECT * FROM ft`),
   or make it a table of the database.
@@ -271,8 +271,8 @@ attached one) has its own.
   holds keeps it all until it ends; the cache is brought back under its size then.
 - A table [read as a stream](#large-files-stream_size) is not kept and weighs nothing.
 - **What it costs**: a table read again costs its open (above). Ten 1k-row json tables
-  counted in turn take 2 ms with every table held and 95 ms with a `cache_size` of three
-  of them (`make bench TAGS=cache`; Lua 5.4: 3 ms and 150 ms).
+  counted in turn take 1 ms with every table held and 37 ms with a `cache_size` of three
+  of them (`make bench TAGS=cache`; Lua 5.4: 4 ms and 134 ms).
 
 ## Large files: `stream_size`
 
@@ -288,10 +288,15 @@ the query runs on a handle.
 
 | | streamed | `stream_size = 0` |
 |---|---|---|
-| csv: the three joined, a `sum` for each of 1000 groups | 143 MB, 9.5 s / 6.7 s | 1075 MB, 9.7 s / 0.9 s |
-| json | 130 MB, 20 s / 12 s | 1395 MB, 16 s / 1.6 s |
-| yaml | 132 MB, 13 s / 7.7 s | 1119 MB, 9.0 s / 1.0 s |
-| csv, json, yaml: `count(*)` of one table | 43, 23, 24 MB; 2.1, 6.6, 4.3 s / 0.9, 3.1, 2.1 s | |
+| csv: the three joined, a `sum` for each of 1000 groups | 138 MB, 4.5 s / 1.9 s | 1100 MB, 5.5 s / 0.9 s |
+| json | 127 MB, 7.0 s / 3.4 s | 1174 MB, 6.6 s / 2.2 s |
+| yaml | 127 MB, 3.7 s / 2.0 s | 1103 MB, 3.5 s / 0.8 s |
+| csv, json, yaml: `count(*)` of one table | 44, 22, 22 MB; 1.2, 2.1, 1.1 s / 0.2, 0.8, 0.3 s | |
+
+On Lua 5.4 the three joins take 228 to 267 MB and 16, 31 and 22 s, then 10, 17 and 13 s (in memory,
+csv: 1097 MB, 16 s, then 5.8 s). Keys far apart (up to 2^50, where these are 1 to a million) make a
+join's hash larger: 201 MB in csv on LuaJIT. SQLite joins the same rows, from a database of its own
+of 50 MB, in 22 MB and 1.2 s.
 
 - **The first time** a handle reads the file it is read twice: once to find the types of an
   undeclared table's columns and to check every value and key, as opening a small table does. While

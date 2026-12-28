@@ -19,7 +19,7 @@ local storage = require("flatql.storage")
 
 local NULL = T.NULL
 
-local find, sub, match = string.find, string.sub, string.match
+local byte, find, sub, match = string.byte, string.find, string.sub, string.match
 
 ---The bytes read at a time (a field, for the tests).
 M.BLOCK = 256 * 1024
@@ -35,8 +35,14 @@ local FORMS = {}
 
 -- A line break outside quotes: after an even number of them.
 local function csv_cut(text)
-  local at = match(text, ".*()\n")
-  while at do
+  local at = #text
+  while at > 0 and byte(text, at) ~= 10 do
+    at = at - 1
+  end
+  if at > 0 and not find(text, '"', 1, true) then
+    return at
+  end
+  while at and at > 0 do
     local _, quotes = sub(text, 1, at):gsub('"', "")
     if quotes % 2 == 0 then
       return at
@@ -145,7 +151,6 @@ function M.open(o)
     at_open = o.stamp(),
     fmt = o.fmt,
     opts = o.opts,
-    ctx = storage.decoding(o.fmt, o.opts),
   }, Stream)
   local ok, res = pcall(T.in_utc, self.survey, self, o.indexes)
   if ok then
@@ -183,9 +188,12 @@ function Stream:text()
   return self:read(0)
 end
 
--- The decoded blocks: an iterator of what decode gives of each.
-function Stream:blocks()
+-- The decoded blocks: an iterator of what decode gives of each. wanted: the columns to give, of a
+-- file that was read once (codec/json.lua decode).
+function Stream:blocks(wanted)
   local at, rest, form, first, done = 0, "", self.form, true, false
+  local ctx = storage.decoding(self.fmt, self.opts)
+  ctx.checked, ctx.wanted = wanted ~= nil, wanted
   return function()
     if done then
       return nil
@@ -223,7 +231,7 @@ function Stream:blocks()
       text, rest = text .. form.close, sub(rest, cut + 1)
     end
     first = false
-    local t = self.fmt.decode(text, self.ctx)
+    local t = self.fmt.decode(text, ctx)
     if not done and form.extra then
       local last = table.remove(t.rows)
       if not last or next(last) ~= nil then
@@ -357,10 +365,12 @@ end
 ---@param used table<integer, boolean>
 ---@return fun(): table?
 function Stream:rows(used)
-  local cids = {}
-  for cid = 1, #self.def.columns do
+  local cids, wanted = {}, {}
+  for cid, col in ipairs(self.def.columns) do
     if used[cid] then
       cids[#cids + 1] = cid
+      local plain = col.affinity == "INTEGER" and not (col.xtype and col.xtype.input)
+      wanted[col.name] = plain and "integer" or true
     end
   end
   local function changed()
@@ -369,7 +379,7 @@ function Stream:rows(used)
   local convert = storage.converter(self.def, self.fmt, self.opts, function()
     return changed
   end, cids)
-  local nextof, rows, r = self:blocks(), {}, 0 ---@type any, table[]?, integer
+  local nextof, rows, r = self:blocks(wanted), {}, 0 ---@type any, table[]?, integer
   local function block()
     local t = nextof()
     local list = t and t.rows

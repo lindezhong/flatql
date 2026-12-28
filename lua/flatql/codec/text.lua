@@ -6,6 +6,8 @@ local M = {}
 local E = require("flatql.error")
 local U8 = require("flatql.utf8util")
 
+local byte = string.byte
+
 ---Line and column (1-based, in bytes) of a byte position.
 ---@param text string
 ---@param pos integer
@@ -44,6 +46,37 @@ function M.check(text, file)
   if not ok then
     ---@cast at integer
     M.fail(text, file, at, "not UTF-8 (maybe GBK or Latin-1): convert the file to UTF-8")
+  end
+end
+
+---A whole number of up to 15 digits at i, that starts with no 0 but its own: its value and the
+---index after it; nil for anything else (a sign too). By bytes, without a string for it: LuaJIT
+---compiles this, and no pattern.
+---@param text string
+---@param i integer
+---@return number? value, integer after
+function M.digits(text, i)
+  local c = byte(text, i)
+  if not c or c < 48 or c > 57 then
+    return nil, i
+  end
+  local v, j = c - 48, i + 1
+  if c == 48 then
+    c = byte(text, j)
+    if c and c >= 48 and c <= 57 then
+      return nil, i
+    end
+    return v, j
+  end
+  local stop = i + 15
+  while true do
+    c = byte(text, j)
+    if not c or c < 48 or c > 57 then
+      return v, j
+    elseif j == stop then
+      return nil, i
+    end
+    v, j = v * 10 + (c - 48), j + 1
   end
 end
 

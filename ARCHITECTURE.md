@@ -1038,6 +1038,11 @@ not loaded for a query that only scans it (`storage/stream.lua`):
   value, the `UNIQUE` keys, the number of rows (join orders are so the same as in memory). Anything
   wrong or unusual there and the table is loaded, which raises what there is to raise, with its
   place. So a stream never has to stop half way for what the file says.
+- What was read once is not checked again: `ctx.checked` (UTF-8) and `ctx.wanted` (the columns used,
+  `"integer"` for an INTEGER one) let a codec pass over the rest. `ctx.integers`, for every read of
+  storage's, takes short integers from the bytes (`txt.digits`) and not through a string.
+- The arrays and the hash of a streamed table are let go at the statement's end by a function in
+  `session.hashed`, for LuaJIT's compiled code keeps the closures that use them.
 - `stream.shape` has the table's indexes, compiled and not filled: `access_of` and `join.lua`
   `indexes` ask them whether an index would answer; then the table is loaded. A scope's second scan
   in one statement loads it too.

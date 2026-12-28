@@ -296,6 +296,28 @@ describe("a large file read as a stream", function()
     end
     assert.is_true(held(0) > 2000)
     assert.is_true(held(1) < 500)
+    -- A join's arrays and hash go with the statement, also from LuaJIT's compiled code (in a
+    -- process of its own, where nothing else is compiled).
+    local child = helpers.spawn(([[
+      local db = assert(require("flatql").open(%q, { stream_size = 1 }))
+      local function live()
+        collectgarbage()
+        collectgarbage()
+        return collectgarbage("count")
+      end
+      local function run(sql)
+        for row in db:rows(sql) do
+          assert(row[1] == 30000)
+        end
+      end
+      run("SELECT count(v) FROM t")
+      local before = live()
+      run("SELECT count(b.v) FROM t a JOIN t b ON b.id = a.id")
+      print(math.floor(live() - before))
+    ]]):format(dir))
+    local kept = child.line()
+    child.close()
+    assert.is_true((tonumber(kept) or 1e9) < 250)
   end)
 
   -- A file system whose open files tell of each read: hook(n), n the reads so far.

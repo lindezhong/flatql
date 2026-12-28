@@ -269,7 +269,7 @@ end
 
 -- The rows of a streamed table that is looked up, while the query runs: the columns it uses, an
 -- array of each (a table a row takes many times the memory). at(i) is row i, in one table that
--- the next call writes over.
+-- the next call writes over; release() lets the arrays go (LuaJIT's compiled code keeps at).
 local function held(rows, pre, used)
   local cids, cols, n = {}, {}, 0
   for cid in pairs(used) do
@@ -290,6 +290,9 @@ local function held(rows, pre, used)
         row[cids[i]] = cols[i][ri]
       end
       return row
+    end,
+    function()
+      cols = {}
     end
 end
 
@@ -852,7 +855,16 @@ function M.plan(cx, where, using)
           local streamed
           rrows, streamed = table_rows(p, j)
           if streamed then
-            nrows, row_at = held(rrows --[[@as function]], st.pre, sc.columns)
+            local release
+            nrows, row_at, release = held(rrows --[[@as function]], st.pre, sc.columns)
+            session.hashed = session.hashed or {}
+            session.hashed[{
+              release = function()
+                release()
+                buckets = nil
+              end,
+            }] =
+              true
           else
             nrows = #rrows
           end

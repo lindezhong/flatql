@@ -13,6 +13,7 @@ local M = {}
 local T = require("flatql.types")
 local U8 = require("flatql.utf8util")
 local txt = require("flatql.codec.text")
+local digits = txt.digits
 local cst = require("flatql.codec.cst")
 
 local sub, find, byte = string.sub, string.find, string.byte
@@ -1037,7 +1038,13 @@ end
 -- The value of a field that is at from .. last of the text, c its first byte; nil when it goes on
 -- below or is an error. odd: reads one that is not simple (an escape, a flow collection, a comment
 -- after it); number: ctx.number.
-local function quick_value(text, from, last, c, odd, number)
+local function quick_value(text, from, last, c, odd, number, integers)
+  if integers and (c == 45 or c >= 48 and c <= 57) then
+    local v, after = digits(text, c == 45 and from + 1 or from)
+    if v and after == last + 1 and (c ~= 45 or v > 0) then
+      return c == 45 and -v or v
+    end
+  end
   local raw = sub(text, from, last)
   if c == 34 and find(raw, '^"[^"\\]*"$') or c == 39 and find(raw, "^'[^']*'$") then
     return sub(raw, 2, -2)
@@ -1109,13 +1116,38 @@ local function quick_items(text, i, ctx, mapping)
   end
   local item, inner = dash .. "-" .. gap, dash .. " " .. gap
   local number, odd = ctx and ctx.number, scan("", ctx, false, true)
+  local integers, wanted = ctx and ctx.integers, ctx and ctx.wanted
+  -- The lines' starts up to the colon, of the record before: { prefix, key, #, bytes... }, by the
+  -- number of the line in its record, tried before the pattern.
+  local starts, line = {}, 0
   local rows, columns, seen = {}, {}, {}
   local row, start -- the record, and where it starts
   -- How many records scan reads at a time: twice as many while none between is read here.
   local batch = 1
   local n, stop = #text, i
   while i <= n do
-    local _, e, prefix, key = find(text, "^([ %-]*)([%w_\128-\255][%w_%-\128-\255]*):", i)
+    local c1 = byte(text, i + #dash)
+    line = c1 == 45 and 1 or line + 1
+    local e, prefix, key, _
+    local known = starts[line]
+    if known then
+      local len = known[3]
+      for k = 1, len do
+        if byte(text, i + k - 1) ~= known[k + 3] then
+          len = 0
+          break
+        end
+      end
+      if len > 0 then
+        e, prefix, key = i + len - 1, known[1], known[2]
+      end
+    end
+    if not e then
+      _, e, prefix, key = find(text, "^([ %-]*)([%w_\128-\255][%w_%-\128-\255]*):", i)
+      if e and e - i < 64 then
+        starts[line] = { prefix, key, e - i + 1, byte(text, i, e) }
+      end
+    end
     local nl = find(text, "\n", i, true) or n + 1
     local value
     if prefix == item then
@@ -1134,8 +1166,10 @@ local function quick_items(text, i, ctx, mapping)
       end
       if from > last then
         value = NULL -- (a nested block's first line does not fit)
+      elseif spaced and wanted and not wanted[key] and not SPECIAL[c] then
+        value = NULL
       elseif spaced then
-        value = quick_value(text, from, last, c, odd, number)
+        value = quick_value(text, from, last, c, odd, number, integers)
       end
     end
     if value ~= nil then
@@ -1190,7 +1224,9 @@ local function quick_items(text, i, ctx, mapping)
 end
 
 local function quick(text, ctx)
-  txt.check(text, ctx and ctx.file)
+  if not (ctx and ctx.checked) then
+    txt.check(text, ctx and ctx.file)
+  end
   -- The first line that is not blank or a comment.
   local i = sub(text, 1, 3) == "\239\187\191" and 4 or 1
   while blank(text, i) do

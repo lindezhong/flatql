@@ -23,6 +23,7 @@ local function lower(s)
 end
 
 local NULL = T.NULL
+local short_int = txt.digits
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack") -- 5.1 / 5.2+
 local MAXINT = T.MAXINT
 
@@ -214,6 +215,11 @@ local function infer_text()
   local ints, reals, bools, others = false, false, false, false
   return function(v)
     if v ~= NULL and not others then
+      local short, after = short_int(v, 1) -- (most integers: "0", "12", not "007")
+      if short and after == #v + 1 then
+        ints = true
+        return
+      end
       local n = tonumber(v)
       if v:find("^%-?%d+$") and n and math.abs(n) <= MAXINT and T.format_integer(n) == v then
         ints = true
@@ -327,12 +333,23 @@ function M.converter(def, fmt, opts, where, cids)
       cids[cid] = cid
     end
   end
+  local as_is = {}
+  for _, cid in ipairs(cids) do
+    local col = columns[cid]
+    if not (col.xtype and col.xtype.input) then
+      as_is[cid] = col.affinity == "INTEGER" and "number" or col.affinity == "TEXT" and "string"
+    end
+  end
   return function(raw, r)
     local row = {}
     for n = 1, #cids do
       local cid = cids[n]
       local col = columns[cid]
       local v = raw[col.name]
+      if texts and as_is[cid] == "number" and type(v) == "string" then
+        local short, after = short_int(v, 1)
+        v = short and after == #v + 1 and short or v
+      end
       if v == nil then
         v = NULL -- a missing key (design 7.6): the DEFAULT, which may be false
         if opts.default then
@@ -342,6 +359,8 @@ function M.converter(def, fmt, opts, where, cids)
         -- STORED: what the file has, computed again by opts.fill (the expression wins).
         local listed = STRUCTURED[col.affinity] or col.affinity == "XML"
         v = v ~= NULL and (listed and T.store(v, col, true) or T.coerce(v, col.affinity)) or NULL
+      elseif as_is[cid] == type(v) then
+        local _ = v -- (what most values are: a number of an INTEGER column, a text of a TEXT one)
       elseif v ~= NULL then
         local aff = col.affinity
         local c
@@ -470,6 +489,7 @@ function M.decoding(fmt, opts)
     file = opts.file,
     options = M.options(fmt, opts.options, true),
     number = number,
+    integers = true,
     nested = function(raw, _, tree)
       if tree then -- YAML: a tree; its text as JSON
         return T.json(jsonvalue.encode(tree, true), tree)
