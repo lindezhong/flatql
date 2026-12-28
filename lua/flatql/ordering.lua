@@ -216,7 +216,7 @@ function M.key(v)
     return "\255o" .. lower(v.ty.path[1].key) .. "\0" .. T.tuple_key({ mapped(o, v) }, 1)
   end
   local n = o.cache[v]
-  for i = n and 0 or 1, n and 0 or #o.seen do
+  for i = 1, n and 0 or #o.seen do
     if related(o, o.seen[i], v) == 0 then
       n = i
       break
