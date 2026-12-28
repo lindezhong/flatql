@@ -198,7 +198,15 @@ local function into(session, s, param)
   if fs.exists(v) then
     E.raise("ERROR", "output file already exists")
   end
-  local single = d.unit.table and sc == "main"
+  local info = d.dirs and d.dirs[sc]
+  local source = info and info.book
+  local ext = lower(v:match("%.([%w]+)$") or "")
+  local fmt = ext ~= "" and dbs.realm:format(ext) or nil
+  local sheets = fmt ~= nil and fmt.container == true -- the copy is a workbook
+  if source and source.ext ~= ext then
+    E.raise("ERROR", "VACUUM INTO copies a workbook to a .%s file, not to %s", source.ext, v)
+  end
+  local single = sheets or d.unit.table and sc == "main"
   local writes, root = {}, nil
   local dir, base = v:match("^(.*)[/\\]([^/\\]+)$")
   -- Its metadata: a file's in the sidecar .<file>.flatql/ beside it, a directory's in it.
@@ -206,16 +214,28 @@ local function into(session, s, param)
   if not single then
     root, meta = v, v .. "/.flatql"
   end
+  local tables = {}
   for _, n in ipairs(names_of(dbs, schema)) do
     local _, def, st = dbs:find(schema, n)
-    if not def.view then
+    if sheets and not def.view and not def.foreign then
+      tables[#tables + 1] = { sc = sc, def = def, st = st }
+    elseif not def.view and not sheets then
       local text, name = canonical(d, sc, def, st, not root and (base or v) or nil)
       writes[#writes + 1] = { path = root and (root .. "/" .. name) or v, text = text }
     end
   end
+  if sheets then
+    local text = d:workbook_copy(sc, base or v, ext, tables)
+    writes[1] = { path = v, text = text }
+  end
   local jsonfmt = assert(dbs.realm:format("json"))
   local metas = {}
   for t, rows in pairs(metadata_rows(d, sc)) do
+    for _, r in ipairs(sheets and not source and t == "tables" and rows or {}) do
+      if r[4] ~= NULL then
+        r[4], r[5] = ext, NULL -- (another format's options are not this one's)
+      end
+    end
     if #rows > 0 then
       local e = storage.empty(jsonfmt, assert(catalog.system_def(t)), {})
       e.rows = rows

@@ -1742,9 +1742,9 @@ end
 -- What a store holds, estimated from its file's bytes: the text itself, the values (rows),
 -- and, once a write needed it, the CST. The multipliers are measured (doc/performance-and-
 -- limits.md: 10k-row files, the largest of Lua 5.1, 5.4 and LuaJIT, rounded up); a format
--- not listed takes the default.
-local VALUES = { json = 5, jsonc = 5, csv = 12, yaml = 7, yml = 7 }
-local CST = { json = 55, jsonc = 55, csv = 135, yaml = 75, yml = 75 }
+-- not listed takes the default. A sheet's are of its part's text, not of the workbook's bytes.
+local VALUES = { json = 5, jsonc = 5, csv = 12, yaml = 7, yml = 7, xlsx = 4, xlsm = 4 }
+local CST = { json = 55, jsonc = 55, csv = 135, yaml = 75, yml = 75, xlsx = 24, xlsm = 24 }
 local VALUES_DEFAULT, CST_DEFAULT = 12, 100
 M.CACHE_MULTIPLIERS = { values = VALUES, cst = CST }
 
@@ -1757,8 +1757,11 @@ local function cache_bytes(st)
   if n == 0 then
     return 0
   end
+  if st.book then -- (its text is the sheet's part, and is not kept)
+    n = workbook.sheet_bytes(st)
+  end
   local fmt = st.fmt and st.fmt.name or st.ext or ""
-  local m = 1 + (VALUES[fmt] or VALUES_DEFAULT)
+  local m = (st.book and 0 or 1) + (VALUES[fmt] or VALUES_DEFAULT)
   if st.doc and not st.lazy then
     m = m + (CST[fmt] or CST_DEFAULT)
   end
@@ -2029,6 +2032,31 @@ function Dbs:new_sheet(schema, name)
   end
   local info = self.dirs[sc]
   return info and info.book and workbook.add(workbook.entry(self, info, stamp), name) or nil
+end
+
+---A database as a workbook's bytes, for a copy (workbook.copy).
+---@param sc string
+---@param file string
+---@param ext string
+---@param tables table[]
+---@return string
+function Dbs:workbook_copy(sc, file, ext, tables)
+  return workbook.copy(self, self.dirs and self.dirs[sc], file, ext, tables, stamp)
+end
+
+---The format a table copied into a database has there: a workbook's is its own, and no other
+---place has a workbook's.
+---@param sc string
+---@param ext string?
+---@return string? ext, boolean other than the one given
+function Dbs:format_there(sc, ext)
+  local info = self.dirs and self.dirs[sc]
+  if info and info.book then
+    return info.book.ext, ext ~= info.book.ext
+  elseif ext and container(self, ext) then
+    return nil, true
+  end
+  return ext, false
 end
 
 ---Whether a file of a table (Dbs:data_file) is a sheet with nothing in it.
@@ -3037,7 +3065,7 @@ end
 ---@param def table
 ---@param st table
 ---@param file string
----@return boolean changed, string? text
+---@return boolean changed, string? text, table? notes a sheet's, of a workbook that is a copy
 function Dbs:describe(sc, def, st, file)
   local tree = storage.schema(st)
   if not tree then
@@ -3049,7 +3077,7 @@ function Dbs:describe(sc, def, st, file)
     if any and st.book then
       workbook.note(st.book, st.load_opts.sheet, notes)
     end
-    return false
+    return false, nil, any and notes or nil
   end
   local tableschema = require("flatql.tableschema")
   return storage.describe(st, tableschema.members(tree, def, comments, self.catalog, file))

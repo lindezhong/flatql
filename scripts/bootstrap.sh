@@ -339,8 +339,24 @@ xlsxcheck() {
   stamp xlsxcheck "$OPENXML_VERSION-$sum"
 }
 
-# Test data of the specs: JSONTestSuite's test_parsing/ in deps/test/JSONTestSuite/.
+# Test data of the specs: Apache POI's workbooks in deps/test/xlsx/.
+workbooks() {
+  names=$(sed -n 's/^POI_XLSX_SHA256_\([A-Za-z]*\)=.*/\1/p' "$ROOT/scripts/pins.sh")
+  sum=$(sed -n '/^POI_XLSX_/p' "$ROOT/scripts/pins.sh" | cksum | cut -d' ' -f1)
+  stamped poixlsx "$sum" && return 0
+  say "fetch Apache POI's workbooks"
+  mkdir -p "$DEPS/test/xlsx"
+  for name in $names; do
+    eval "hash=\$POI_XLSX_SHA256_$name"
+    file=$(fetch "$POI_XLSX_URL/$name.xlsx" "$hash")
+    cp "$file" "$DEPS/test/xlsx/$name.xlsx"
+  done
+  stamp poixlsx "$sum"
+}
+
+# JSONTestSuite's test_parsing/ in deps/test/JSONTestSuite/.
 testdata() {
+  workbooks
   stamped jsontestsuite "$JSONTESTSUITE_COMMIT" && return 0
   say "unpack JSONTestSuite $JSONTESTSUITE_COMMIT"
   src=$(builddir jsontestsuite)

@@ -32,6 +32,10 @@ takes about twice as long:
   the first write to it parses it again with the concrete syntax tree that keeps its
   layout (about twice the time of a read and several times the memory, for as long as
   the handle keeps the table).
+- **A workbook** (`.xlsx`) is unpacked and its XML read, in Lua: of 1k / 10k rows it opens in 29 /
+  250 ms (Lua 5.4: about 2.5 times as long), an `UPDATE` of one row and its commit take 14 / 125 ms,
+  a `DELETE` 25 / 290 ms, as every cell below moves. The first write to a table takes 0.8 s for
+  10k rows. A commit packs only the sheets that changed.
 - **Queries** after the first use what is in memory; each transaction checks first that
   the file did not change (a `stat`, or rereading it without the `ffi` and `lfs`
   backends).
@@ -266,7 +270,8 @@ attached one) has its own.
   never called): the text, plus the values at a multiple of it, plus the concrete syntax
   tree once a write made it. The multiples, measured on 10k-row files (the largest of Lua
   5.1, 5.4 and LuaJIT): json 5 and 55, csv 12 and 135, yaml 7 and 75; another format 12
-  and 100. `db:cache_stats()` gives the estimate (`bytes`), the tables held and how
+  and 100. A sheet of a workbook is weighed by its own XML, about seven times what it takes in the
+  file: 4 and 24. `db:cache_stats()` gives the estimate (`bytes`), the tables held and how
   many were let go.
 - **What goes** when the estimate is over: the least recently used tables first lose
   their syntax tree (parsed again from the text at their next write), then their rows

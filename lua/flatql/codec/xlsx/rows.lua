@@ -497,6 +497,51 @@ local function settle(doc)
   table.insert(doc.ops, { gone = gone })
 end
 
+---VACUUM: the blank rows between the table's go, as DELETE takes a row out; not one of an array
+---formula's, or with a value beside the sheet's Excel table.
+---@param doc table
+function M.tidy(doc)
+  settle(doc)
+  local arrays = {}
+  each_text(doc, function(text)
+    shift.arrays(text, arrays)
+    return text
+  end)
+  local gone, took = {}, {}
+  local before = doc.layout.row
+  for _, rec in ipairs(doc.records) do
+    local keep = {}
+    for _, a in ipairs(arrays) do
+      for r = math.max(a.first, before + 1), math.min(a.last, rec.r - 1) do
+        keep[r] = true
+      end
+    end
+    local out, from = {}, 1
+    for s, e, r in S.rows(rec.lead, 1, #rec.lead) do
+      local text = sub(rec.lead, s, e)
+      if find(text, "<[vfi][s%s>]") then
+        keep[r] = true
+      elseif not keep[r] then
+        out[#out + 1] = sub(rec.lead, from, s - 1)
+        took[#took + 1], from = text, e + 1
+      end
+    end
+    out[#out + 1] = sub(rec.lead, from)
+    rec.lead = table.concat(out)
+    for r = before + 1, rec.r - 1 do
+      if not keep[r] then
+        gone[#gone + 1] = r
+      end
+    end
+    before = rec.r
+  end
+  if gone[1] then
+    doc.gone, doc.took = gone, took
+    settle(doc)
+  end
+  doc.tidy = true -- (book.lua shares the texts of all cells)
+end
+
 -- The rows under those put in: they too.
 local function push(doc)
   local op = doc.push

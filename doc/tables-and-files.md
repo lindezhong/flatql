@@ -204,7 +204,8 @@ What a statement writes there:
   `#REF!`, as in Excel; an area keeps what is left of it.
 - An Excel table grows above its total row, whose cells and all below move down; an area over all
   the table's rows (`SUM(C3:C6)`) has the new ones too. It never loses its last row: without rows
-  it has a blank one.
+  it has a blank one. A new row has the values of the `INSERT` only: a column that Excel computes
+  by one formula in every row is empty there, until the formula is filled down.
 - A `DELETE` fails, and changes nothing, when a row has a value beside the sheet's Excel table, or
   is a part of an array formula's cells; so does `DROP COLUMN` for the column's cells above or
   below the table.
@@ -292,6 +293,12 @@ becomes
 ```
 
 A comment inside a nested value (an object in a field) goes with the value's old text.
+
+Of a [workbook](#excel) it changes less, as a sheet has looks to keep: the blank rows between a
+table's rows go, as if deleted (`VACUUM sales.orders`, or `VACUUM sales` for every sheet that is a
+table), and each text is in the file once, as Excel saves it, and not in every cell that has it, as
+flatql writes it. `VACUUM sales INTO 'copy.xlsx'` writes such a copy of the workbook, and `VACUUM
+INTO 'copy.xlsx'` one of any database: a sheet for each of its tables, whatever their format.
 An extension's format is written anew if it is `rewrite` (it is, at every commit), or if
 it is `cst` and gives a `vacuum` hook ([Extensions](extensions.md#file-formats));
 without one its files are left as they are, so that no comment is lost.

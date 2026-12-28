@@ -114,6 +114,18 @@ JSONTESTSUITE_COMMIT=1ef36fa01286573e846ac449e8683f8833c5b26a
 JSONTESTSUITE_URL=https://github.com/nst/JSONTestSuite/archive/1ef36fa01286573e846ac449e8683f8833c5b26a.tar.gz
 JSONTESTSUITE_SHA256=32ab2fb37cc26679dbd9164dbb7053bcef10134643d53cb0cef45de7680dcdcc
 
+# Workbooks real Excel saved (2007 to 365), from Apache POI's test data (deps/test/xlsx/), for the
+# specs and `make test-xlsx`.
+POI_XLSX_URL=https://raw.githubusercontent.com/apache/poi/REL_5_4_1/test-data/spreadsheet
+POI_XLSX_SHA256_DataValidationEvaluations=ea5706d9afc031a8c2afef880559483bad30ab2c18e2857aca5f3cfaa74decf4
+POI_XLSX_SHA256_ExcelTables=1e43011440eb39000d1751abaf9ded42d37b26f91b4f586a94bf91ce8ecbe9e5
+POI_XLSX_SHA256_SimpleWithComments=d7d337b3436e863487d26439a57ef749950c599862325d7bce7e830acf1df0ba
+POI_XLSX_SHA256_StructuredReferences=a746e336176f8157c50a0a3b017c4633b7b1d546bd1b8af0f8165a48d1bacc56
+POI_XLSX_SHA256_TablesWithDifferentHeaders=bf6ac00bcc85e46c38eec0e643727fc8d3e55b2cc7c8e37e5972fa9f1c1373be
+POI_XLSX_SHA256_WithChart=51f27aabf7417f5aaa0542857b6bb56a92d4afbabdc5c63f084c06f92b67429d
+POI_XLSX_SHA256_WithVariousData=1440a832bb810c09687d3498b841782964b0b697e9242428fed1072ab22d078a
+POI_XLSX_SHA256_tableStyle=494f76f9c9fa63f1980b7a250bbfcf6f8df7fb0b1cd5528307deef1b0b5b6cb8
+
 # Microsoft's Open XML SDK (NuGet), for `make deps-xlsx` only: scripts/xlsxcheck/, the validator
 # `make test-xlsx` runs on the workbooks flatql writes. Building it needs the .NET 10 SDK.
 OPENXML_VERSION=3.5.1

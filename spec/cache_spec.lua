@@ -106,6 +106,42 @@ describe("cache_size", function()
     helpers.rmdir(dir)
   end)
 
+  it("lets go of a workbook's sheets, and writes them after", function()
+    local dir = helpers.tmpdir()
+    local options = {
+      cache_size = 60,
+      mkdir = function(p)
+        helpers.mkdir(p)
+        return true
+      end,
+    }
+    local db = assert(flatql.open(dir, options))
+    assert(db:exec("CREATE DATABASE s USING xlsx"))
+    for t = 1, 4 do
+      assert(db:exec(("CREATE TABLE s.t%d (id INTEGER PRIMARY KEY, v TEXT)"):format(t)))
+      db:transaction(function()
+        for i = 1, 100 do
+          assert(db:exec(("INSERT INTO s.t%d VALUES (?, ?)"):format(t), { i, "v" .. i }))
+        end
+      end)
+    end
+    for t = 1, 4 do
+      assert(db:exec(("UPDATE s.t%d SET v = 'new' WHERE id = %d"):format(t, t)))
+      assert(db:exec(("DELETE FROM s.t%d WHERE id = 50"):format(t)))
+    end
+    local stats = db:cache_stats()
+    assert.is_true(stats.evicted > 0)
+    assert.is_true(stats.bytes <= 60 * 1024)
+    db:close()
+    db = assert(flatql.open(dir))
+    for t = 1, 4 do
+      assert.are.equal(99, one(db, "SELECT count(*) FROM s.t" .. t))
+      assert.are.equal(t, one(db, "SELECT id FROM s.t" .. t .. " WHERE v = 'new'"))
+    end
+    db:close()
+    helpers.rmdir(dir)
+  end)
+
   it("drops a table it let go: its file is still the table's", function()
     local dir = helpers.tmpdir()
     local db = assert(flatql.open(dir, { cache_size = 1 }))

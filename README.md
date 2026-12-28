@@ -40,7 +40,7 @@ SQLite lacks) over text files.
 |---|---|
 | Databases as a directory (each table a file, each subdirectory a database), a single file, or `:memory:` | 1 |
 | JSON (with comments: JSONC), CSV (RFC 4180) and a YAML subset; lossless write-back of what SQL did not change | 1 |
-| Excel workbooks (`.xlsx`) as databases, a sheet a table, read, written, made and altered; [types and constraints in the notes](doc/schema-and-types.md#in-the-notes-of-an-excel-sheet) of the cells that name the columns, as SQL | next |
+| Excel workbooks (`.xlsx`) as databases, a sheet a table, read, written, made, altered and copied (`VACUUM INTO 'x.xlsx'`, `.save x.xlsx`); [types and constraints in the notes](doc/schema-and-types.md#in-the-notes-of-an-excel-sheet) of the cells that name the columns, as SQL | next |
 | `CREATE` / `DROP TABLE`, `INSERT` / `SELECT` / `UPDATE` / `DELETE`, `WHERE`, `ORDER BY`, `LIMIT`, `DISTINCT`, aggregates, `GROUP BY` / `HAVING` | 1 |
 | Types declared by `CREATE TABLE` and enforced as SQLite's STRICT tables, or inferred from the data; native `true` / `false` | 1 |
 | Atomic, journaled commits; optimistic concurrency between processes (REPEATABLE READ by default); read-only handles | 1 |

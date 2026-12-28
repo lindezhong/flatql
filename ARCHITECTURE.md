@@ -210,7 +210,7 @@ unless the [Status](#status) table says so.
 | Large files read as a stream (`stream_size`, design 14.7): storage/stream.lua; rows passed on one at a time | 0.14.0 | done |
 | Temporary files (`work_mem`, design 14.8): spill.lua for sorts, groups, `DISTINCT`, compounds and results; partjoin.lua, windowparts.lua and semijoin.lua for joins, windows and `IN (SELECT ...)` | 0.14.0 | done |
 | make slt: as at 0.13.0; 0.14.0 tagged | 0.14.0 | done |
-| Workbooks (`.xlsx`) as databases, a sheet a table: ZIP and DEFLATE, codec/xlsx/, workbook.lua; the schema in notes | next | in part: no `VACUUM` |
+| Workbooks (`.xlsx`) as databases, a sheet a table: ZIP and DEFLATE, codec/xlsx/, workbook.lua; the schema in notes | next | done |
 
 ## Overview
 
@@ -1063,6 +1063,10 @@ dropped one reaches taken out, `<sheets>` and what counts by its order. `shift.n
 names of sheets and of Excel tables' columns into every formula. Columns that move are operations
 as rows are (`doc.cops`), and `rows.retype` gives a column's cells their new type's format.
 
+`VACUUM` has another hook, `tidy`: the store's document is copied, its blank rows taken out as
+DELETE's are, and the commit puts every cell's text into the shared strings (`Book:share`). A copy
+(`workbook.copy`, VACUUM INTO) is made of the bytes on disk, or of new documents a sheet a table.
+
 A table that is only read needs no CST: `databases` loads it with `storage.load_fast`
 (the codec's `decode`, values only: a tenth of the memory, half the time) and marks the
 store `lazy`. The executor's first write to it (`writable`) calls `databases:materialize`:
@@ -1669,6 +1673,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   can name a cell, and `oracle.py` compares the two, cell by cell. These must be installed;
   without one the recipe says what it skips, and fails. `make test` needs none of them. `make
   test-xlsx FILE=x.xlsx` shows what they say of one file.
+- Workbooks that Excel itself saved, from Apache POI's test data (`make deps-test`), are read and
+  changed by `spec/xlsx_real_spec.lua` and by `make test-xlsx`.
 - SQLite's own results: `make golden` builds the SQLite release pinned in
   `scripts/pins.sh` into `deps/sqlite/` (from its canonical source: the amalgamation
   generated with `--update-limit`, so that `UPDATE` / `DELETE ... LIMIT` parse, compiled

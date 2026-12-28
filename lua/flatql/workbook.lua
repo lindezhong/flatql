@@ -297,6 +297,58 @@ function M.text(entry, stores)
   return entry.book:write(docs, noted, view)
 end
 
+---How long the text of a table's sheet is, as the workbook has it.
+---@param st table
+---@return integer
+function M.sheet_bytes(st)
+  local part = st.load_opts.sheet.part
+  local e = part and st.book.book.archive.by_name[part:lower()]
+  return e and e.size or 0
+end
+
+---A copy of a database as a workbook's bytes (VACUUM INTO): of a workbook its own, tidied; of
+---another database a new one, a sheet for each table.
+---@param dbs table
+---@param info table? the database's place
+---@param file string the copy's name
+---@param ext string
+---@param tables table[] { sc, def, st } each
+---@param stamp fun(fs: table, path: string): any
+---@return string
+function M.copy(dbs, info, file, ext, tables, stamp)
+  local rows = require("flatql.codec.xlsx.rows")
+  local entry = info and info.book and M.entry(dbs, info, stamp)
+  local docs, noted, view = {}, {}, {}
+  if entry and entry.source then
+    local b = book.open(entry.source, entry.file)
+    for _, sheet in ipairs(b.sheets) do
+      if b:check(sheet) then
+        docs[#docs + 1] = assert(rows.parse(b, sheet))
+        rows.tidy(docs[#docs])
+      end
+    end
+    return b:write(docs)
+  end
+  local b = book.new(ext, file)
+  local fmt = assert(dbs.realm:format(ext))
+  local storage = require("flatql.storage")
+  for _, t in ipairs(tables) do
+    pkg.check_name(t.def.name)
+    local sheet = book.sheet(t.def.name)
+    local st = storage.empty(fmt, t.def, { file = file, book = b, sheet = sheet })
+    st.rows, st.history = t.st and t.st.rows or {}, t.st and t.st.history
+    storage.sync(st)
+    st.doc.tidy = true
+    docs[#docs + 1], view[#view + 1] = st.doc, { name = t.def.name, sheet = sheet }
+    local _, _, notes = dbs:describe(t.sc, t.def, st, file)
+    noted[#noted + 1] = notes and { sheet = sheet, notes = notes } or nil
+  end
+  if not view[1] then
+    view[1] = { name = "Sheet1", sheet = book.sheet("Sheet1"), blank = true }
+  end
+  return b:write(docs, noted, view)
+end
+
 ---The bytes M.text gave are in the file: all its tables stand for it now.
 ---@param entry table
 ---@param text string

@@ -105,6 +105,14 @@ function M.database(db, target, name, note)
     if file then
       E.raise("ERROR", "the file %s already exists", file.file)
     end
+    local format, other = target.dbs:format_there(sc, r[4] ~= NULL and r[4] or nil)
+    if other then
+      r[4], r[5] = format or NULL, NULL
+    end
+    local undo = target.dbs:new_sheet(sc, r[2])
+    if undo then
+      target.journal:push(undo)
+    end
     if r[4] == NULL then -- (memory's: the format of the target's new tables)
       r[4] = (unit.table and target.dbs.dirs.main.single.ext or target.dbs.format):lower()
     end

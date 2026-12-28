@@ -84,6 +84,7 @@ return {
   end,
   alter = rows.alter,
   retype = rows.retype,
+  tidy = rows.tidy,
   serialize = rows.serialize,
   encode_value = rows.encode_value,
   new_field = rows.new_field,

@@ -51,6 +51,7 @@
 --                      the indexes (rolled back)
 --   json 10k: rename column / vacuum, yaml 10k: vacuum   ALTER TABLE RENAME COLUMN and
 --                      VACUUM of a file of 10k rows and their commit (every line written)
+--   xlsx 1k / 10k: open + count, update 1 row, delete 1 row   a workbook of one sheet
 --   semver 10k: ORDER BY, = / text 10k: ORDER BY   10k versions in :memory: in a column
 --                      of textkit's semver type (its compare, its input on the constant)
 --                      and the same in a TEXT column
@@ -233,6 +234,49 @@ for _, size in ipairs(SIZES) do
     end)
   end
 end
+
+describe("a workbook #xlsx", function()
+  for _, size in ipairs({ SIZES[1], SIZES[2] }) do
+    local n, label = size[1], size[2]
+    local path = ("deps/bench/work/items-%d.xlsx"):format(n)
+    local opts = { samples = 3, warmup = 1, min_time = 0 }
+    it("of " .. label .. " rows: opened, a row updated, one deleted", function()
+      assert(sh("rm -rf deps/bench/work/*items-" .. n .. ".xlsx* && mkdir -p deps/bench/work"))
+      local meta = "deps/bench/work/.items-" .. n .. ".xlsx.flatql"
+      assert(sh("rm -rf " .. meta .. " && mkdir -p " .. meta))
+      local db = assert(flatql.open(path))
+      assert(db:exec((DECL:format("xlsx"):gsub(" USING.*", ""))))
+      db:transaction(function()
+        for i = 1, n do
+          local id, name, price, qty, done, note = row(i)
+          price = flatql.real(assert(tonumber(price)))
+          assert(
+            db:exec(
+              "INSERT INTO items VALUES (?, ?, ?, ?, ?, ?)",
+              { id, name, price, qty, done, note }
+            )
+          )
+        end
+      end)
+      assert(db:exec("VACUUM"))
+      db:close()
+      measure("xlsx " .. label .. ": open + count", function()
+        db = assert(flatql.open(path, { readonly = true }))
+        assert(first(db, "SELECT count(*) FROM items") == n)
+      end, opts)
+      db = assert(flatql.open(path))
+      local k = 0
+      measure("xlsx " .. label .. ": update 1 row", function()
+        k = k + 1
+        assert(db:exec("UPDATE items SET qty = qty + 1 WHERE id = ?", { k }))
+      end, opts)
+      measure("xlsx " .. label .. ": delete 1 row", function()
+        k = k + 1
+        assert(db:exec("DELETE FROM items WHERE id = ?", { k }))
+      end, opts)
+    end)
+  end
+end)
 
 describe("a commit to two databases #json", function()
   it("updates a row in each", function()

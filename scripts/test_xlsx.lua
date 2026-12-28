@@ -215,6 +215,25 @@ local function scenario(name, source, statements, expect, seen)
   end
 end
 
+-- What real Excel saved, changed: valid as it was.
+for _, c in ipairs({
+  { "StructuredReferences", "Table", "Number", "7", "Name = 'Two'" },
+  { "ExcelTables", "ExcelTable", "Age", "30", nil },
+  { "TablesWithDifferentHeaders", "NoExplicitHeaders", "Column1", "9", nil },
+  { "SimpleWithComments", "Sheet1", "one", "'x'", "[1] = 2" },
+  { "WithChart", "Sheet1", "10", "5", "[1] = 2" },
+  { "WithVariousData", "Sheet1", "B1", "'x'", nil },
+  { "tableStyle", "Sheet1", "value", "5", "value > 1" },
+  { "DataValidationEvaluations", "Sheet1", "List Values", "'x'", nil },
+}) do
+  local list = { ("UPDATE [%s] SET [%s] = %s"):format(c[2], c[3], c[4]) }
+  list[2] = c[5] and ("DELETE FROM [%s] WHERE %s"):format(c[2], c[5]) or nil
+  list[#list + 1] = ("INSERT INTO [%s] ([%s]) VALUES (%s)"):format(c[2], c[3], c[4])
+  list[#list + 1] = "VACUUM"
+  list[#list + 1] = "CREATE TABLE added (a INTEGER PRIMARY KEY, b DATE)"
+  scenario("excel-" .. c[1], "deps/test/xlsx/" .. c[1] .. ".xlsx", list, {}, {})
+end
+
 scenario("write", "example/excel/db/shop.xlsx", {
   "INSERT INTO orders (id, product, day, quantity, paid) VALUES (5, 3, '2026-03-12', 1, false)",
   "UPDATE products SET price = 45, name = 'kettle <2 l> & lid' WHERE id = 3",

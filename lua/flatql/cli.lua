@@ -628,7 +628,12 @@ end
 -- A table of .save that has no declaration (inferred from its file): one of its columns as they
 -- are read, in its format, and its rows.
 local function save_table(target, def, st)
-  assert(target:exec(catalog.create_sql(declaration(def, "main", nil, st.fmt and st.fmt.name))))
+  local _, sc = target.dbs:unit_of(target:current())
+  local format, other = target.dbs:format_there(sc, st.fmt and st.fmt.name)
+  if other and format then
+    format = nil -- (a workbook's tables have its own)
+  end
+  assert(target:exec(catalog.create_sql(declaration(def, "main", nil, format))))
   insert_all(target, nil, def.name, def, st.rows)
 end
 
@@ -661,7 +666,9 @@ function DOT.save(S, args)
       local key = db.dbs:database(name)
       if name ~= "main" then
         local q = catalog.quote_name(name)
-        assert(target:exec("CREATE DATABASE IF NOT EXISTS " .. q .. "; USE " .. q))
+        local info = db.dbs.dirs and db.dbs.dirs[key]
+        local using = info and info.book and " USING " .. info.book.ext or ""
+        assert(target:exec("CREATE DATABASE IF NOT EXISTS " .. q .. using .. "; USE " .. q))
       end
       local list = query(S, "SELECT name FROM flatql.table_list WHERE schema = ?", { name })
       for _, r in ipairs(list) do

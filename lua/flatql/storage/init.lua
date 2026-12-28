@@ -1144,6 +1144,16 @@ function M.vacuumed(store, keep)
   if not fmt or fmt.level == "readonly" then
     return nil
   end
+  if fmt.tidy and store.doc then -- (a sheet keeps its looks)
+    local map = {}
+    for cid in ipairs(store.def.columns) do
+      map[cid] = cid
+    end
+    local copy = M.altered(store, store.def, map)
+    fmt.tidy(copy.doc)
+    copy.altered = true
+    return copy
+  end
   local new = {}
   for k, v in pairs(store) do
     new[k] = v

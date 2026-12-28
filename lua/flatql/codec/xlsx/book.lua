@@ -338,6 +338,65 @@ local function forget_order(self)
   end
 end
 
+---Every text of a cell once in the shared strings, in the order of their first cells, and none
+---there that no cell has: as Excel saves a workbook (VACUUM).
+function Book:share()
+  local part = shared(self, "sharedStrings")
+  local old = {}
+  for _, _, _, inner in X.elements(part and self:part(part) or "", "si") do
+    old[#old + 1] = inner
+  end
+  local list, at, count = {}, {}, 0
+  for _, sheet in ipairs(self.sheets) do
+    local text = sheet.part and self:part(sheet.part) or ""
+    local new = text:gsub("<c(%s[^>]*[^>/])>(.-)</c>", function(attrs, inner)
+      local t = X.attr(attrs, "t")
+      local si
+      if t == "s" then
+        si = old[(tonumber(inner:match("<v[^>]*>%s*(%d+)")) or -1) + 1]
+      elseif t == "inlineStr" then
+        si = inner:match("<is>(.*)</is>")
+      end
+      if not si then
+        return nil
+      end
+      if not at[si] then
+        list[#list + 1] = "<si>" .. si .. "</si>"
+        at[si] = #list - 1
+      end
+      count = count + 1
+      return ("<c%s><v>%d</v></c>"):format(
+        X.set_attr("<c" .. attrs .. ">", "t", "s"):sub(3, -2),
+        at[si]
+      )
+    end)
+    if new ~= text then
+      self:put(sheet.part, new)
+      sheet.moved = true
+    elseif sheet.part and self.changed[sheet.part] == nil then
+      self:forget(sheet.part)
+    end
+  end
+  if not part then
+    if not list[1] then
+      return
+    end
+    part = self:new_part(
+      "xl/sharedStrings%d.xml",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
+    )
+    self:relate(self.main, "sharedStrings", part)
+  end
+  self:put(
+    part,
+    X.HEAD
+      .. ('<sst xmlns="%s" count="%d" uniqueCount="%d">'):format(X.MAIN, count, #list)
+      .. table.concat(list)
+      .. "</sst>"
+  )
+  self.sst = nil
+end
+
 ---The notes of the header cells of a sheet's table: { [column's name] = text }.
 ---@param sheet table
 ---@param layout table
@@ -413,6 +472,12 @@ function Book:write(docs, noted, view)
     notes.write(self, n.sheet, cells)
     n.sheet.moved = true
   end
+  for _, doc in ipairs(docs) do
+    if doc.tidy then
+      self:share()
+      break
+    end
+  end
   if self.style and self.style.changed then
     self:put(self.style.part, self.style.text)
   end
@@ -432,7 +497,7 @@ function Book:written(bytes, docs)
     self.style.changed = nil
   end
   for _, doc in ipairs(docs) do
-    doc.added, doc.ops, doc.cops, doc.table_ops = nil, nil, nil, nil
+    doc.added, doc.ops, doc.cops, doc.table_ops, doc.tidy = nil, nil, nil, nil, nil
     doc.sheet.read = nil
     if doc.sheet.new then
       doc.sheet.new, doc.sheet.is_table = nil, true
