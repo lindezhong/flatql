@@ -754,10 +754,10 @@ function M.plan(cx, where, using)
           rrows = {}
         elseif not ix then
           rrows = table_rows(p, j)
-          -- The hash of the table's rows, kept while the statement runs and nothing writes
-          -- the table, when it depends on nothing else (no filter of its own, each key a
-          -- column): a recursive CTE's step, a correlated subquery, run the join again for
-          -- each row.
+          -- The hash of the table's rows, kept while the statement runs (executor M.run
+          -- drops it at the end: session.hashed) and nothing writes the table, when it
+          -- depends on nothing else (no filter of its own, each key a column): a recursive
+          -- CTE's step, a correlated subquery, run the join again for each row.
           local store, hc = sc.store, st.hash
           local cacheable = nkeys > 0 and st.bare_keys and #st.pre == 0
           if
@@ -792,6 +792,8 @@ function M.plan(cx, where, using)
                 buckets = buckets,
                 kinds = kinds,
               }
+              session.hashed = session.hashed or {}
+              session.hashed[st] = true
             end
           end
         end

@@ -6191,6 +6191,12 @@ function M.run(session, s, param, cache, into)
   local orderings = values.orderings
   local ok, res = pcall(run_statement, session, s, param, cache, into)
   values.orderings = orderings
+  if session.hashed then -- (the plan is kept, its joins' hashes are not: join.lua)
+    for st in pairs(session.hashed) do
+      st.hash = nil
+    end
+    session.hashed = nil
+  end
   if ok and (T.east ~= 0 or before ~= 0) then
     show(res)
   end
