@@ -190,6 +190,22 @@ for _, backend in ipairs(backends) do
       assert.are.same({ "1|q,r|NULL", "2|q,r|NULL" }, all(db, "SELECT * FROM c"))
     end)
 
+    it("reads a key records lack as a DEFAULT of false too", function()
+      for _, format in ipairs({ "json", "yaml", "csv" }) do
+        local db = assert(flatql.open(dir, opts))
+        assert(db:exec("CREATE TABLE b (id INTEGER) USING " .. format))
+        assert(db:exec("INSERT INTO b VALUES (1)"))
+        assert(db:exec("ALTER TABLE b ADD COLUMN no BOOLEAN NOT NULL DEFAULT false"))
+        assert(db:exec("INSERT INTO b (id) VALUES (2)"))
+        db:close()
+        db = assert(flatql.open(dir, opts))
+        assert.are.same({ "1|false", "2|false" }, all(db, "SELECT * FROM b WHERE NOT no"), format)
+        assert.are.same({ "ok" }, all(db, "PRAGMA integrity_check"))
+        assert(db:exec("DROP TABLE b"))
+        db:close()
+      end
+    end)
+
     it("writes a key records lack before their DEFAULT changes, and converts a type", function()
       write(p("j.json"), '[\n  {"id": 1},\n  {"id": 2, "s": "x"}\n]\n')
       write(p("y.yaml"), "- id: 1\n- id: 2\n  s: x\n")

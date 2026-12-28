@@ -26,8 +26,8 @@ and nothing else.
 - JSON as RFC 8259 defines it, plus `//` and `/* */` comments and trailing commas (JSONC),
   in `.json` and `.jsonc` alike. flatql never adds a comment or a trailing comma a file
   does not already use.
-- A key appears once in an object; a missing key reads as NULL, and stays missing when
-  the file is written back unless that row's value changes.
+- A key appears once in an object; a missing key reads as the column's `DEFAULT` (NULL without
+  one), and stays missing when the file is written back unless that row's value changes.
 - `null`, `true` / `false`, numbers and strings map to SQL values; a nested array or
   object is a JSON value (see [SQL](sql.md#where-flatql-differs-from-sqlite)), kept as
   written until SQL changes it.

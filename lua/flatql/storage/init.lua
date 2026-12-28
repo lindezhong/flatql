@@ -327,7 +327,10 @@ local function convert_rows(columns, raws, fmt, opts, where, schema)
     for cid, col in ipairs(def.columns) do
       local v = raw[col.name]
       if v == nil then
-        v = opts.default and opts.default(def, cid) or NULL -- a missing key (design 7.6)
+        v = NULL -- a missing key (design 7.6): the DEFAULT, which may be false
+        if opts.default then
+          v = opts.default(def, cid)
+        end
       elseif col.generated then
         -- STORED: what the file has, computed again by opts.fill (the expression wins).
         local listed = STRUCTURED[col.affinity] or col.affinity == "XML"
