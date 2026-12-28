@@ -325,6 +325,7 @@ build = {
     ["flatql.reference"] = "lua/flatql/reference.lua",
     ["flatql.rowpattern"] = "lua/flatql/rowpattern.lua",
     ["flatql.rowvalue"] = "lua/flatql/rowvalue.lua",
+    ["flatql.semijoin"] = "lua/flatql/semijoin.lua",
     ["flatql.sequence"] = "lua/flatql/sequence.lua",
     ["flatql.sort"] = "lua/flatql/sort.lua",
     ["flatql.spill"] = "lua/flatql/spill.lua",

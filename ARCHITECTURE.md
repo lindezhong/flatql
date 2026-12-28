@@ -1071,6 +1071,11 @@ the handle; 16 MB, 0: no limit) bounds the rows a statement keeps:
   are merged by them, so their order is that of the join in memory. A key that may equal one with
   another hash (text beside a date, `mixed`) is compared with every row. Without an `=`,
   partitioned (`PARTITION BY`) or from an index, nothing changes.
+- An `IN (SELECT ...)` that AND joins to a WHERE (`semijoin.lua`): `semi_terms` finds them,
+  `in_select` makes each a `semi`, whose `values` are a list, or parts on disk (`late`). A late
+  one says yes to each row; `semijoin.filter`, between FROM and the rest of the query, keeps the
+  rows the WHERE lets through, by the same hash, and looks them up part by part. A row whose WHERE
+  raised an error is kept with the rest, and the WHERE is computed again with the IN's answer.
 - A result is written only for who takes its rows one at a time: `db:rows`, `stmt:rows` and the
   command line pass `reading` to `executor.program` and may get the result's `more`, an iterator,
   instead of `rows`. The statement has ended by then; the file is closed after the last row, or
@@ -1726,6 +1731,7 @@ lua/flatql/
   spill.lua, partjoin.lua                     rows in temporary files (work_mem)
   window.lua          window functions: partitions, peers, frames (P3a)
   windowparts.lua     their rows in temporary files (work_mem; 0.14.0)
+  semijoin.lua        IN (SELECT ...) in temporary files (work_mem; 0.14.0)
   index.lua           a table's indexes in memory: keys, places, UNIQUE maps (P3b, P3c)
   index_types/        ordered/, hash/: the built-in index types (P3c)
   alter.lua           ALTER TABLE: catalog, SQL texts, data file (P3b)

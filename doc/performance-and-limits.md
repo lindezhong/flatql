@@ -334,7 +334,7 @@ and since 0.14.0:
 | `SELECT max(id) FROM l` | 477 MB | 42 MB |
 | `SELECT * FROM l ORDER BY qty LIMIT 10` | 727 MB | 41 MB |
 | `SELECT count(*) FROM (SELECT DISTINCT id FROM l)` | 858 MB | 73 MB |
-| `SELECT count(*) FROM l WHERE id IN (SELECT id FROM o)` | 1096 MB | 206 MB |
+| `SELECT count(*) FROM l WHERE id IN (SELECT id FROM o)` | 1096 MB | 44 MB |
 | `SELECT * FROM l` | 1086 MB | 62 MB |
 | `SELECT * FROM l ORDER BY qty` | 1080 MB | 57 MB |
 | `SELECT id, count(*) FROM l GROUP BY id` (a million groups) | 1346 MB | 94 MB |
@@ -343,11 +343,12 @@ and since 0.14.0:
   those of a `UNION ALL` in one; those an `ORDER BY` with a `LIMIT` leaves out.
 - **In a [temporary file](#temporary-files-work_mem) when they are many**: the rows an `ORDER BY`
   sorts, those of the groups, `DISTINCT` values, also an aggregate's, and `UNION`, `INTERSECT` and
-  `EXCEPT` rows that have no room, those of window functions, the rows of a large file that is
-  joined on an `=`, and the result that `db:rows`, `stmt:rows` and the command line give row by
-  row.
-- **Kept in memory until the statement ends**: the values of an `IN (SELECT ...)`, the rows of a
-  subquery that is joined, of a CTE named twice, and those a write or a cursor works on.
+  `EXCEPT` rows that have no room, those of window functions, the values of an `IN (SELECT ...)`,
+  the rows of a large file that is joined on an `=`, and the result that `db:rows`, `stmt:rows`
+  and the command line give row by row.
+- **Kept in memory until the statement ends**: the values of an `IN (SELECT ...)` but for
+  [some](#temporary-files-work_mem), the rows of a subquery that is joined, of a CTE named twice,
+  and those a write or a cursor works on.
 
 ## Temporary files: `work_mem`
 
@@ -370,6 +371,7 @@ and messages are the same with any value. A million rows of csv as above, on Lua
 | `row_number() OVER (ORDER BY id)`, each row | 610 MB, 4.4 s | 184 MB, 3.1 s | 65 MB, 3.2 s |
 | `sum(qty) OVER (PARTITION BY oid % 1000 ORDER BY id)` | 1053 MB, 8.2 s | 146 MB, 4.6 s | 66 MB, 4.0 s |
 | `avg(qty) OVER (ORDER BY id ROWS 5 PRECEDING)` | 1705 MB, 10.0 s | 311 MB, 6.8 s | 97 MB, 5.9 s |
+| `SELECT count(*) FROM l WHERE id IN (SELECT id FROM o)` | 209 MB, 5.2 s | 45 MB, 4.5 s | 44 MB, 4.4 s |
 | the join of three such tables [above](#large-files-stream_size) | 134 MB, 4.6 s | 97 MB, 8.7 s | 54 MB, 8.5 s |
 
 In json and yaml these take 43 to 91 MB with 16384, on Lua 5.4 55 to 92 MB (and 7 to 47 s). The
@@ -401,6 +403,13 @@ a machine with the memory, a larger `work_mem` is for such queries, or 0.
   room, the rows of both sides go to a file in parts, by a hash of the key; then one part at a
   time is joined, as in PostgreSQL, and the joined rows are put back in the order they have in
   memory. A `LIMIT` does not stop such a join early: it is made whole before its first row.
+- **`x IN (SELECT ...)`** keeps the values in memory while there is room. Then they, and the rows
+  for which the rest of the `WHERE` holds, go to a file in parts, as a join's, and the rows found
+  keep their order; a `LIMIT` does not stop it early. This is for a term that `AND` joins to the
+  others of a `WHERE`, with a bare column for `x`, in a query of one table, view or subquery that
+  is not correlated. The values stay in memory for `NOT IN`, an `IN` under `OR` or among the
+  columns, one in a query that joins, and those of `UPDATE` and `DELETE`. PostgreSQL makes a
+  semi-join of such an `IN` too, and keeps the others' values in memory.
 - **Where**: the first directory that can be written of `FLATQL_TMPDIR`, the system's own variable
   (`TMPDIR`; on Windows `TMP`, then `TEMP`) and the system's temporary directory (`/tmp`; on
   Windows what `GetTempPath` gives). The `lfs` and `stdlib` backends leave the choice to the C

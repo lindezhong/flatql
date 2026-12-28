@@ -3290,6 +3290,29 @@ end
 -- NULL when x is NULL or a row compared NULL, else 0; 0 without rows. Each column compares
 -- with the affinity of x and the column (exprINAffinity) and their collation; a single
 -- column is a hash set, built once while the rows do not change.
+-- The INs among the terms of a WHERE that AND joins: { list, of = { [node] = true } }, for
+-- in_select to put their semi-joins in list (semijoin.lua); nil without any.
+function M.semi_terms(where)
+  local of, any = {}, nil
+  local function look(e)
+    if e.kind == "binary" and lower(e.op) == "and" then
+      look(e.left)
+      look(e.right)
+    elseif e.kind == "inlist" and (e.select or e.table) and not e.negated then
+      of[e], any = true, true
+    end
+  end
+  look(where)
+  return any and { of = of, list = {} } or nil
+end
+
+-- The rows of FROM for which WHERE holds, when it has INs whose values may go to a file.
+function M.semi_rows(cx, where, width, each)
+  return require("flatql.semijoin").filter(cx.semis.list, where, width, function()
+    return spill.account(cx.session)
+  end, each)
+end
+
 function in_select(e, cx)
   local sel = e.select
     or {
@@ -3321,6 +3344,46 @@ function in_select(e, cx)
   -- (one column: its values are kept, not the rows)
   local one = n == 1
   local get = for_row(cx, rows_of(cx, one and M.first_column(plan) or plan))
+  local semi
+  if
+    cx.semis
+    and cx.semis.of[e]
+    and one
+    and lhs[1].column
+    and not plan.correlated
+    and plan.feed
+  then
+    semi = require("flatql.semijoin").new({
+      left = lfs[1],
+      apply = function(v)
+        return (apply(affs[1], v, NULL))
+      end,
+      key = keyfns[1],
+      same = function(a, b)
+        a, b = apply(affs[1], a, b)
+        return not (type(a) == "table" and T.unknown(a, b)) and compare(a, b, cmps[1]) == 0
+      end,
+      each = plan.feed,
+    })
+    table.insert(cx.semis.list, semi)
+    local all, session, list, at = get, cx.session, nil, nil
+    local values = {
+      release = function()
+        list, at = nil, nil
+        semi.release()
+      end,
+    }
+    -- (nothing here makes a closure: LuaJIT would not compile the query's loop)
+    get = function(row)
+      if not semi.on or cx.correlated then
+        return all(row)
+      elseif at ~= session.runs or not (list or semi.late) then
+        list, at = semi.values(spill.account(session)), session.runs
+        M.until_end(session, values)
+      end
+      return list
+    end
+  end
   local neg = e.negated
   local yes, no = neg and 0 or 1, neg and 1 or 0
   local last_rows, set, has_null, texts, dated, zones, holes
@@ -3336,7 +3399,9 @@ function in_select(e, cx)
         lv[i] = lfs[i](row)
       end
       local rows = get(row)
-      if #rows == 0 then
+      if not rows then -- (on disk: semijoin.lua finds the row's value later)
+        return semi.answer
+      elseif #rows == 0 then
         return no
       end
       if n == 1 then
@@ -7736,6 +7801,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   if joins then
     joined, describe_join = joins.plan(cx, swhere, using --[[@as table[][] ]])
   else
+    cx.semis = swhere and not s.grouping_sets and not s.cursor and M.semi_terms(swhere) or nil
     where = swhere and compile(swhere, cx)
     distinct.condition(swhere, cx, "WHERE")
   end
@@ -8146,6 +8212,16 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   local function feed(take, max)
     local give, finish = M.chain(session, output, take, max)
     local rows, from = source()
+    local holds = where
+    local semis = cx.semis --[[@as table?]]
+    if where and semis and semis.list[1] then
+      local r, f = rows, from
+      rows, from =
+        nil, M.semi_rows(cx, where.f, ncols, function(some)
+          each_row(r, f, some)
+        end)
+      holds = nil
+    end
     -- With window functions, the rows are kept (each a copy: its own window values) and
     -- given their result columns once window.compute has the values.
     -- (windowparts.lua has those that work_mem has no room for: late.)
@@ -8185,7 +8261,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     end
     if not is_agg then
       each_row(rows, from, function(row)
-        if not where or truth(where.f(row)) then
+        if not holds or truth(holds.f(row)) then
           return put(row)
         end
       end)
@@ -8317,7 +8393,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         local later -- the rows of groups that work_mem has no room for, behind their values
         local kept, room = 0, true
         each_row(rows, from, function(row)
-          if not where or truth(where.f(row)) then
+          if not holds or truth(holds.f(row)) then
             local gkey, gvals = "", nil ---@type string, any
             if set then
               -- A grouping set: its terms' values, NULL for the others.
