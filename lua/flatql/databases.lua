@@ -1636,6 +1636,12 @@ local function lookup(self, sc, name)
     self.gen = (self.gen or 0) + 1
     st = nil
   end
+  if st and st.new and def and st.def ~= def and not self.dirty[st] then
+    -- Nothing was written to it: made anew, for a CREATE TABLE after one that was undone may
+    -- have another WITH.
+    self.stores[key], st = nil, nil
+    self.gen = (self.gen or 0) + 1
+  end
   if st and def and st.def ~= def then
     with_indexes(self, st, def) -- the definition was derived again after a DDL
     self.gen = (self.gen or 0) + 1

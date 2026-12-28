@@ -176,6 +176,19 @@ for _, backend in ipairs(backends) do
       end
     end)
 
+    it("makes a table with its own options after one that was undone", function()
+      local db = assert(flatql.open(dir, opts))
+      assert(db:exec("BEGIN; CREATE TABLE t (a, b) USING csv; SELECT * FROM t; ROLLBACK"))
+      assert(db:exec("CREATE TABLE t (a, b) USING csv WITH (delimiter = ';')"))
+      assert(db:exec("INSERT INTO t VALUES (1, 2)"))
+      assert.are.equal("a;b\r\n1;2\r\n", read(p("t.csv")))
+      assert.are.same({ "1|2" }, all(assert(flatql.open(dir, opts)), "SELECT * FROM t"))
+      assert(db:exec("BEGIN; CREATE TABLE u (a) USING csv; SELECT * FROM u; ROLLBACK"))
+      assert(db:exec("CREATE TABLE u (a) USING yaml; INSERT INTO u VALUES (1)"))
+      assert.is_nil(read(p("u.csv")))
+      assert.is_truthy(read(p("u.yaml")))
+    end)
+
     it("drops a database and makes it again in one transaction", function()
       local db = assert(flatql.open(dir, opts))
       assert(db:exec("CREATE DATABASE s; CREATE TABLE s.t (a); INSERT INTO s.t VALUES ('old')"))
