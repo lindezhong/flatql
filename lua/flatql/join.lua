@@ -27,6 +27,8 @@ local planner = require("flatql.planner")
 local lower = require("flatql.catalog").lower
 
 local NULL, truth = T.NULL, T.truth
+local NAN = {} -- a hash's key for a NaN, which Lua takes for none
+local ONE = { 1 } -- as many candidates as a bucket that is a row's number
 local compile, apply = planner.compile, planner.apply_affinity
 local compare_affinity, collation = planner.compare_affinity, planner.collation
 local is_row = planner.is_row
@@ -681,6 +683,20 @@ function M.plan(cx, where, using)
           keyfns[i] = k.keyfn
         end
         local function key_of(row, side)
+          if nkeys == 1 then
+            -- One key is the hash's itself: a number, or a string that is there already.
+            local k = keys[1]
+            local v = (apply(k.aff, k[side](row), NULL))
+            if v == NULL or type(v) == "table" and T.equals_none(v) then
+              return nil
+            end
+            kbuf[1] = v
+            if keyfns[1] and type(v) == "string" then
+              v = keyfns[1](v)
+            end
+            local key = T.key(v)
+            return key == key and key or NAN
+          end
           for i = 1, nkeys do
             local k = keys[i]
             local v = (apply(k.aff, k[side](row), NULL))
@@ -775,12 +791,15 @@ function M.plan(cx, where, using)
               local k = key_of(r, "r")
               if k then
                 see(kinds)
+                -- (a row's number; a list of them from the second on)
                 local b = buckets[k]
                 if not b then
-                  b = {}
-                  buckets[k] = b
+                  buckets[k] = ri
+                elseif type(b) == "number" then
+                  buckets[k] = { b, ri }
+                else
+                  b[#b + 1] = ri
                 end
-                b[#b + 1] = ri
               end
             end
             if cacheable then
@@ -884,7 +903,10 @@ function M.plan(cx, where, using)
             else
               cands = all
             end
-            for _, ri in ipairs(cands or {}) do
+            local one = type(cands) == "number" and cands or nil
+            cands = one and ONE or cands or {}
+            for i = 1, #cands do
+              local ri = one or cands[i]
               if try(rrows[ri]) then
                 found = true
                 if met and rof then

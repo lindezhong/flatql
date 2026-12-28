@@ -68,17 +68,18 @@ Three tables of 10k rows in `:memory:` (the `#join` benchmarks), on LuaJIT:
 
 | | |
 |---|---|
-| a 3-table join on plain columns (a hash join each) | 60 ms |
-| the same on INTEGER PRIMARY KEYs (probing their index) | 30 ms |
-| a LEFT JOIN, 10k rows by 10k | 27 ms |
-| two 10k tables and one of 100 rows written last in FROM | 7 ms |
+| a 3-table join on plain columns (a hash join each) | 26 ms |
+| the same on INTEGER PRIMARY KEYs (probing their index) | 20 ms |
+| a LEFT JOIN, 10k rows by 10k | 6 ms |
+| two 10k tables and one of 100 rows written last in FROM | 1 ms |
 | 300 × 300 rows on `<` (a nested loop: 90,000 pairs) | 16 ms |
 | a correlated scalar subquery or EXISTS per row, through a PRIMARY KEY | 20 ms |
 | `IN (SELECT ...)` (a hash set), `UNION` of two tables | 20 ms |
 
 - A join of tables is a hash join on each `=` between them (an index probe instead when
   the column leads an index), filtering each table by its own terms first; other
-  conditions are checked on each pair.
+  conditions are checked on each pair. One `=` costs least: its value is the hash's key as
+  it is, where two or more are made into a text for each row.
 - Inner joins are ordered by the tables' numbers of rows when the query runs: the
   smallest first, then each next the smallest that an `=` ties to those joined. A FROM
   with an outer join keeps its order. Intermediate results have no size limit: a join
