@@ -342,9 +342,9 @@ and since 0.14.0:
 - **Passed on, not kept**: the rows of the only subquery, view, CTE or table function in a `FROM`;
   those of a `UNION ALL` in one; those an `ORDER BY` with a `LIMIT` leaves out.
 - **In a [temporary file](#temporary-files-work_mem) when they are many**: the rows an `ORDER BY`
-  sorts, those of the groups, `DISTINCT` values and `UNION`, `INTERSECT` and `EXCEPT` rows that
-  have no room, the rows of a large file that is joined on an `=`, and the result that `db:rows`,
-  `stmt:rows` and the command line give row by row.
+  sorts, those of the groups, `DISTINCT` values, also an aggregate's, and `UNION`, `INTERSECT` and
+  `EXCEPT` rows that have no room, the rows of a large file that is joined on an `=`, and the
+  result that `db:rows`, `stmt:rows` and the command line give row by row.
 - **Kept in memory until the statement ends**: the rows a window function takes, the values of an
   `IN (SELECT ...)`, the rows of a subquery that is joined, of a CTE named twice, and those a
   write or a cursor works on.
@@ -366,6 +366,7 @@ and messages are the same with any value. A million rows of csv as above, on Lua
 | `SELECT id, count(*) FROM l GROUP BY id` | 1397 MB, 5.7 s | 292 MB, 7.7 s | 94 MB, 7.6 s |
 | `SELECT count(*) FROM (SELECT DISTINCT id FROM l)` | 157 MB, 3.4 s | 163 MB, 3.2 s | 73 MB, 5.4 s |
 | `SELECT id FROM l UNION SELECT id + 1000000 FROM l` | 924 MB, 7.6 s | 317 MB, 9.3 s | 74 MB, 6.5 s |
+| `SELECT count(DISTINCT id) FROM l` | 157 MB, 2.7 s | 158 MB, 2.8 s | 70 MB, 6.1 s |
 | the join of three such tables [above](#large-files-stream_size) | 134 MB, 4.6 s | 97 MB, 8.7 s | 54 MB, 8.5 s |
 
 In json and yaml these take 43 to 91 MB with 16384, on Lua 5.4 60 to 80 MB (and 7 to 47 s). The
@@ -376,7 +377,12 @@ a machine with the memory, a larger `work_mem` is for such queries, or 0.
 - **`GROUP BY`** makes groups in memory while there is room. Then these go on, and the rows of
   other groups are sorted by the `GROUP BY` terms, in the file, so that one more group at a time
   is made of them. A query of a few thousand groups writes nothing. What one group collects
-  (`count(DISTINCT x)`, `string_agg`, `array_agg`) stays in memory.
+  (`string_agg`, `array_agg`, `median`) stays in memory.
+- **`count(DISTINCT x)`** and the other aggregates with `DISTINCT` keep the values seen while
+  there is room; then new ones are sorted by group and value, in the file, and each is counted
+  once, as in PostgreSQL. The aggregate still gets the values as they first came, for which all
+  but `count` are sorted once more. Those of `min` and `max` stay in memory; they need no
+  `DISTINCT`.
 - **`DISTINCT`** does the same with its values, and `UNION`, `INTERSECT` and `EXCEPT` sort the
   rows of both sides. A `UNION ALL` keeps nothing.
 - **A join** on an `=` keeps the rows of a large file in memory with a hash. When they have no

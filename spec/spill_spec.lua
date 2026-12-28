@@ -247,6 +247,12 @@ describe("work_mem", function()
     "SELECT id % 1700, s, max(k) FILTER (WHERE k > 1000) FROM t GROUP BY 1",
     "SELECT nullif(id % 900, 7) AS g, sum(k), count(DISTINCT k), id FROM t GROUP BY g ORDER BY 2, 1",
     "SELECT k, id % 13, count(*), grouping(k) FROM t GROUP BY ROLLUP (k, id % 13)",
+    "SELECT count(DISTINCT id), sum(DISTINCT k / 7.0), count(DISTINCT s), min(DISTINCT k) FROM t",
+    "SELECT group_concat(DISTINCT s) FROM t WHERE k <> 5",
+    "SELECT group_concat(DISTINCT s ORDER BY k, id) FILTER (WHERE id % 3 = 0), count(k) FROM t",
+    "SELECT id % 3, count(DISTINCT id), group_concat(DISTINCT id % 900), sum(k) FROM t GROUP BY 1",
+    "SELECT id % 1200 AS g, count(DISTINCT s), group_concat(DISTINCT id) FROM t GROUP BY g",
+    "SELECT k % 2, id % 3, count(DISTINCT s) FROM t GROUP BY CUBE (k % 2, id % 3)",
     "SELECT DISTINCT id % 1900, s LIKE '%7' FROM t",
     "SELECT DISTINCT id % 1900 AS v FROM t ORDER BY v % 10 LIMIT 1500 OFFSET 7",
     "SELECT count(*), sum(v) FROM (SELECT DISTINCT id % 1900 AS v FROM t LIMIT 1800)",
@@ -306,6 +312,10 @@ describe("work_mem", function()
       "SELECT a FROM g WHERE id < 90 INTERSECT ALL SELECT a FROM g WHERE id > 60",
       "SELECT a FROM g WHERE id < 90 EXCEPT ALL SELECT a FROM g WHERE id > 60",
       "SELECT a, count(*) FROM g GROUP BY GROUPING SETS ((a), (), (a, b))",
+      "SELECT count(DISTINCT v), count(DISTINCT -v) FROM n",
+      "SELECT group_concat(DISTINCT a), group_concat(DISTINCT a ORDER BY id DESC) FROM g",
+      "SELECT b, group_concat(DISTINCT a), count(DISTINCT a) FROM g GROUP BY b",
+      "SELECT a, count(DISTINCT id % 7), min(DISTINCT b), id FROM g GROUP BY a",
     }) do
       local want = all(dbs[1], sql)
       for _, kib in ipairs({ 1, 2, 3, 4, 5, 6, 7, 9, 12, 16, 22, 30 }) do

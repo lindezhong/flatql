@@ -2570,6 +2570,7 @@ local function call(e, cx)
       distinct = e.distinct,
       filter = filter,
       keyfns = coll and { coll.key } or nil,
+      coll = coll,
       ctx = ctx,
       buf = {},
     }
@@ -5492,6 +5493,125 @@ function M.distinct(session, o, next_put, next_finish)
   return put, finish
 end
 
+---The values that the aggregates with DISTINCT (slots) have seen in each group. fresh(g, k, row):
+---the arguments of slot k are of a value new to g, to be stepped now. When work_mem has no room for
+---more values, new ones are sorted by group and value, in a file; settle(), after the last row of
+---these groups, steps the first of each by step(g, k, args, keys), as they came, and lets the
+---values go. min and max choose a group's row as they step (planner): theirs stay in memory.
+---@param session table
+---@param slots table[]
+---@param step fun(g: table, k: integer, args: table, keys: table?)
+---@return { fresh: (fun(g: table, k: integer, row: table): boolean), settle: fun() }
+function M.distinct_values(session, slots, step)
+  local mem = spill.account(session)
+  local kept, late, groups = 0, {}, {}
+  -- A row of the file: the group's number, the value, other arguments, the ORDER BY's, its place.
+  local function record(g, slot, row)
+    if not g.number then
+      groups[#groups + 1] = g
+      g.number = #groups
+    end
+    local rec, n = { g.number }, slot.n
+    for i = 1, n do
+      rec[1 + i] = slot.buf[i]
+    end
+    for i, o in ipairs(slot.order or {}) do
+      rec[1 + n + i] = o.x.f(row)
+    end
+    return rec, 2 + n + #(slot.order or {})
+  end
+  local function terms(slot)
+    return order_compare({
+      { nulls_first = true },
+      { cmp = cmpfn(slot.coll), nulls_first = true, keys = true },
+    })
+  end
+  local function fresh(g, k, row)
+    local slot = slots[k]
+    local seen = g.seen[k]
+    if not seen then
+      seen = {}
+      g.seen[k] = seen
+    end
+    local key = T.tuple_key(slot.buf, 1, slot.keyfns)
+    if seen[key] then
+      return false
+    end
+    local l = late[k]
+    if l then
+      local rec, seq = record(g, slot, row)
+      l.n = l.n + 1
+      rec[seq] = l.n
+      l.sorter.add(rec)
+      return false
+    end
+    seen[key] = true
+    if mem and not slot.minmax then
+      local size = 60 + #key
+      kept, mem.used = kept + size, mem.used + size
+      if mem.used > mem.limit and kept * 8 >= mem.limit then
+        local rec, seq = record(g, slot, row)
+        local sorter = spill.sorter(mem, seq, terms(slot))
+        if sorter.ready(rec, seq - 1) then
+          late[k] = { sorter = sorter, n = 0, seq = seq }
+        else
+          mem = nil
+        end
+      end
+    end
+    return true
+  end
+  local function settle()
+    if mem then
+      mem.used, kept = mem.used - kept, 0
+    end
+    for k, slot in ipairs(slots) do
+      local l = late[k]
+      if l then
+        local function give(rec)
+          local args, keys = {}, {}
+          for i = 1, slot.n do
+            args[i] = rec[1 + i]
+          end
+          for i = 1, #(slot.order or {}) do
+            keys[i] = rec[1 + slot.n + i]
+          end
+          step(groups[rec[1]], k, args, keys)
+        end
+        -- (count's is the same in any order)
+        local account, seq = mem, l.seq ---@cast account table
+        local counts = slot.d.name == "count" and slot.d.trusted and not slot.order
+        local first = not counts
+          and spill.sorter(account, seq, function(a, b)
+            local c = a[1] - b[1]
+            return c ~= 0 and c or a[seq] - b[seq]
+          end)
+        local keyfns = { false, slot.keyfns and slot.keyfns[1] or false }
+        M.peers(l.sorter.rows(), 2, terms(slot), keyfns, function(p, rec)
+          p.first = p.first or rec
+        end, function(p)
+          if first then
+            first.add(p.first)
+          else
+            give(p.first)
+          end
+        end)
+        if first then
+          for rec in first.rows() do
+            give(rec)
+          end
+        end
+        late[k] = nil
+      end
+    end
+    for _, g in ipairs(groups) do
+      g.number = nil
+    end
+    groups = {}
+  end
+  return { fresh = fresh, settle = settle }
+end
+
 ---Sorted rows, those that are equal together: add(p, row) for each row, p a table of the rows
 ---equal to it (by the key of their first n values), and take(p) after the last of them; until one
 ---of the two says that it has enough.
@@ -8057,6 +8177,20 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         end
         return g
       end
+      local values
+      for _, slot in ipairs(slots) do
+        values = values
+          or slot.distinct
+            and M.distinct_values(session, slots, function(g, k, args, keys)
+              local to = slots[k]
+              if to.order then
+                g.pending[k] = g.pending[k] or {}
+                g.pending[k][#g.pending[k] + 1] = { args = args, keys = keys }
+              else
+                g.states[k] = realm.step(to.d, to.ctx, g.states[k], args, to.n)
+              end
+            end)
+      end
       -- A row into its group; first: the group's first.
       local function step(g, row, first)
         local acc = first and 0 or 1
@@ -8074,11 +8208,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
             skip = not truth(filter.f(row))
           end
           if not skip and slot.distinct then
-            local seen = g.seen[k] or {}
-            g.seen[k] = seen
-            local dk = T.tuple_key(buf, 1, slot.keyfns)
-            skip = seen[dk] ~= nil
-            seen[dk] = true
+            skip = not values.fresh(g, k, row)
           end
           if not skip and slot.order then
             local args, okeys = {}, {}
@@ -8178,6 +8308,12 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           end
         end)
         by = nil
+        if values then
+          values.settle()
+          for _, g in ipairs(list) do
+            g.seen = nil
+          end
+        end
         if (not groups or set and #set == 0) and #list == 0 then
           local nulls = {}
           for i = 1, ncols do
@@ -8229,6 +8365,9 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
             p.g = p.g or new_group(vals, row)
             step(p.g, row, first)
           end, function(p)
+            if values then
+              values.settle()
+            end
             return before(p.g.vals) or each(p.g)
           end)
         end

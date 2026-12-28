@@ -1049,6 +1049,9 @@ the handle; 16 MB, 0: no limit) bounds the rows a statement keeps:
   extension's say, is never written, and each group takes its rows in the order they were read.
   They are compared by `types.compare_keys`, which finds only values of one key equal; `compare`
   has 2^53 as a REAL equal to two decimals that differ, so it cannot bring equal ones together.
+- An aggregate's DISTINCT (`M.distinct_values`): a set a group; without room, new values go to one
+  sorter an aggregate, by group number and value, and `settle` steps the first of each, in the
+  order they came (`count`: in any), before the groups are given.
 - DISTINCT (`M.distinct`) likewise: the rows with values that have no room are sorted by them, and
   the first of each then by when it came. UNION, INTERSECT and EXCEPT (`M.set_operation`) give
   their rows sorted by all columns: from the lists in memory, or from one sorter with both sides'
