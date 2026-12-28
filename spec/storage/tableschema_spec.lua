@@ -342,3 +342,250 @@ rows:
     db:close()
   end)
 end)
+
+-- Statements that change what a table is, each run on its own.
+local SETUP = {
+  "CREATE DOMAIN d AS integer DEFAULT 1",
+  "CREATE TYPE usd AS decimal(9, 2)",
+  "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b INTEGER, c d, e usd) USING %s%s",
+  "INSERT INTO t (id, a, b, e) VALUES (1, 'x', 2, CAST(3 AS usd)), (2, 'y', 3, NULL)",
+}
+local CHANGES = {
+  "ALTER TABLE t ADD COLUMN f VARCHAR(5) DEFAULT 'n'",
+  "ALTER TABLE t ADD COLUMN g INTEGER GENERATED ALWAYS AS IDENTITY",
+  "ALTER TABLE t RENAME COLUMN a TO name",
+  "ALTER TABLE t ALTER COLUMN b SET DEFAULT 4",
+  "ALTER TABLE t ALTER COLUMN b SET NOT NULL",
+  "ALTER TABLE t ALTER COLUMN b DROP DEFAULT",
+  "ALTER TABLE t ALTER COLUMN b DROP NOT NULL",
+  "ALTER TABLE t ALTER COLUMN b TYPE REAL",
+  "ALTER TABLE t ADD CONSTRAINT k CHECK (b > 0)",
+  "ALTER TABLE t DROP CONSTRAINT k",
+  "ALTER TABLE t ADD CONSTRAINT u UNIQUE (name, b)",
+  "ALTER TABLE t DROP CONSTRAINT u",
+  "COMMENT ON TABLE t IS 'a table'",
+  "COMMENT ON COLUMN t.name IS 'a: \"name\"'",
+  "ALTER DOMAIN d SET NOT NULL",
+  "ALTER DOMAIN d SET DEFAULT 5",
+  "ALTER DOMAIN d RENAME TO d2",
+  "COMMENT ON COLUMN t.name IS NULL",
+  "COMMENT ON TABLE t IS NULL",
+  "DROP TYPE usd CASCADE",
+  "ALTER TABLE t DROP COLUMN f",
+  "UPDATE flatql.columns SET name = 'n2' WHERE tbl_name = 't' AND name = 'name'",
+  "ALTER TABLE t DROP CONSTRAINT t_pkey",
+}
+
+-- What a table's file must say, and what it says: as JSON.
+local function said_and_meant(db, dir, name, format)
+  local cat, comments = db.dbs.catalog, { columns = {} }
+  for row in db:rows("SELECT objtype, objname, description FROM flatql.comments") do
+    if row[1] == "table" then
+      comments.table = row[3]
+    elseif row[1] == "column" then
+      comments.columns[row[2]] = row[3]
+    end
+  end
+  local text = text_of(("%s/%s.%s"):format(dir, name, format))
+  local tree = require("flatql.formats." .. format).decode(text, {}).schema
+  local want = tableschema.of_def(cat:def("main", name), comments)
+  assert.are.equal(("./%s.%s"):format(name, format), tree.map["$schema"].v)
+  local function part(t, k)
+    return t.map[k] and jsonvalue.encode(t.map[k]) or "none"
+  end
+  return part(tree, "description") .. part(tree, "properties"),
+    part(want, "description") .. part(want, "properties")
+end
+
+describe("a declared table's file", function()
+  for _, format in ipairs({ "json", "yaml" }) do
+    it("says what the table is after every change: " .. format, function()
+      local dir = helpers.tmpdir()
+      local db = assert(flatql.open(dir))
+      for _, sql in ipairs(SETUP) do
+        assert(db:exec(sql:format(format, "")))
+      end
+      local path = dir .. "/t." .. format
+      for _, sql in ipairs(CHANGES) do
+        local before = text_of(path)
+        assert(db:exec("BEGIN; " .. sql .. "; ROLLBACK"))
+        assert.are.equal(before, text_of(path))
+        assert(db:exec(sql))
+        local said, meant = said_and_meant(db, dir, "t", format)
+        assert.are.equal(meant, said, sql)
+        assert.are.same({ "ok" }, rows(db, "PRAGMA integrity_check"))
+      end
+      assert(db:exec("ALTER TABLE t RENAME TO w; CREATE INDEX i ON w (b)"))
+      local said, meant = said_and_meant(db, dir, "w", format)
+      assert.are.equal(meant, said)
+      local want = rows(db, "SELECT * FROM w")
+      db:close()
+      -- Another handle, that reads values only, changes the text around them alone.
+      db = assert(flatql.open(dir))
+      path = dir .. "/w." .. format
+      local mark = format == "json" and '\n  "rows":' or "\nrows:"
+      local records = text_of(path):match(mark .. ".*$")
+      assert(db:exec("COMMENT ON TABLE w IS 'again'"))
+      assert.are.equal(records, text_of(path):match(mark .. ".*$"))
+      assert(db:exec("INSERT INTO w (id, b) VALUES (9, 9)"))
+      said, meant = said_and_meant(db, dir, "w", format)
+      assert.are.equal(meant, said)
+      db:close()
+      -- The file alone: the same rows, columns and comment.
+      helpers.mkdir(dir .. "/alone")
+      write(dir .. "/alone/w." .. format, text_of(path))
+      db = assert(flatql.open(dir .. "/alone/w." .. format))
+      assert.are.same(want, rows(db, "SELECT * FROM w WHERE id < 9"))
+      assert.are.same({ "again" }, rows(db, "SELECT obj_description('w')"))
+      db:close()
+    end)
+
+    it("that is only records stays so: " .. format, function()
+      local dir = helpers.tmpdir()
+      local db = assert(flatql.open(dir))
+      for _, sql in ipairs(SETUP) do
+        assert(db:exec(sql:format(format, " WITH (schema = 'none')")))
+      end
+      for _, sql in ipairs(CHANGES) do
+        assert(db:exec(sql))
+        local text = text_of(dir .. "/t." .. format)
+        assert.is_nil(text:find("$schema", 1, true))
+        assert.are.equal(format == "json" and "[" or "-", text:sub(1, 1))
+      end
+      assert(db:exec("ALTER TABLE t RENAME TO w; DELETE FROM w; VACUUM"))
+      assert.is_nil(text_of(dir .. "/w." .. format):find("schema", 1, true))
+      db:close()
+    end)
+  end
+
+  it("keeps what the table does not decide, and is named by its $schema again", function()
+    local dir = helpers.tmpdir()
+    write(
+      dir .. "/t.json",
+      [[
+{
+  "$schema": "./other.json",
+  "title": "T", // mine
+  "properties": {
+    "$schema": {"type": "string"},
+    "rows": {
+      "minItems": 1,
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "integer", "minimum": 1},
+          "a": {"title": "A", "type": "string", "format": "email"},
+          "b": {"type": "object", "properties": {"x": {"type": "integer"}}}
+        },
+        "required": ["id"]
+      }
+    }
+  },
+  "rows": [
+    {"id": 1, "a": "x", "b": {"x": 1}}
+  ]
+}
+]]
+    )
+    local before = text_of(dir .. "/t.json")
+    write(dir .. "/other.json", "{}")
+    local db = assert(flatql.open(dir))
+    assert(db:exec("CREATE TABLE t (id INTEGER NOT NULL, a TEXT, b JSON)"))
+    -- It said that already: only its name changes.
+    assert.are.equal((before:gsub("other", "t")), text_of(dir .. "/t.json"))
+    assert(db:exec("ALTER TABLE t RENAME COLUMN a TO mail; ALTER TABLE t ADD COLUMN c DATE"))
+    assert(db:exec("ALTER TABLE t ALTER COLUMN mail SET NOT NULL"))
+    assert.are.equal(
+      [[
+{
+  "$schema": "./t.json",
+  "type": "object",
+  "title": "T", // mine
+  "properties": {
+    "$schema": {"type": "string"},
+    "rows": {
+      "minItems": 1,
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "integer", "minimum": 1},
+          "mail": {"title": "A", "type": "string", "format": "email"},
+          "b": {"type": "object", "properties": {"x": {"type": "integer"}}},
+          "c": {"type": ["string", "null"], "format": "date"}
+        },
+        "required": ["id", "mail"],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "rows": [
+    {"id": 1, "mail": "x", "b": {"x": 1}}
+  ]
+}
+]],
+      text_of(dir .. "/t.json")
+    )
+    assert.are.equal("{}", text_of(dir .. "/other.json"))
+    db:close()
+  end)
+
+  it("edited by hand has no say, and PRAGMA integrity_check tells", function()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir))
+    assert(
+      db:exec("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT); INSERT INTO t VALUES (1, 'x')")
+    )
+    db:close()
+    local text = text_of(dir .. "/t.json")
+    for change, why in pairs({
+      ['%["string", "null"%]|"integer"'] = "column a",
+      [',%s*"x%-primary%-key": %["id"%]|'] = "x-primary-key",
+      ['"integer"}|"integer", "x-sql-type": "nothing("}'] = "column id: x-sql-type nothing( is no type",
+      ['"type": "object",\n  "prop|"type": "object",\n  "description": "d",\n  "prop'] = "description",
+    }) do
+      local from, to = change:match("^(.*)|(.*)$")
+      local edited, n = text:gsub(from, (to:gsub("%%", "%%%%")), 1)
+      assert.are.equal(1, n, change)
+      write(dir .. "/t.json", edited)
+      db = assert(flatql.open(dir))
+      assert.are.same({ "1|x" }, rows(db, "SELECT * FROM t"))
+      assert.are.same(
+        { ("the $schema of %s/t.json is not table t: %s"):format(dir, why) },
+        rows(db, "PRAGMA integrity_check")
+      )
+      assert.are.equal(edited, text_of(dir .. "/t.json"))
+      assert(db:exec("COMMENT ON COLUMN t.a IS 'c'; COMMENT ON COLUMN t.a IS NULL"))
+      assert.are.same({ "ok" }, rows(db, "PRAGMA integrity_check"))
+      db:close()
+    end
+  end)
+
+  it("takes its option, and a name that is no URI", function()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir))
+    local ok, err = db:exec("CREATE TABLE t (a) WITH (schema = 'other')") ---@type any, any
+    assert.is_nil(ok)
+    assert.are.equal("the json format's option schema is self or none, not other", err.message)
+    assert(db:exec([[CREATE TABLE "a b#笔" (a INTEGER); INSERT INTO "a b#笔" VALUES (1)]]))
+    local text = text_of(dir .. "/a b#笔.json")
+    assert.are.equal('"./a%20b%23%E7%AC%94.json"', text:match('"$schema": (%b"")'))
+    db:close()
+    db = assert(flatql.open(dir .. "/a b#笔.json"))
+    assert.are.same({ "integer" }, rows(db, [[SELECT typeof(a) FROM "a b#笔"]]))
+    db:close()
+  end)
+
+  it("is in a copy too: VACUUM INTO", function()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec("CREATE TABLE t (a INTEGER PRIMARY KEY); INSERT INTO t VALUES (1)"))
+    assert(db:exec("COMMENT ON TABLE t IS 'c'; VACUUM INTO '" .. dir .. "/one'"))
+    db:close()
+    db = assert(flatql.open(dir .. "/one/t.json"))
+    assert.are.same({ "c" }, rows(db, "SELECT obj_description('t')"))
+    assert(db:exec("CREATE TABLE t (a INTEGER PRIMARY KEY); VACUUM INTO '" .. dir .. "/u.json'"))
+    assert.is_truthy(text_of(dir .. "/u.json"):find('"$schema": "./u.json"', 1, true))
+    db:close()
+  end)
+end)

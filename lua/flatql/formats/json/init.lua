@@ -9,7 +9,8 @@ local NESTED = { object = true, array = true }
 return {
   level = "cst",
   infer = "typed",
-  options = {},
+  -- WITH (schema = 'none'): a new file is only its records, without $schema.
+  options = { schema = { type = "TEXT", default = "self", values = { "self", "none" } } },
   classify = function(tok)
     if NESTED[tok.kind] then
       return "json", tok.text
@@ -29,7 +30,8 @@ return {
   alter = json.alter,
   vacuum = json.vacuum,
   prepare_append = json.prepare_append,
-  new_document = function()
-    return json.new_document()
+  new_document = function(_, ctx)
+    return json.new_document(ctx.options.schema ~= "none" and ctx.itself or nil)
   end,
+  describe = json.describe,
 }

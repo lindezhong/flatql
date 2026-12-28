@@ -5301,7 +5301,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
     value in t.c`), CHECKs (`CHECK constraint failed in t`) and types' lengths and ranges
     (`value too long for type character varying(3) in t.c`), and reports a file that
     fails to read (`cannot read t: t.json:3: ...`: a value of another type, a duplicate
-    key, its syntax), where SQLite reports its pages and indexes; flatql's indexes are made
+    key, its syntax) or whose [`$schema`](schema-and-types.md#a-tables-schema-in-its-file) does
+    not say what the table is, where SQLite reports its pages and indexes; flatql's indexes are made
     from the rows. `quick_check` is the same.
   - `user_version` and `application_id` are the unit's (`flatql.settings`; its
     subdirectories share them), `temp`'s the session's.

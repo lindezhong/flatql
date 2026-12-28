@@ -529,6 +529,7 @@ says how its files are read and how changes go back, at one of three levels:
   declaration (as CSV), `"typed"` when the file has types of its own (as JSON).
 - `options = { comment = { type = "TEXT", default = "#" } }` declares what `WITH (...)`
   may set (TEXT, INTEGER, BOOLEAN); anything else is refused at `CREATE TABLE`.
+  `values = { "self", "none" }` lists the ones a TEXT option takes.
 - `rewrite`: `encode(columns, rows, ctx)` returns the file's text; `rows` are lists of
   values by column number.
 
@@ -545,7 +546,8 @@ exactly; flatql then edits it:
 | `new_record(doc, columns, literals)` | a new record of those literals |
 | `prepare_append(doc)` | what the file needs before a record is appended (a separator, a line ending) |
 | `new_field(doc, rec, key, text, kind, data)` | a value for a key a record lacks: the parts to insert and the field |
-| `new_document(columns, ctx)` | an empty document, for `CREATE TABLE ... USING` |
+| `new_document(columns, ctx)` | an empty document, for `CREATE TABLE ... USING`; `ctx.itself`: what a `$schema` that names the file is |
+| `describe(head, tail, members)` | optional, for a document with a `schema` (as `decode`'s): the text before and after the records, with other `members`: a list of `{ key, tree }`, `{ key, false }` for none; returns both. flatql calls it when the table's structure changes, and only for documents that have a `schema` |
 | `vacuum(doc, columns, ctx)` | optional, for `VACUUM`: a new, empty document in the canonical layout (the old one's line ending, BOM, comments before and after its records), and optionally `finish(olds)`, called once the rows are appended to it, `olds[i]` the old record of new record `i` (or `false`): it moves each one's comments; without the hook `VACUUM` leaves the files as they are |
 | `alter(doc, op)` | optional, for `ALTER TABLE`: `op` is `{ op = "rename", old, new }`, `{ op = "drop", name }` or `{ op = "add", name, literal }` (the `DEFAULT`'s); change every record (codec/cst.lua's `rename_key` and `drop_key` do most of it); return `false` when the text stays as it is |
 

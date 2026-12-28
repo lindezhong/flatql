@@ -79,14 +79,18 @@ local function vacuum_system(session, only)
 end
 
 -- The text a table's file has after VACUUM, and its file's name: its file's, else (a
--- table of :memory:) its name and its format's extension.
-local function canonical(dbs, def, st)
+-- table of :memory:) its name and its format's extension; as: the copy's name, when it is
+-- another. A $schema names the copy.
+local function canonical(dbs, sc, def, st, as)
   if on_disk(st) then
     dbs:materialize(st)
     local nst = storage.vacuumed(st) or st
     local name = st.file:match("([^/\\]+)$")
     if nst == st and st.source then
       return st.source, name -- a format without the vacuum hook: as it is
+    end
+    if nst ~= st and dbs.catalog:def(sc, def.name) then
+      dbs:describe(sc, def, nst, as or name)
     end
     if nst.fmt.level == "cst" then
       return nst.fmt.serialize(nst.doc), name
@@ -104,10 +108,13 @@ local function canonical(dbs, def, st)
       ext
     )
   end
-  local e = storage.empty(fmt, def, { options = def.format_options })
+  local file = as or def.name .. "." .. ext
+  local itself = require("flatql.tableschema").itself(file)
+  local e = storage.empty(fmt, def, { options = def.format_options, itself = itself })
   e.rows, e.history = st and st.rows or {}, st and st.history
   storage.sync(e)
-  return storage.text(e), def.name .. "." .. ext
+  dbs:describe(sc, def, e, file)
+  return storage.text(e), file
 end
 
 -- Where a row has a collation's name.
@@ -208,7 +215,7 @@ local function into(session, s, param)
   for _, n in ipairs(names_of(dbs, schema)) do
     local _, def, st = dbs:find(schema, n)
     if not def.view then
-      local text, name = canonical(d, def, st)
+      local text, name = canonical(d, sc, def, st, not root and (base or v) or nil)
       writes[#writes + 1] = { path = root and (root .. "/" .. name) or v, text = text }
     end
   end

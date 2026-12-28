@@ -119,6 +119,46 @@ function M.add_field(fmt, doc, rec, key, text, kind, data, extra)
   return field
 end
 
+---The text around the records with parts of it replaced.
+---@param head string
+---@param tail string
+---@param edits table[] { from, to, text } in head .. tail; to = from - 1 puts text in there
+---@return string head, string tail
+function M.edited(head, tail, edits)
+  for i, e in ipairs(edits) do
+    e.i = i
+  end
+  table.sort(edits, function(a, b)
+    if a[1] ~= b[1] then
+      return a[1] < b[1]
+    end
+    local ina, inb = a[2] < a[1], b[2] < b[1]
+    if ina ~= inb then
+      return ina -- what is put in comes before what is replaced
+    end
+    return a.i < b.i
+  end)
+  local text, n = head .. tail, #head
+  local heads, tails, from = {}, {}, 1
+  local function copy(to)
+    if from <= n then
+      heads[#heads + 1] = text:sub(from, math.min(to, n))
+    end
+    if to > n then
+      tails[#tails + 1] = text:sub(math.max(from, n + 1), to)
+    end
+    from = to + 1
+  end
+  for _, e in ipairs(edits) do
+    copy(e[1] - 1)
+    local into = e[1] <= n and heads or tails
+    into[#into + 1] = e[3]
+    from = e[2] + 1
+  end
+  copy(#text)
+  return concat(heads), concat(tails)
+end
+
 -- A lead split where its last blank line ends: what is before stays when the record goes
 -- (comments set apart by a blank line), what is after goes with it.
 local function split_lead(lead)

@@ -98,9 +98,8 @@ for _, backend in ipairs(backends) do
         '[\n  {"name": "sales", "origin": "create"}\n]\n',
         read(p(".flatql", "databases.json"))
       )
-      assert(
-        db:exec("CREATE TABLE sales.orders (id, amount); INSERT INTO sales.orders VALUES (1, 10)")
-      )
+      assert(db:exec([[CREATE TABLE sales.orders (id, amount) WITH (schema = 'none');
+          INSERT INTO sales.orders VALUES (1, 10)]]))
       assert.are.equal('[\n  {"id": 1, "amount": 10}\n]\n', read(p("sales", "orders.json")))
       -- Another handle sees it, without listing directories too (stdlib: it is recorded).
       local other = assert(flatql.open(dir, opts))
@@ -192,7 +191,11 @@ for _, backend in ipairs(backends) do
     it("drops a database and makes it again in one transaction", function()
       local db = assert(flatql.open(dir, opts))
       assert(db:exec("CREATE DATABASE s; CREATE TABLE s.t (a); INSERT INTO s.t VALUES ('old')"))
-      assert(db:exec("BEGIN; DROP DATABASE s; CREATE DATABASE s; CREATE TABLE s.u (b)"))
+      assert(
+        db:exec(
+          "BEGIN; DROP DATABASE s; CREATE DATABASE s; CREATE TABLE s.u (b) WITH (schema = 'none')"
+        )
+      )
       assert(db:exec("INSERT INTO s.u VALUES ('new'); COMMIT"))
       assert.is_nil(exists(p("s", "t.json")))
       assert.are.equal('[\n  {"b": "new"}\n]\n', read(p("s", "u.json")))
@@ -257,7 +260,7 @@ for _, backend in ipairs(backends) do
       assert.are.equal(before, read(p("notes.json")))
       assert.is_nil(io.open(p("u.json")))
       -- A table dropped and made again in one transaction: the new one is empty.
-      assert(db:exec("BEGIN; DROP TABLE notes; CREATE TABLE notes (k, v)"))
+      assert(db:exec("BEGIN; DROP TABLE notes; CREATE TABLE notes (k, v) WITH (schema = 'none')"))
       assert.are.same({ "0" }, all(db, "SELECT count(*) FROM notes"))
       assert(db:exec("INSERT INTO notes VALUES ('n', 1); COMMIT"))
       assert.are.equal('[\n  {"k": "n", "v": 1}\n]\n', read(p("notes.json")))
@@ -313,7 +316,13 @@ for _, backend in ipairs(backends) do
       assert.is_nil(read(p("tasks.yaml")))
       assert.is_truthy(read(p(".flatql", "tables.json")):find('"tasks"'))
       assert(db:exec("INSERT INTO tasks (name) VALUES ('a')"))
-      assert.are.equal("- id: 1\n  name: a\n", read(p("tasks.yaml")))
+      assert.are.equal(
+        "$schema: ./tasks.yaml\ntype: object\nproperties:\n  rows:\n    type: array\n    items:\n"
+          .. "      type: object\n      properties:\n        id:\n          type: integer\n"
+          .. '        name:\n          type: [string, "null"]\n      required: [id]\n'
+          .. "      x-primary-key: [id]\nrows:\n  - id: 1\n    name: a\n",
+        read(p("tasks.yaml"))
+      )
       assert(not pcall(db.transaction, db, function()
         assert(db:exec("DROP TABLE tasks"))
         error("undo")

@@ -30,8 +30,9 @@ db:close()
   column name and by number.
 - A statement that fails changes nothing; `db:transaction(fn)` makes several statements
   one change.
-- The directory now has `notes.json` (the table) and `.flatql/` (what `CREATE TABLE`
-  declared); edit the JSON by hand if you like: flatql keeps your layout and comments.
+- The directory now has `notes.json` (the table: its records in `rows`, after a `$schema` that
+  [describes them](tables-and-files.md#a-table-in-an-object)) and `.flatql/` (what `CREATE TABLE`
+  declared); edit the records by hand if you like: flatql keeps your layout and comments.
 
 The [Lua API](lua-api.md) chapter has the details, [SQL](sql.md) what flatql understands,
 and [Functions](functions.md) the built-in functions.

@@ -737,7 +737,16 @@ local function scan(text, ctx, want_cst)
     if want_cst then
       return doc
     end
-    return { columns = columns, rows = rows, schema = doc.schema }
+    if doc.schema then -- (its text around the rows: storage.describe)
+      return {
+        columns = columns,
+        rows = rows,
+        schema = doc.schema,
+        head = doc.head,
+        tail = doc.tail,
+      }
+    end
+    return { columns = columns, rows = rows }
   end
   if k > #L then
     return finish()
@@ -766,7 +775,18 @@ local function scan(text, ctx, want_cst)
       end
       schema.keys[#schema.keys + 1] = key
       local vcol = cpos + 1 + #s:match("^[ \t]*", cpos + 1)
+      local from = j
       schema.map[key], j = nested_value(j, vcol, top)
+      local to = j - 1
+      while trivia(L[to].s) do
+        to = to - 1
+      end
+      local last = L[to]
+      doc.members[#doc.members + 1] = {
+        key = key,
+        from = L[from].pos + (L[from].bom and 3 or 0),
+        to = last.pos + (last.bom and 3 or 0) + #last.s + #last.eol - 1,
+      }
       j = content(j)
     end
   end
@@ -785,7 +805,8 @@ local function scan(text, ctx, want_cst)
 
   local start = k
   if first:find("^ *[^-%s%[{#]") and (first:find(":%s") or first:find(":$")) then
-    top, doc.schema = indent(k), { t = "o", keys = {}, map = {} }
+    top, doc.schema, doc.members = indent(k), { t = "o", keys = {}, map = {} }, {}
+    doc.top = top
     local at, col = members(k)
     if not at then
       fail(k, top + 1, "%s", NO_TABLE)
@@ -1266,8 +1287,32 @@ function M.new_field(doc, rec, key, text, kind, data, extra)
   return { field }, field
 end
 
----A new, empty table (an empty file).
-function M.new_document()
+-- A schema's scalar or list on one line: a relative path (./notes.yaml) plain, too.
+local function schema_flow(node, inside)
+  local v = node.v
+  if node.t == "s" and v:find("^%.%.?/") and M.plain_ok((v:gsub("^%.+", ""))) and not inside then
+    return v
+  elseif node.t == "s" and inside and v:find("[,%[%]{}]") then
+    return M.dquote(v)
+  elseif node.t == "a" then
+    local out = {}
+    for i = 1, node.n do
+      out[i] = schema_flow(node[i], true)
+    end
+    return "[" .. concat(out, ", ") .. "]"
+  elseif node.t == "o" and node.keys[1] then
+    return jsonvalue.encode(node, true)
+  end
+  return scalar_text(node)
+end
+
+---A new, empty table (an empty file). named: the file's name, for a mapping whose $schema is the
+---file itself.
+---@param named string?
+function M.new_document(named)
+  if named then
+    return scan("$schema: " .. schema_flow({ t = "s", v = named }) .. "\nrows: []\n", nil, true)
+  end
   return { head = "", records = {}, tail = "", eol = "\n" }
 end
 
@@ -1383,6 +1428,56 @@ function M.alter(doc, op)
       end
     end)
   end
+end
+
+-- A schema's node after its key's colon: a mapping in block style, a list on its key's line.
+local function schema_text(node, ind, eol)
+  if node.t ~= "o" or not node.keys[1] then
+    return " " .. schema_flow(node)
+  end
+  local out = {}
+  for i, k in ipairs(node.keys) do
+    out[i] = eol .. ind .. key_text(k) .. ":" .. schema_text(node.map[k], ind .. "  ", eol)
+  end
+  return concat(out)
+end
+
+---The text around a table's rows with other members, as JSON's describe: a member written again is
+---whole lines.
+---@param head string
+---@param tail string
+---@param members table[]
+---@return string head, string tail
+function M.describe(head, tail, members)
+  local text = head .. tail
+  local doc = scan(text, nil, true)
+  local eol = find(text, "\r\n", 1, true) and "\r\n" or "\n"
+  local at, edits = {}, {}
+  for _, m in ipairs(doc.members) do
+    at[m.key] = m
+  end
+  local ind = (" "):rep(doc.top)
+  local ended = byte(text, #text) == 10 -- whether the last line is (a file may not end it)
+  local prev
+  for _, want in ipairs(members) do
+    local key, node = want[1], want[2]
+    local m = at[key]
+    local new = node and ind .. key_text(key) .. ":" .. schema_text(node, ind .. "  ", eol) .. eol
+    if m and node then
+      if jsonvalue.encode(doc.schema.map[key]) ~= jsonvalue.encode(node) then
+        edits[#edits + 1] = { m.from, m.to, new }
+        ended = ended or m.to == #text
+      end
+      prev = m
+    elseif node then
+      local before = (ended or prev.to < #text) and "" or eol
+      ended = ended or prev.to == #text
+      edits[#edits + 1] = { prev.to + 1, prev.to, before .. new }
+    elseif m then
+      edits[#edits + 1] = { m.from, m.to, "" }
+    end
+  end
+  return cst.edited(head, tail, edits)
 end
 
 ---The text of a document. A mapping's rows that are all gone are [].

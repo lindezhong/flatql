@@ -220,7 +220,9 @@ for _, backend in ipairs(backends) do
       assert.are.same({ "1|old", "2|x" }, all(other, "SELECT * FROM j"))
       assert.are.same({ "1|old", "2|x" }, all(other, "SELECT * FROM y"))
       -- A NULL too: a column added without a DEFAULT, given one.
-      assert(db:exec("CREATE TABLE n (id INTEGER); INSERT INTO n VALUES (1)"))
+      assert(
+        db:exec("CREATE TABLE n (id INTEGER) WITH (schema = 'none'); INSERT INTO n VALUES (1)")
+      )
       assert(db:exec("CREATE TABLE m (id INTEGER) USING yaml; INSERT INTO m VALUES (1)"))
       for _, t in ipairs({ "n", "m" }) do
         assert(db:exec("ALTER TABLE " .. t .. " ADD COLUMN e INTEGER"))
@@ -259,7 +261,7 @@ for _, backend in ipairs(backends) do
 
     it("gives a table without a file none when it is renamed", function()
       local db = assert(flatql.open(dir, opts))
-      assert(db:exec("CREATE TABLE e (a); ALTER TABLE e RENAME TO f"))
+      assert(db:exec("CREATE TABLE e (a) WITH (schema = 'none'); ALTER TABLE e RENAME TO f"))
       assert.is_nil(read(p("e.json")))
       assert.is_nil(read(p("f.json")))
       assert(db:exec("INSERT INTO f VALUES (1)"))

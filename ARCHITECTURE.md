@@ -1054,6 +1054,12 @@ value     text (the literal), kind, data           replaced whole by set_value
   `Catalog:def` make it as any other (`def.described`, `def.comments`); a column with `infer`
   has its type from the values. A store whose schema is in another file is read again when
   that file changes (`load_opts.schema_file`).
+- The other way: `plan_of` calls `describe_files`, the one place that writes schemas. The rows of
+  the system tables that changed (`storage.changes`) say which tables to look at, so no DDL
+  statement knows of files' schemas; `tableschema.members` merges the definition into what
+  the file has, and the format's `describe` changes only the members that differ, in the text
+  around the records: a store read for its values only is written from its source, without a
+  CST. `storage.empty` gets `itself` for tables, not for `.flatql/`'s files.
 - CSV: RFC 4180 with any one-character delimiter (`WITH (delimiter = ';')`); an unquoted
   empty field is NULL, `""` empty text; a quote inside an unquoted field is an error;
   blank lines at the end are kept as they are.

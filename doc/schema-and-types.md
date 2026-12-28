@@ -79,9 +79,10 @@ enough:
 }
 ```
 
-This is the table `CREATE TABLE notes (id INTEGER PRIMARY KEY, title VARCHAR(20) NOT NULL, price
-decimal(8,2), done BOOLEAN DEFAULT false)`, checked on writes and when the file is read as a
-declared one is.
+This is the file flatql makes for a new table (after `COMMENT ON TABLE` and `COMMENT ON
+COLUMN`); YAML has the same keys in block style. It is the table `CREATE TABLE notes (id INTEGER
+PRIMARY KEY, title VARCHAR(20) NOT NULL, price decimal(8,2), done BOOLEAN DEFAULT false)`,
+checked on writes and when the file is read as a declared one is.
 
 | JSON Schema | SQL |
 |---|---|
@@ -113,6 +114,26 @@ declared one is.
 - Once the table is declared (`CREATE TABLE` adopts the file), the metadata has the say and the
   schema is not read. Until then it cannot be altered or indexed.
 - `flatql.comments` lists the comments the metadata has, not these.
+
+The schema of a declared table is written by flatql:
+
+- Every statement that changes the table's structure or its comments (`CREATE TABLE` over the
+  file, `ALTER TABLE`, `COMMENT ON`, `ALTER DOMAIN`...) writes it again, in the same commit; the
+  records keep their bytes. `RENAME TO` puts the file's new name into `$schema`.
+- What the table does not decide stays: other keys (`title`, `examples`, `minimum`...), a
+  column's as long as the column, and a column's description that means what the table says,
+  as it is written. A comment inside a value written again goes.
+- A schema edited by hand changes nothing: the metadata has the say, and the next change of the
+  structure writes over it. `PRAGMA integrity_check` tells: `the $schema of mydb/notes.json is
+  not table notes: column title`.
+- `$schema` naming anything but the file itself is set to the file at the next change of the
+  structure, with the whole schema; the other file is not written.
+- Foreign keys, indexes, triggers, the names of constraints, `AUTOINCREMENT`, identities,
+  periods and `WITHOUT ROWID` are only in the metadata; so are the constraints of domains.
+- In a table that is only records (an array) nothing of this is written.
+- A row may lack a key that has a default (`ADD COLUMN` does not write the rows), so that key is
+  not `required`. The dates `infinity` and those before the year 1 are text that JSON Schema's
+  `format` does not allow, though the table does.
 
 ## In the files
 

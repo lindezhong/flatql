@@ -1,0 +1,33 @@
+# A table that describes itself: no .flatql/ is needed to know its columns.
+$schema: ./books.yaml
+type: object
+description: What is on the shelf
+properties:
+  rows:
+    type: array
+    items:
+      type: object
+      properties:
+        isbn:
+          type: string
+          maxLength: 13
+        title:
+          type: string
+          description: As on the cover
+        price:
+          type: [number, "null"]
+          x-sql-type: decimal(6,2)
+        lent:
+          type: boolean
+          default: false
+      required: [isbn, title]
+      x-primary-key: [isbn]
+      x-check: [price >= 0]
+rows:
+  - isbn: "9780131103627"
+    title: The C Programming Language
+    price: 52.50
+  - isbn: "9788590379867"
+    title: Programming in Lua
+    price: null
+    lent: true

@@ -1476,7 +1476,11 @@ local function load(self, sc, name, def)
       )
     end
     local path = info.single and info.single.path or join(info.path, def.name .. "." .. ext)
-    local st = storage.empty(fmt, def, { file = path, options = def.format_options })
+    local st = storage.empty(fmt, def, {
+      file = path,
+      options = def.format_options,
+      itself = require("flatql.tableschema").itself(path:match("([^/\\]+)$")),
+    })
     st.ext, st.stamp, st.owner = ext, stamp(self.fs, path), self
     return with_indexes(self, st, def)
   end
@@ -2631,11 +2635,130 @@ function Dbs:statement()
   end
 end
 
+-- The comments of a table and its columns, as tableschema.of_def takes them.
+local function comments_of(self, sc, def)
+  local out, lname = { columns = {} }, lower(def.name)
+  for _, row in ipairs(self.catalog.rows.comments) do
+    if row[1] == sc and type(row[2]) == "string" and lower(row[2]) == lname then
+      if row[3] == "column" then
+        out.columns[lower(tostring(row[4]))] = tostring(row[5])
+      elseif row[3] == "table" or row[3] == "materialized view" then
+        out.table = tostring(row[5])
+      end
+    end
+  end
+  return out
+end
+
+---Make a store's $schema say what its table is, in a file of the name given, as storage.describe
+---does; nothing for a file that is only records.
+---@param sc string
+---@param def table
+---@param st table
+---@param file string
+---@return boolean changed, string? text
+function Dbs:describe(sc, def, st, file)
+  local tree = storage.schema(st)
+  if not tree then
+    return false
+  end
+  local tableschema = require("flatql.tableschema")
+  local comments = comments_of(self, sc, def)
+  return storage.describe(st, tableschema.members(tree, def, comments, self.catalog, file))
+end
+
+-- The system tables whose rows are of a table, its name the second column; and those a column's
+-- type may be of.
+local OF_TABLE = { "tables", "columns", "indexes", "index_columns", "constraints", "comments" }
+OF_TABLE[#OF_TABLE + 1] = "periods"
+local OF_TYPE = { "domains", "domain_constraints", "types", "character_sets", "collations" }
+
+-- The files with a $schema that must say anew what their tables are: those of the tables whose
+-- structure or comments the transaction changed, and new ones. Each gets its schema (the
+-- records are not touched); one read for its values only is written from its text: { [store] =
+-- text }. A file that cannot be read now keeps its own (PRAGMA integrity_check tells).
+local function describe_files(self)
+  local todo, texts = {}, {}
+  local function add(sc, name)
+    local def = sc ~= "temp" and self.catalog:def(sc, name)
+    if not def or def.view or def.foreign then
+      return
+    end
+    local f = file_of(self, sc, name, def)
+    local st = self.stores[sc .. "\0" .. lower(name)]
+    local fmt = f and self.realm:format(f.ext)
+    if not st and fmt and fmt.describe then
+      local ok, _, found = pcall(lookup, self, sc, name)
+      st = ok and found or nil
+    end
+    if st and storage.schema(st) then
+      todo[st] = { sc = sc, def = def }
+    end
+  end
+  if self.catalog.changed then
+    for _, t in ipairs(OF_TABLE) do
+      for _, row in ipairs(storage.changes(self.sys[t])) do
+        if type(row[2]) == "string" then
+          add(row[1], row[2])
+        end
+      end
+    end
+    local types = false
+    for _, t in ipairs(OF_TYPE) do
+      types = types or storage.changes(self.sys[t])[1] ~= nil
+    end
+    for _, row in ipairs(types and self.catalog.rows.tables or {}) do
+      local def = row[3] ~= "trigger" and self.catalog:def(row[1], row[2])
+      for _, c in ipairs(def and def.columns or {}) do
+        if c.domain or c.coll_row then
+          add(row[1], row[2])
+          break
+        end
+      end
+    end
+  end
+  for st in pairs(self.dirty) do
+    if st.new and st.key and self.stores[st.key] == st and storage.schema(st) then
+      todo[st] = { sc = st.key:match("^[^%z]*"), def = st.def }
+    end
+  end
+  for st, of in pairs(todo) do
+    if st.file and (self.dirty[st] or not st.new) then
+      local changed, text = self:describe(of.sc, of.def, st, st.file:match("([^/\\]+)$"))
+      if text then
+        texts[st] = text
+      elseif changed then
+        st.altered, self.dirty[st] = true, true
+      end
+    end
+  end
+  return texts
+end
+
+---Why a table's file has a schema that does not say what the table is, or nil (PRAGMA
+---integrity_check).
+---@param sc string
+---@param def table
+---@param st table
+---@return string?
+function Dbs:schema_difference(sc, def, st)
+  local tree = def and not def.described and storage.schema(st)
+  if not tree then
+    return nil
+  end
+  local tableschema = require("flatql.tableschema")
+  return tableschema.difference(tree, def, comments_of(self, sc, def), self.catalog)
+end
+
 -- What a unit's commit writes (commit.commit's plan), or nil when nothing: the changed
 -- table files and system tables, dropped tables' files and databases' directories, new
 -- databases' directories; and what must still be on disk (REPEATABLE READ: all the
 -- transaction read; READ COMMITTED and SERIALIZABLE: what it writes).
 local function plan_of(self)
+  local described = {}
+  if not (self.unit.kind == "memory" or self.readonly) then
+    described = describe_files(self)
+  end
   local reads = self.reads
   self.reads = {}
   local pending = self.pending
@@ -2680,6 +2803,9 @@ local function plan_of(self)
     if storage.sync(st) then
       writes[#writes + 1] = { st = st, path = st.file }
     end
+  end
+  for st, text in pairs(described) do
+    writes[#writes + 1] = { st = st, path = st.file, text = text }
   end
   for path, f in pairs(pending.files) do
     writes[#writes + 1] = { path = path, text = f.text }

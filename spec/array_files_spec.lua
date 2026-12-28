@@ -72,6 +72,7 @@ describe("array columns in files", function()
           "CREATE TABLE t (id integer, d decimal(5, 2) ARRAY, b blob ARRAY, t date ARRAY,"
             .. " n int ARRAY ARRAY) USING "
             .. format
+            .. (format ~= "csv" and " WITH (schema = 'none')" or "")
         )
       )
       assert(

@@ -6,6 +6,8 @@
 --             properties = { rows = { type, items } } }, without $schema and the rows
 --   to_def    a schema -> a definition, as Catalog:def gives one: its columns, keys and CHECKs
 --             go through a catalog of their own (Catalog:add_table)
+--   members   a definition -> what a file with a schema is to say of it, keeping what the file has
+--             that is not the structure's (storage.describe writes it)
 --   resolve   the schema that describes a file's rows: its own, or the one $schema names
 --
 -- What JSON Schema cannot say is in keys that start with x-: x-sql-type wherever the rest would
@@ -202,11 +204,13 @@ end
 ---@return table node
 function M.type_node(typename, base, affinity, nullable)
   local node = node_of(base or typename or "", affinity)
-  if (typename or ""):upper() ~= plain_type(node) then
+  -- (=OBJECT 1: how a structured type is known to a session alone, inside another type.)
+  local known = (typename or ""):find("=OBJECT", 1, true)
+  if not known and (typename or ""):upper() ~= plain_type(node) then
     set(node, "x-sql-type", str(typename or "ANY"))
   end
   if base and lower(base) ~= lower(typename or "") then
-    set(node, "x-base-type", str(base))
+    set(node, "x-base-type", str((base:gsub("=OBJECT %d+", "JSON"))))
   end
   local t = get(node, "type", "s")
   if t and nullable then
@@ -292,6 +296,9 @@ end
 
 -- A definition as a schema -----------------------------------------------------------------
 
+-- A column's schema, and whether its key is always there. A domain's NOT NULL, DEFAULT and
+-- COLLATE are its columns'; said (to_def): what the schema a column was read from had itself,
+-- when it is that which is asked.
 local function column_node(col, comment)
   local dom = col.domain
   local base = dom and dom.base or nil
@@ -302,22 +309,28 @@ local function column_node(col, comment)
     base = col.xtype.affinity or "ANY"
   end
   local pk = (col.pk or 0) > 0
-  local notnull = pk or col.notnull or dom and dom.notnull or false
+  local said = col.said
+  local notnull = pk or col.notnull or not said and dom and dom.notnull or false
   local node = M.type_node(col.type, base, affinity, not notnull)
+  if said and said.base then
+    set(node, "x-base-type", str(said.base))
+  end
   set(node, "description", comment and str(comment))
-  local sql = col.default_sql or dom and dom.default
+  local sql = col.default_sql or not said and dom and dom.default
   if sql then
     local const = constant_of(sql, affinity)
     set(node, const and "default" or "x-default", const or str(sql))
   end
-  if col.collation and col.collation ~= "type:char" then
+  if said then
+    set(node, "x-collate", said.collate and str(said.collate))
+  elseif col.collation and col.collation ~= "type:char" then
     set(node, "x-collate", str(col.coll_name or col.collation))
   end
   if col.generated then
     local text = "(" .. col.generated.sql .. ")" .. (col.generated.stored and " STORED" or "")
     set(node, "x-generated", str(text))
   end
-  local always = notnull and not (sql or col.generated or col.identity or col.system)
+  local always = notnull and not (sql or col.generated)
   return node, always
 end
 
@@ -392,7 +405,7 @@ OWN[#OWN + 1] = "comments"
 ---@param name string
 ---@param cat table
 ---@param opts table
----@return table? def
+---@return table? def, table? said what each column's schema had that a domain has too
 function M.to_def(tree, schema, name, cat, opts)
   local items = M.items(tree)
   if not items then
@@ -424,7 +437,7 @@ function M.to_def(tree, schema, name, cat, opts)
   end
 
   local properties = assert(get(items, "properties", "o"))
-  local columns, infer, comments = {}, {}, { columns = {} }
+  local columns, infer, said, comments = {}, {}, {}, { columns = {} }
   local top = get(tree, "description", "s")
   comments.table = top and top.v
   for i, col in ipairs(properties.keys) do
@@ -459,6 +472,7 @@ function M.to_def(tree, schema, name, cat, opts)
     if collate and opts.collation(collate) then
       c.collate = collate
     end
+    said[i] = { base = text("x-base-type"), collate = collate }
     local _, n, null = types_in(node)
     if n > 0 and not null and not keyed[lower(col)] then
       c.notnull = required[col] or c.default_sql ~= nil or c.generated ~= nil
@@ -511,7 +525,201 @@ function M.to_def(tree, schema, name, cat, opts)
   for i in pairs(infer) do
     def.columns[i].infer = true
   end
-  return def
+  return def, said
+end
+
+-- A file's schema kept in step -----------------------------------------------------------------
+
+---What $schema is in a file that has its own: a relative reference to the file.
+---@param file string its name, without a directory
+---@return string
+function M.itself(file)
+  return "./"
+    .. file:gsub("[^%w%-._~!$&'()*+,;=@]", function(c)
+      return ("%%%02X"):format(c:byte())
+    end)
+end
+
+-- Whether a $schema is the file itself.
+local function is_itself(ref, file)
+  ref = ref:gsub("#.*$", "")
+  return ref == "" or ref:gsub("^%./", "") == M.itself(file):sub(3) or ref:gsub("^%./", "") == file
+end
+
+---A column's new name in a file's schema (ALTER TABLE ... RENAME COLUMN), in place.
+---@param tree table
+---@param old string
+---@param new string
+function M.rename(tree, old, new)
+  local items = M.items(tree)
+  if not items then
+    return
+  end
+  local properties = items.map.properties
+  for i, k in ipairs(properties.keys) do
+    if k == old then
+      properties.keys[i] = new
+      properties.map[new], properties.map[old] = properties.map[old], nil
+    end
+  end
+  local function renamed(list)
+    for i, v in ipairs(list and list.t == "a" and list or {}) do
+      if v.t == "a" then
+        renamed(v)
+      elseif v.t == "s" and v.v == old then
+        list[i] = str(new)
+      end
+    end
+  end
+  renamed(items.map.required)
+  renamed(items.map["x-primary-key"])
+  renamed(items.map["x-unique"])
+end
+
+-- What a schema says, in the words of_def has for it: nil when it describes nothing, or wrongly.
+local function meaning(tree, def, cat)
+  local ok, own, said = pcall(M.to_def, tree, def.schema, def.name, cat, {
+    file = def.name,
+    collation = function()
+      return true
+    end,
+  })
+  if not (ok and own and said) then
+    return nil, not ok and own or nil
+  end
+  -- (What the values are to tell is what the table does not say.)
+  for i, c in ipairs(own.columns) do
+    c.type, c.said = c.infer and "?" or c.type, said[i]
+  end
+  return M.of_def(own, own.comments)
+end
+
+-- A tree as text to compare: a type's name in any case.
+local function key_of(node)
+  if not node then
+    return nil
+  end
+  local text = jsonvalue.encode(node)
+  return (text:gsub('"x%-%a+%-type":"[^"]*"', lower))
+end
+
+local function set_of(...)
+  local out = {}
+  for _, k in ipairs({ ... }) do
+    out[k] = true
+  end
+  return out
+end
+
+local COLUMN = set_of("type", "description", "default", "maxLength", "contentEncoding", "items")
+for _, k in ipairs({ "sql-type", "base-type", "default", "collate", "generated" }) do
+  COLUMN["x-" .. k] = true
+end
+COLUMN.properties = true
+local ITEMS = set_of("type", "properties", "required", "x-primary-key", "x-unique", "x-check")
+local ROWS = set_of("type", "items")
+
+-- An object with the keys of new, and those of old that are not the structure's (known), each
+-- where old had it.
+local function over(old, new, known)
+  if not old or old.t ~= "o" then
+    return new
+  end
+  local out = object()
+  for _, k in ipairs(old.keys) do
+    set(out, k, new.map[k] or not known[k] and old.map[k] or nil)
+  end
+  for _, k in ipairs(new.keys) do
+    set(out, k, new.map[k])
+  end
+  return out
+end
+
+---The members a file with a schema is to have for its table, for storage.describe. A column whose
+---schema says what the table does stays as it is written; the others are made again, with the
+---keys they had that are not the structure's (title, examples...).
+---@param tree table the file's members but rows
+---@param def table
+---@param comments table as of_def's
+---@param cat table the database's catalog
+---@param file string the file's name
+---@return table[] members { key, node or false }
+function M.members(tree, def, comments, cat, file)
+  local new = M.of_def(def, comments)
+  local ref = assert(get(tree, "$schema", "s"))
+  local out = { { "$schema", is_itself(ref.v, file) and ref or str(M.itself(file)) } }
+  local old = M.items(tree)
+  local said = old and meaning(tree, def, cat)
+  local properties = new.map.properties
+  if said and key_of(said.map.properties) == key_of(properties) then
+    out[2] = { "type", tree.map.type or false }
+    properties = tree.map.properties
+  else
+    out[2] = { "type", new.map.type }
+    local items = assert(M.items(new))
+    local columns, saying = items.map.properties, said and assert(M.items(said)).map.properties
+    for _, k in ipairs(columns.keys) do
+      local had = old and old.map.properties.map[k]
+      if had and saying and key_of(saying.map[k]) == key_of(columns.map[k]) then
+        columns.map[k] = had
+      elseif had then
+        local format = get(had, "format", "s")
+        local known = setmetatable({}, { __index = COLUMN })
+        known.format = columns.map[k].map.format ~= nil
+          or format ~= nil and (format.v == "date" or format.v == "date-time")
+        columns.map[k] = over(had, columns.map[k], known)
+      end
+    end
+    local had = get(tree, "properties", "o")
+    local rows = get(had, "rows", "o")
+    local made = properties.map.rows
+    set(made, "items", over(get(rows, "items"), items, ITEMS))
+    set(properties, "rows", over(rows, made, ROWS))
+    properties = over(had, properties, set_of("rows"))
+  end
+  out[3] = { "description", new.map.description or false }
+  out[4] = { "properties", properties }
+  return out
+end
+
+---Whether a file's own schema says something else than its table is (PRAGMA integrity_check): nil
+---when it agrees or describes nothing.
+---@param tree table
+---@param def table
+---@param comments table
+---@param cat table
+---@return string? why
+function M.difference(tree, def, comments, cat)
+  if not M.items(tree) then
+    return nil
+  end
+  local said, err = meaning(tree, def, cat)
+  if not said then
+    return E.is(err) and (err --[[@as flatql.Error]]).message or tostring(err)
+  end
+  local want = M.of_def(def, comments)
+  if key_of(said) == key_of(want) then
+    return nil
+  end
+  local a, b = assert(M.items(said)).map.properties, assert(M.items(want)).map.properties
+  for _, k in ipairs(b.keys) do
+    if key_of(a.map[k]) ~= key_of(b.map[k]) then
+      return "column " .. k
+    end
+  end
+  for _, k in ipairs(a.keys) do
+    if not b.map[k] then
+      return "column " .. k
+    end
+  end
+  local x, y = assert(M.items(said)), assert(M.items(want))
+  for _, k in ipairs({ "required", "x-primary-key", "x-unique", "x-check" }) do
+    if key_of(x.map[k]) ~= key_of(y.map[k]) then
+      return k
+    end
+  end
+  return key_of(said.map.description) ~= key_of(want.map.description) and "description"
+    or "the order of its columns"
 end
 
 -- Where the schema is -----------------------------------------------------------------------

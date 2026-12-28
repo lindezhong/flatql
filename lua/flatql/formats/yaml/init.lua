@@ -9,7 +9,8 @@ local PLAIN = { null = "null", int = "number", float = "number" }
 return {
   level = "cst",
   infer = "typed",
-  options = {},
+  -- WITH (schema = 'none'): a new file is only its records, without $schema.
+  options = { schema = { type = "TEXT", default = "self", values = { "self", "none" } } },
   classify = function(tok)
     local k = tok.kind
     if k == "flow" or k == "nested" then
@@ -36,7 +37,8 @@ return {
   alter = yaml.alter,
   vacuum = yaml.vacuum,
   prepare_append = yaml.prepare_append,
-  new_document = function()
-    return yaml.new_document()
+  new_document = function(_, ctx)
+    return yaml.new_document(ctx.options.schema ~= "none" and ctx.itself or nil)
   end,
+  describe = yaml.describe,
 }

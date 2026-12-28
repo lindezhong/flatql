@@ -84,7 +84,8 @@ describe("a table's period", function()
     db:close()
     local path = dir .. "/price.json"
     local was = read(path)
-    write(path, (was:gsub("%]%s*$", ',{"id": 1, "S": "2024-01-05", "e": "2024-01-06"}]')))
+    local more = ',{"id": 1, "S": "2024-01-05", "e": "2024-01-06"}\n  ]\n}'
+    write(path, (was:gsub("%]%s*}%s*$", more)))
     db = assert(flatql.open(dir))
     local ok, err = db:exec("SELECT * FROM price")
     assert.is_nil(ok)

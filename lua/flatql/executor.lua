@@ -5019,6 +5019,13 @@ local function integrity_check(session, s, name)
             return { names = { name }, rows = errors }
           end
         elseif not def.view and not def.foreign and st and st.rows then
+          local differs = d:schema_difference(inner, def, st)
+          if
+            differs
+            and report(("the $schema of %s is not table %s: %s"):format(st.file, def.name, differs))
+          then
+            return { names = { name }, rows = errors }
+          end
           local checks = planner.checks(session, def)
           for _, row in ipairs(st.rows) do
             for cid, c in ipairs(def.columns) do

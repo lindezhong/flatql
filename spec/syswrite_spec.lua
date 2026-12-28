@@ -121,7 +121,7 @@ for _, backend in ipairs(backends) do
 
     it("renames the data file with the table's row, and drops it with the row", function()
       local db = assert(flatql.open(dir, opts))
-      assert(db:exec("CREATE TABLE t (a, b); INSERT INTO t VALUES (1, 2)"))
+      assert(db:exec("CREATE TABLE t (a, b) WITH (schema = 'none'); INSERT INTO t VALUES (1, 2)"))
       assert(db:exec("UPDATE flatql.tables SET name = 'u' WHERE name = 't'"))
       assert.is_nil(read(p("t.json")))
       assert.are.equal('[\n  {"a": 1, "b": 2}\n]\n', read(p("u.json")))

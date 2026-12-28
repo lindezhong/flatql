@@ -75,6 +75,83 @@ describe("a table in an object", function()
     end
   end)
 
+  it("gets other members in the text around its rows", function()
+    local function s(v)
+      return { t = "s", v = v }
+    end
+    local tree = assert(jsonvalue.parse('{"rows": {"items": {"properties": {"a": {}}}}}'))
+    local full = { { "$schema", s("./n") }, { "type", s("object") }, { "description", s("d") } }
+    full[4] = { "properties", tree }
+    local less = { full[1], full[2], { "description", false }, full[4] }
+    local props = '"properties": {\n  "rows": {\n    "items": {\n      "properties": {\n'
+      .. '        "a": {}\n      }\n    }\n  }\n}'
+    local function deeper(text)
+      return (text:gsub("\n", "\n  "))
+    end
+    for _, c in ipairs({
+      -- { format, text (R: the rows), with full, with less }
+      {
+        "json",
+        '{\n  "$schema": "x", // s\n  "rows": R\n}\n',
+        '{\n  "$schema": "./n", // s\n  "type": "object",\n  "description": "d",\n  ' .. deeper(
+          props
+        ) .. ',\n  "rows": R\n}\n',
+        '{\n  "$schema": "./n", // s\n  "type": "object",\n  '
+          .. deeper(props)
+          .. ',\n  "rows": R\n}\n',
+      },
+      {
+        "json",
+        '{"description": "o", "rows": R, "$schema": "x"}',
+        '{"description": "d",\n' .. props .. ', "rows": R, "$schema": "./n",\n"type": "object"}',
+        '{"rows": R, "$schema": "./n",\n"type": "object",\n' .. props .. "}",
+      },
+      {
+        "json",
+        '{"rows": R, "$schema": "x", /* s */ "type": "object", "description": "o"}',
+        '{"rows": R, "$schema": "./n", /* s */ "type": "object", "description": "d",\n'
+          .. props
+          .. "}",
+        '{"rows": R, "$schema": "./n", /* s */ "type": "object",\n' .. props .. "}",
+      },
+      {
+        "yaml",
+        "# t\n$schema: x\ndescription: |\n  o\n  p\n\n# r\nrows: R\nz: 1",
+        "# t\n$schema: ./n\ntype: object\ndescription: d\nproperties:\n  rows:\n    items:\n"
+          .. "      properties:\n        a: {}\n\n# r\nrows: R\nz: 1",
+        "# t\n$schema: ./n\ntype: object\nproperties:\n  rows:\n    items:\n"
+          .. "      properties:\n        a: {}\n\n# r\nrows: R\nz: 1",
+      },
+      {
+        "yaml",
+        "rows: R\n$schema: x",
+        "rows: R\n$schema: ./n\ntype: object\ndescription: d\nproperties:\n  rows:\n    items:\n"
+          .. "      properties:\n        a: {}\n",
+        "rows: R\n$schema: ./n\ntype: object\nproperties:\n  rows:\n    items:\n"
+          .. "      properties:\n        a: {}\n",
+      },
+    }) do
+      local fmt = FORMATS[c[1]]
+      local records = c[1] == "json" and '[\n {"id": 1} // one\n]' or "\n  - id: 1 # one"
+      local function text(form)
+        return (
+          form:gsub(c[1] == "json" and "R" or " R", function()
+            return records
+          end)
+        )
+      end
+      for i, members in ipairs({ full, less }) do
+        local doc = fmt.parse(text(c[2]), {})
+        doc.head, doc.tail = fmt.describe(doc.head, doc.tail, members)
+        local got = fmt.serialize(doc)
+        assert.are.equal(text(c[2 + i]), got)
+        -- Once more changes nothing.
+        doc = fmt.parse(got, {})
+        assert.are.same({ doc.head, doc.tail }, { fmt.describe(doc.head, doc.tail, members) })
+      end
+    end
+  end)
+
   it("is no table without $schema or rows, or with rows of something else", function()
     local json = "a table is an array of objects, or an object with $schema and rows"
     local yaml = "a YAML table is a sequence of mappings (- key: value), or a mapping with $schema "
@@ -117,7 +194,7 @@ describe("a table in an object", function()
     end
   end)
 
-  it("is changed by SQL in its rows only", function()
+  it("is changed by SQL in its rows and what describes them only", function()
     local dir = helpers.tmpdir()
     local function text(name)
       local f = assert(io.open(dir .. "/" .. name, "rb"))
@@ -142,8 +219,56 @@ describe("a table in an object", function()
       assert(db:exec(("DELETE FROM %s WHERE id = 1"):format(name)))
       assert(db:exec(("ALTER TABLE %s RENAME COLUMN t TO u"):format(name)))
     end
-    assert.are.equal(json:format('{"id": 2, "u": "z"}'), text("a.json"))
-    assert.are.equal(yaml:format("  - id: 2\n    u: z\n"), text("b.yaml"))
+    assert.are.equal(
+      [[
+{
+  "$schema": "./a.json", // s
+  "type": "object",
+  "properties": {
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "integer"},
+          "u": {"type": ["string", "null"]}
+        },
+        "required": ["id"],
+        "x-primary-key": ["id"]
+      }
+    }
+  },
+  "rows": [
+    {"id": 2, "u": "z"}
+  ],
+  "z": 1
+}
+]],
+      text("a.json")
+    )
+    assert.are.equal(
+      [[
+$schema: ./b.yaml
+type: object
+properties:
+  rows:
+    type: array
+    items:
+      type: object
+      properties:
+        id:
+          type: integer
+        u:
+          type: [string, "null"]
+      required: [id]
+      x-primary-key: [id]
+rows:
+  - id: 2
+    u: z
+z: 1
+]],
+      text("b.yaml")
+    )
     -- As a foreign table too.
     assert(db:exec("CREATE FOREIGN DATA WRAPPER f HANDLER file_fdw_handler"))
     assert(db:exec("CREATE SERVER s FOREIGN DATA WRAPPER f"))

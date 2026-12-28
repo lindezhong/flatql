@@ -371,9 +371,9 @@ local function scan(text, ctx, want_cst)
       local k = skip(j)
       local c = byte(text, k)
       if c == 93 then -- ]
+        doc.head = sub(text, 1, i0)
+        doc.tail = sub(text, lead_from)
         if want_cst then
-          doc.head = sub(text, 1, i0)
-          doc.tail = sub(text, lead_from)
           doc.records = records
           doc.trailing_comma = trailing
         end
@@ -429,6 +429,7 @@ local function scan(text, ctx, want_cst)
   -- none and where. The other members are doc.schema, a tree (jsonvalue.lua).
   local function object(i0)
     local schema = { t = "o", keys = {}, map = {} }
+    local members = {} -- { key, from, at, to }: where each is, and its value
     local found = false
     local j = skip(i0 + 1)
     while byte(text, j) ~= 125 do
@@ -443,6 +444,7 @@ local function scan(text, ctx, want_cst)
         fail(j, "':' expected")
       end
       j = skip(j + 1)
+      members[#members + 1] = { key = key, from = ks, at = j }
       if schema.map[key] or key == "rows" and found then
         return nil, ("a table's object has the key %q once"):format(key), ks
       elseif key == "rows" then
@@ -462,6 +464,7 @@ local function scan(text, ctx, want_cst)
         schema.map[key] = assert(jsonvalue.parse(sub(text, j, e - 1)))
         j = e
       end
+      members[#members].to = j - 1
       j = skip(j)
       local c = byte(text, j)
       if c == 44 then
@@ -474,7 +477,7 @@ local function scan(text, ctx, want_cst)
     if not found or not named or named.t ~= "s" then
       return nil, NO_TABLE, i0
     end
-    doc.schema = schema
+    doc.schema, doc.members = schema, members
     return j + 1
   end
 
@@ -498,7 +501,16 @@ local function scan(text, ctx, want_cst)
     doc.columns = columns
     return doc
   end
-  return { columns = columns, rows = rows, schema = doc.schema }
+  if doc.schema then -- (its text around the rows: storage.describe)
+    return {
+      columns = columns,
+      rows = rows,
+      schema = doc.schema,
+      head = doc.head,
+      tail = doc.tail,
+    }
+  end
+  return { columns = columns, rows = rows }
 end
 
 ---The CST of a JSON(C) text (codec/cst.lua). doc.records is nil when it is valid JSON
@@ -630,7 +642,13 @@ function M.new_field(_, rec, key, text, kind, data)
 end
 
 ---A new, empty table: "[" and "]" on lines of their own.
-function M.new_document()
+---named: the file's name, for an object whose $schema is the file itself.
+---@param named string?
+function M.new_document(named)
+  if named then
+    local text = '{\n  "$schema": %s,\n  "rows": [\n  ]\n}\n'
+    return scan(text:format(M.quote(named):gsub("%%", "%%%%")), nil, true)
+  end
   return { head = "[", records = {}, tail = "\n]\n", eol = "\n", trailing_comma = false }
 end
 
@@ -783,6 +801,71 @@ function M.alter(doc, op)
       end
     end)
   end
+end
+
+-- The members of a schema whose own are on lines of their own; the others are on their key's.
+local EXPANDED = { properties = { rows = { items = { properties = {} } } } }
+
+local function pretty(node, indent, step, eol, expanded)
+  if node.t ~= "o" or not (expanded and node.keys[1]) then
+    return jsonvalue.encode(node, true)
+  end
+  local inner, lines = indent .. step, {}
+  for i, k in ipairs(node.keys) do
+    local v = pretty(node.map[k], inner, step, eol, expanded[k])
+    lines[i] = inner .. M.quote(k) .. ": " .. v
+  end
+  return "{" .. eol .. concat(lines, "," .. eol) .. eol .. indent .. "}"
+end
+
+---The text around a table's rows with other members (its $schema and what follows): those that
+---say the same keep their text, a new one goes after the one before it. The first is there.
+---@param head string the document's
+---@param tail string
+---@param members table[] { key, node: a tree, or false for none }
+---@return string head, string tail
+function M.describe(head, tail, members)
+  local text = head .. tail
+  local doc = scan(text, nil, true)
+  local at, edits = {}, {}
+  for i, m in ipairs(doc.members) do
+    at[m.key], m.i = m, i
+  end
+  local step = doc.indent ~= "" and doc.indent or "  "
+  local prev, ending -- ending: the last member, when it goes
+  for _, want in ipairs(members) do
+    if not want[2] and at[want[1]] and at[want[1]].i == #doc.members then
+      ending = at[want[1]]
+    end
+  end
+  for _, want in ipairs(members) do
+    local key, node = want[1], want[2]
+    local m = at[key]
+    if m and node then
+      if jsonvalue.encode(doc.schema.map[key]) ~= jsonvalue.encode(node) then
+        local new = pretty(node, doc.indent, step, doc.eol, EXPANDED[key])
+        edits[#edits + 1] = { m.at, m.to, new }
+      end
+      prev = m
+    elseif node then
+      local new = pretty(node, doc.indent, step, doc.eol, EXPANDED[key])
+      new = doc.eol .. doc.indent .. M.quote(key) .. ": " .. new
+      -- After the comma and the comment on its line; the last member has none.
+      local _, comma = find(text, "^%s*,", prev.to + 1)
+      if comma and not (ending and ending.i == prev.i + 1) then
+        local _, note = find(text, "^[ \t]*//[^\r\n]*", comma + 1)
+        note = note or select(2, find(text, "^[ \t]*/%*[^\n]-%*/", comma + 1)) or comma
+        edits[#edits + 1] = { note + 1, note, new .. "," }
+      else
+        edits[#edits + 1] = { prev.to + 1, prev.to, "," .. new }
+      end
+    elseif m and m == ending then
+      edits[#edits + 1] = { doc.members[m.i - 1].to + 1, m.to, "" }
+    elseif m then
+      edits[#edits + 1] = { m.from, doc.members[m.i + 1].from - 1, "" }
+    end
+  end
+  return cst.edited(head, tail, edits)
 end
 
 M.serialize = cst.serialize

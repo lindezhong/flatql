@@ -22,7 +22,8 @@ See [example/metadata](../example/metadata/metadata.sql).
 system tables, which are JSON files in a hidden directory: `mydb/.flatql/` for a directory
 (one for its subdirectories too, the `schema` column telling them apart),
 `.notes.csv.flatql/` beside a single file (or the `meta` option's directory), in memory
-for `:memory:`. `DROP TABLE`, `DROP VIEW` and `DROP INDEX` remove the rows. They change in
+for `:memory:`. They are arrays, without the [`$schema`](tables-and-files.md#a-table-in-an-object)
+of new tables. `DROP TABLE`, `DROP VIEW` and `DROP INDEX` remove the rows. They change in
 the same commit as the data files.
 
 | Table | Like SQLite's | Columns |
@@ -129,10 +130,11 @@ schema has a default character set or a collation is for another than Unicode's
 (`databases.character_set`, `collations.character_set`). So did `periods`,
 whose rows 0.12.0 does not check; but it refuses a database with a key `WITHOUT OVERLAPS` or a
 `PERIOD` foreign key (`indexes.period`,
-`constraints.period`). A column declared `TIMETZ` or `TIME WITH TIME ZONE` holds such values from
-0.13.0 on, where 0.12.0 gave it NUMERIC affinity, as the other date and time types before 0.12.0:
-neither reads a table in which the other wrote a value of its own
-(`column t: INTEGER value 5 does not fit its type timetz`).
+`constraints.period`). A new JSON or YAML table is an object with a `$schema` since 0.14.0,
+which 0.13.0 does not read, unless made `WITH (schema = 'none')`. A column declared `TIMETZ` or
+`TIME WITH TIME ZONE` holds such values from 0.13.0 on, where 0.12.0 gave it NUMERIC affinity,
+as the other date and time types before 0.12.0: neither reads a table in which the other wrote a
+value of its own (`column t: INTEGER value 5 does not fit its type timetz`).
 
 ### `flatql.settings`
 
@@ -444,7 +446,7 @@ SQLite's PRAGMAs that describe a schema read these tables, with SQLite's columns
 | `index_list(t)` | `seq`, `name`, `unique`, `origin` (`pk`, `u`, `c`), `partial`: the table's indexes, the latest first |
 | `index_info(i)`, `index_xinfo(i)` | `seqno`, `cid` (-2 for an expression), `name`; `xinfo` also `desc`, `coll`, `key` |
 | `foreign_key_list(t)`, `foreign_key_check [(t)]` | [Foreign keys](sql.md#foreign-keys) |
-| `integrity_check [(N \| t)]`, `quick_check` | `ok`, or what breaks a NOT NULL (`NULL value in t.c`), a CHECK (`CHECK constraint failed in t`), an assertion (`assertion "a" violated`) or a type's length or range (`smallint out of range in t.c`), and the files that fail to read (`cannot read t: ...`), up to N (100) |
+| `integrity_check [(N \| t)]`, `quick_check` | `ok`, or what breaks a NOT NULL (`NULL value in t.c`), a CHECK (`CHECK constraint failed in t`), an assertion (`assertion "a" violated`) or a type's length or range (`smallint out of range in t.c`), the files that fail to read (`cannot read t: ...`) and those whose [`$schema`](schema-and-types.md#a-tables-schema-in-its-file) is not the table (`the $schema of FILE is not table t: column c`), up to N (100) |
 | `function_list` | `name`, `builtin`, `type` (`s`, or `w` for a window function or an aggregate), `enc`, `narg` (-1: a variable number), `flags` (`0x800` deterministic) |
 | `collation_list` | `seq`, `name` |
 | `pragma_list` | the PRAGMAs flatql has |

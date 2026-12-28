@@ -50,8 +50,8 @@ line title",false
   another format, keeps them.
 - Values are text until the table's declared types (or inference) say otherwise.
 - `CREATE TABLE ... USING csv WITH (delimiter = ';')` picks another delimiter; a tab
-  reads TSV. `delimiter` is the one option of csv (json and yaml have none): another
-  name fails (`the csv format has no option quote`).
+  reads TSV. `delimiter` is the one option of csv, `schema` that of [json and
+  yaml](#a-table-in-an-object): another name fails (`the csv format has no option quote`).
 - Each line keeps its line ending (CRLF or LF); new files use CRLF. A byte order mark is
   kept.
 
@@ -90,7 +90,18 @@ flatql reads a subset of YAML that covers tables:
 
 ## A table in an object
 
-The records may also be the `rows` of a JSON object or of a YAML mapping that has a `$schema`:
+The records may also be the `rows` of a JSON object or of a YAML mapping that has a `$schema`. A
+file that flatql makes for a new table is one, and describes the table as [JSON
+Schema](schema-and-types.md#a-tables-schema-in-its-file), which editors and other programs read:
+
+```sql
+CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT);         -- an object with $schema
+CREATE TABLE plain (id INTEGER) WITH (schema = 'none');          -- an array of records
+CREATE TABLE team (name TEXT) USING yaml WITH (schema = 'none'); -- a sequence of mappings
+```
+
+A file that is there already stays what it is: one that is only records never gets a `$schema`,
+whatever `ALTER TABLE` does to its table. The least a table in an object has:
 
 ```json
 {
@@ -117,8 +128,9 @@ rows:
   table too.
 - YAML's mapping is written in block style; its other values may be anything flatql reads as JSON
   in a record.
-- Without metadata the schema gives the table its columns: [A table's schema in its
-  file](schema-and-types.md#a-tables-schema-in-its-file). flatql does not write it yet.
+- Each change of the table's structure or comments is written to the schema, by the same
+  commit; without metadata the schema gives the table its columns: [A table's schema in its
+  file](schema-and-types.md#a-tables-schema-in-its-file).
 - flatql 0.13.0 and earlier do not read this form (`a table is an array of objects`).
 
 ## Formats of extensions
@@ -171,9 +183,9 @@ an empty file: JSON a record per line with the keys in the columns' order, YAML 
 style, CSV quoted only where it must be; numbers and strings spelled as flatql spells
 them (`1.50` becomes `1.5` in a REAL column, `"x\u0041"` becomes `"xA"`, a REAL column's `2` becomes
 `2.0`); every column written, a missing key as its value (`null`, or the DEFAULT). The
-file's line ending and byte order mark stay. Comments stay too: those before
-and after the records where they were, and a record's own (above it, after a value, on
-its line) on lines just above the record:
+file's line ending and byte order mark stay, as do a `$schema` and what is with it. Comments
+stay too: those before and after the records where they were, and a record's own (above it,
+after a value, on its line) on lines just above the record:
 
 ```jsonc
 [

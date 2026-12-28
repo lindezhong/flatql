@@ -93,6 +93,17 @@ function M.options(fmt, given, lenient)
     else
       x = tostring(v)
     end
+    if x ~= nil and d and d.values then
+      local known = false
+      for _, one in ipairs(d.values) do
+        known = known or one == lower(x)
+      end
+      if not known then
+        local list = table.concat(d.values, " or ")
+        E.raise("ERROR", "the %s format's option %s is %s, not %s", fmt.name, k, list, x)
+      end
+      x = lower(x)
+    end
     if x == nil and d then
       E.raise("ERROR", "the %s format's option %s takes %s, not %s", fmt.name, k, ty, tostring(v))
     end
@@ -536,6 +547,7 @@ function M.load_fast(text, fmt, opts)
       fmt = fmt,
       file = opts.file,
       lazy = true,
+      around = t.schema and { schema = t.schema, head = t.head, tail = t.tail } or nil,
     }
     sysversion.split(s)
     return s
@@ -571,9 +583,11 @@ function M.materialize(store, text, opts)
   end
   store.history = full.history
   store.doc, store.recof, store.orig, store.lazy = full.doc, full.recof, full.orig, nil
+  store.around = nil
 end
 
----A store for a table that has no file yet (created on its first write).
+---A store for a table that has no file yet (created on its first write). opts: { file, options,
+---itself }; itself: what a $schema that names the file is, when it may have one.
 function M.empty(fmt, def, opts)
   opts = opts or {}
   if fmt.level ~= "cst" then
@@ -581,7 +595,7 @@ function M.empty(fmt, def, opts)
   end
   local doc = fmt.new_document(
     M.column_names(def),
-    { file = opts.file, options = M.options(fmt, opts.options, true) }
+    { file = opts.file, options = M.options(fmt, opts.options, true), itself = opts.itself }
   )
   return {
     def = def,
@@ -965,6 +979,9 @@ function M.altered(store, def, map, value, op, file)
       end
       E.raise("ERROR", "format %s: %s", fmt.name or "?", tostring(err))
     end
+    if op.op == "rename" and doc.schema then
+      require("flatql.tableschema").rename(doc.schema, op.old, op.new)
+    end
   end
   new.recof, new.orig = {}, {}
   for rec, vals in pairs(store.orig) do
@@ -1031,6 +1048,80 @@ function M.vacuumed(store, keep)
     finish(olds)
   end
   return new
+end
+
+---What a store's file says of its table: its members but the rows, a tree; nil when it is only
+---records.
+---@param store table
+---@return table?
+function M.schema(store)
+  local part = store.lazy and store.around or store.doc
+  return part and store.fmt and store.fmt.describe and part.schema or nil
+end
+
+---Write other members into the text around a store's rows (the format's describe); the rows are
+---not read. Returns whether the text changed, and all of it when the store is lazy.
+---@param store table one M.schema gives a tree for
+---@param members table[] { key, node or false }
+---@return boolean changed, string? text
+function M.describe(store, members)
+  local part = store.lazy and store.around or store.doc
+  local head, tail = store.fmt.describe(part.head, part.tail, members)
+  local text
+  if head == part.head and tail == part.tail then
+    return false
+  elseif store.lazy then
+    text = head .. store.source:sub(#part.head + 1, #store.source - #part.tail) .. tail
+  end
+  if part.rows_at then -- (YAML: where an empty table's [] goes)
+    part.rows_at = part.rows_at + #head - #part.head
+  end
+  part.head, part.tail = head, tail
+  local old, schema, named = part.schema, { t = "o", keys = {}, map = {} }, {}
+  local function put(key, node)
+    if node then
+      schema.keys[#schema.keys + 1] = key
+      schema.map[key] = node
+    end
+  end
+  for _, m in ipairs(members) do
+    put(m[1], m[2])
+    named[m[1]] = true
+  end
+  for _, k in ipairs(old.keys) do
+    put(k, not named[k] and old.map[k])
+  end
+  part.schema = schema
+  return true, text
+end
+
+---The rows of a system table that a commit would write, those it would remove and what the
+---changed ones were: which tables they are of (databases.lua).
+---@param store table with its CST
+---@return table[]
+function M.changes(store)
+  local out, live = {}, {}
+  for _, row in ipairs(store.rows) do
+    local rec = store.recof[row]
+    local orig = rec and store.orig[rec]
+    if rec then
+      live[rec] = true
+    end
+    local changed = not orig
+    for cid = 1, orig and #store.def.columns or 0 do
+      changed = changed or not same(orig[cid], row[cid])
+    end
+    if changed then
+      out[#out + 1] = row
+      out[#out + 1] = orig
+    end
+  end
+  for rec, orig in pairs(store.orig) do
+    if not live[rec] then
+      out[#out + 1] = orig
+    end
+  end
+  return out
 end
 
 ---The text of a store's document; a rewrite format's: its rows encoded.
