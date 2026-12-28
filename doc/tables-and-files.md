@@ -181,21 +181,33 @@ What a statement writes there:
 | DATE, TIME, TIMESTAMP | Excel's number, with a format that shows it; text for what Excel has no number for: a time zone, years before 1900, parts of a millisecond |
 | TEXT, and all other types | text: `007` stays `007`; BLOB is base64, JSON and arrays their JSON |
 | NULL | an empty cell |
+| CREATE TABLE | a new sheet, the last one: the names in row 1, a [note](schema-and-types.md#in-the-notes-of-an-excel-sheet) on each, a number format for each column's type (`0.00`, a date's, text) |
+| ALTER TABLE ... RENAME TO | the sheet's new name, in every formula and name too |
+| ADD COLUMN | a column beside the last, its default in every row |
+| RENAME COLUMN | the name in row 1; for an Excel table also in formulas that say `Table[column]` |
+| DROP COLUMN | the column goes from the sheet, all of it, and those on its right move left, as *Delete Sheet Columns* does |
+| ALTER COLUMN ... TYPE | the values, and the number format where it is the old type's |
+| DROP TABLE | the sheet goes, with its charts, notes and pictures; a formula that names it says `#REF!` |
 
+- A sheet's name has 31 characters at most, none of `[ ] : * ? / \`, no `'` at an end, and is not
+  `History`: `CREATE TABLE` and `RENAME TO` fail for another.
+- A new table takes the place of a blank sheet of its name. When the sheet has something, `CREATE
+  TABLE` declares it, as it does a file that is there.
 - A cell with a formula keeps it: an `UPDATE` that would change its value fails (`cannot update
   total: cell F2 of sheet orders has a formula`). flatql has Excel compute every formula when it
   opens the file; until it saves it, a query sees the values of before. LibreOffice shows those
   too, unless its option *Recalculation on File Load* for Excel files is *Always* (or
   *Recalculate Hard* is chosen).
-- When rows move, so does all that names their cells, on every sheet: formulas, names, merged
-  cells, formats by condition, validations, links, filters, notes, page breaks, print areas,
-  pictures, charts, what a pivot table reads. A formula of a cell that is gone says `#REF!`, as in
-  Excel; an area keeps what is left of it.
+- When rows or columns move, so does all that names their cells, on every sheet: formulas, names,
+  merged cells, formats by condition, validations, links, filters, notes, page breaks, print
+  areas, pictures, charts, what a pivot table reads. A formula of a cell that is gone says
+  `#REF!`, as in Excel; an area keeps what is left of it.
 - An Excel table grows above its total row, whose cells and all below move down; an area over all
   the table's rows (`SUM(C3:C6)`) has the new ones too. It never loses its last row: without rows
   it has a blank one.
 - A `DELETE` fails, and changes nothing, when a row has a value beside the sheet's Excel table, or
-  is a part of an array formula's cells.
+  is a part of an array formula's cells; so does `DROP COLUMN` for the column's cells above or
+  below the table.
 - What names a cell in a text (`INDIRECT("A5")`), in a macro or in another workbook's file is not
   changed.
 - Types and constraints may be in the sheet itself, as SQL in the [notes of the cells that name the

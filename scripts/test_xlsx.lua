@@ -243,8 +243,9 @@ scenario("notes", "example/excel/db/shop.xlsx", {
   "C1 s 'price' [General] note 'DECIMAL(8,2) CHECK (price > 0)\\n-- in EUR & <without> tax'",
 })
 
--- Rows deleted: LibreOffice deletes the same rows of the same workbook, and has everything where
--- flatql has it (scripts/xlsxcheck/oracle.py; what the workbook has: references.py).
+-- Rows deleted, a column or a sheet dropped, a sheet renamed: LibreOffice does the same to the same
+-- workbook, and has everything where flatql has it (scripts/xlsxcheck/oracle.py; what the workbook
+-- has: references.py).
 if has.office and has.openpyxl then
   local uno = tools.run("python3 -c 'import uno' >/dev/null 2>&1")
   if uno then
@@ -252,13 +253,21 @@ if has.office and has.openpyxl then
     report(made == "", "openpyxl writes a workbook with references", made)
     saved(WORK .. "/refs.xlsx", WORK .. "/refs")
     for _, c in ipairs({
-      { "delete", "It's data", "n IN (40, 50, 90)", "4 5 9" },
-      { "delete-table", "tab", "q IN (2, 3)", "3 4" },
-      { "delete-last", "tab", "q = 5", "6" },
-      { "delete-first", "It's data", "id = 1", "2" },
+      { "delete", "It's data", "DELETE FROM $ WHERE n IN (40, 50, 90)", "4 5 9" },
+      { "delete-table", "tab", "DELETE FROM $ WHERE q IN (2, 3)", "3 4" },
+      { "delete-last", "tab", "DELETE FROM $ WHERE q = 5", "6" },
+      { "delete-first", "It's data", "DELETE FROM $ WHERE id = 1", "2" },
+      { "drop-column", "It's data", "ALTER TABLE $ DROP COLUMN twice", "column:C" },
+      { "drop-last", "It's data", "ALTER TABLE $ DROP COLUMN note", "column:E" },
+      { "rename-sheet", "It's data", "ALTER TABLE $ RENAME TO [new & old]", "'rename:new & old'" },
+      { "drop-sheet", "It's data", "DROP TABLE $", "remove" },
     }) do
       local before = WORK .. "/refs/refs.xlsx"
-      scenario(c[1], before, { ('DELETE FROM "%s" WHERE %s'):format(c[2], c[3]) }, {}, {})
+      local sql = { (c[3]:gsub("%$", '"' .. c[2] .. '"')) }
+      if not sql[1]:find("^DELETE") then -- (an inferred table is not altered: declared first)
+        table.insert(sql, 1, ('CREATE TABLE "%s" (id, n, twice, "sum above", note)'):format(c[2]))
+      end
+      scenario(c[1], before, sql, {}, {})
       local out = output(
         ("timeout 60 python3 scripts/xlsxcheck/oracle.py %s %s %s %s %s"):format(
           q(WORK .. "/office"),
@@ -268,7 +277,7 @@ if has.office and has.openpyxl then
           c[4]
         )
       )
-      report(out:find(", 0 differ\n", 1, true) ~= nil, c[1] .. ": as LibreOffice deletes", out)
+      report(out:find(", 0 differ\n", 1, true) ~= nil, c[1] .. ": as LibreOffice does it", out)
     end
     scenario("insert-table", WORK .. "/refs/refs.xlsx", {
       "INSERT INTO tab VALUES (6, 36), (7, 49)",

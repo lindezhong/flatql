@@ -166,8 +166,9 @@ What is said above of `$schema` holds for notes: the metadata has the say once t
 declared, every change of the structure or of a comment writes the notes that differ in the same
 commit, `PRAGMA integrity_check` tells of others (`the notes of mydb/sales.xlsx are not table
 orders: column amount`), and foreign keys, indexes and the names of constraints are not in them. A
-column of a domain, or of an extension's type, has the type it is made of. A sheet that is there
-already and has no such notes gets none, but by `CREATE TABLE ... WITH (schema = 'self')`.
+column of a domain, or of an extension's type, has the type it is made of. A sheet that `CREATE
+TABLE` makes has notes, but `WITH (schema = 'none')`; one that is there already and has no such
+notes gets none, but `WITH (schema = 'self')`.
 
 Notes are flatql's check of what statements write, and of the file in `integrity_check`. Excel does
 not check them; its own data validation is another thing, which flatql keeps and does not read.

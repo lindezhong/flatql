@@ -1700,6 +1700,9 @@ local function load(self, sc, name, def, old)
         self.realm:unavailable_hint()
       )
     end
+    if info.book then
+      return with_indexes(self, workbook.store(self, info, def, fmt, stamp), def)
+    end
     local path = info.single and info.single.path or join(info.path, def.name .. "." .. ext)
     local st = storage.empty(fmt, def, {
       file = path,
@@ -2015,6 +2018,26 @@ function Dbs:replace_store(sc, name, st)
   end
 end
 
+---A sheet for a table CREATE TABLE makes in a workbook's database; its undo, nil elsewhere.
+---@param schema string
+---@param name string
+---@return (fun())? undo
+function Dbs:new_sheet(schema, name)
+  local d, sc = self:unit_of(schema)
+  if d ~= self then
+    return d:new_sheet(sc, name)
+  end
+  local info = self.dirs[sc]
+  return info and info.book and workbook.add(workbook.entry(self, info, stamp), name) or nil
+end
+
+---Whether a file of a table (Dbs:data_file) is a sheet with nothing in it.
+---@param file table?
+---@return boolean
+function M.blank_sheet(file)
+  return file ~= nil and file.sheet ~= nil and workbook.blank(file.entry, { sheet = file.sheet })
+end
+
 ---The file a table of that name would have in a schema (ALTER TABLE ... RENAME TO), nil
 ---in memory and temp; raises when a file is there already.
 ---@param schema string
@@ -2029,7 +2052,8 @@ function Dbs:new_path(schema, name, ext)
   if self.unit.kind == "memory" or sc == "temp" then
     return nil
   elseif self.dirs[sc].book then
-    E.raise("UNSUPPORTED", "ALTER TABLE renames no sheet yet")
+    workbook.check_name(workbook.entry(self, self.dirs[sc], stamp), name)
+    return self.dirs[sc].book.path
   end
   local path = join(self.dirs[sc].path, name .. "." .. ext)
   if self.fs.exists(path) and self.pending.removes[path] == nil then
@@ -2055,7 +2079,9 @@ function Dbs:rename_store(schema, old, new, st)
   local ost = self.stores[okey]
   local info = self.dirs[sc]
   local f = info and info.files[lower(old)]
-  local opath = ost and ost.file and not ost.new and ost.file
+  local entry = info and info.book and workbook.entry(self, info, stamp)
+  local unname = entry and workbook.rename(entry, old, new)
+  local opath = not entry and ost and ost.file and not ost.new and ost.file
   local was_dirty = ost and self.dirty[ost]
   self.stores[okey] = nil
   if ost then
@@ -2071,13 +2097,16 @@ function Dbs:rename_store(schema, old, new, st)
   st.owner, st.key = self, nkey
   self.stores[nkey] = st
   self.gen = (self.gen or 0) + 1
-  if opath or was_dirty then -- (a table with no file yet gets one when it is written)
+  if entry or opath or was_dirty then -- (a table with no file yet gets one when it is written)
     self:touch(st)
   end
   local unop = st.def.autoincrement and self:autoinc_op({ "rename", okey, nkey })
   return function()
     if unop then
       unop()
+    end
+    if unname then
+      unname()
     end
     self.dirty[st] = nil
     self.stores[nkey] = nil
@@ -2184,17 +2213,15 @@ function Dbs:drop_store(schema, name)
     d.touched = true
     return d:drop_store(sc, name)
   end
-  if self.dirs[schema] and self.dirs[schema].book then
-    E.raise("UNSUPPORTED", "DROP TABLE removes no sheet yet")
-  end
   local key = schema .. "\0" .. lower(name)
   local st = self.stores[key]
   local info = self.dirs[schema]
+  local unlist = info and info.book and workbook.remove(workbook.entry(self, info, stamp), name)
   local f = info and info.files[lower(name)]
-  if not f and not (st and st.file) then
+  if not f and not unlist and not (st and st.file) then
     f = file_of(self, schema, name) -- its store let go by the cache (or never read)
   end
-  local path = (st and st.file and not st.new and st.file) or (f and f.path)
+  local path = not unlist and (st and st.file and not st.new and st.file or f and f.path)
   local def = st and st.def or self.catalog:def(schema, name)
   local unop = def and def.autoincrement and self:autoinc_op({ "remove", key })
   self.stores[key] = nil
@@ -2213,6 +2240,9 @@ function Dbs:drop_store(schema, name)
   return function()
     if unop then
       unop()
+    end
+    if unlist then
+      unlist()
     end
     self.stores[key] = st
     self.gen = (self.gen or 0) + 1
@@ -2365,7 +2395,7 @@ end
 ---@param sql_path any?
 ---@param set string? its default character set
 ---@return fun()?
-function Dbs:create_database(name, if_not_exists, sql_path, set)
+function Dbs:create_database(name, if_not_exists, sql_path, set, using)
   single_file(self, "CREATE DATABASE")
   local key = lower(name)
   if name:sub(1, 1) == "." then
@@ -2382,6 +2412,16 @@ function Dbs:create_database(name, if_not_exists, sql_path, set)
     end
     E.raise("ERROR", "database %s already exists", name)
   end
+  if using then
+    using = using:lower()
+    if not (self.realm:format(using) and container(self, using)) then
+      E.raise("ERROR", "CREATE DATABASE ... USING wants xlsx or xlsm, not %s", using)
+    elseif self.unit.kind == "memory" then
+      E.raise("ERROR", "a database in memory has no workbook")
+    elseif info and adopt and (info.book and info.book.ext) ~= using then
+      E.raise("ERROR", "database %s is there already, and is no .%s file", name, using)
+    end
+  end
   local undo_catalog = self.catalog:add_database(name, sql_path, set)
   if self.unit.kind == "memory" then
     self.names[#self.names + 1] = key
@@ -2394,6 +2434,27 @@ function Dbs:create_database(name, if_not_exists, sql_path, set)
     info.origin = "create"
     return function()
       info.origin = "subdir"
+      undo_catalog()
+    end
+  end
+  if using then
+    local path = join(self.unit.root, name .. "." .. using)
+    local removed = self.pending.removes[path]
+    if self.fs.exists(path) and removed == nil then
+      undo_catalog()
+      E.raise("ERROR", "the file %s already exists", path)
+    end
+    local made = workbook.info(name, self.unit.root, path, using, "create")
+    self.pending.removes[path] = nil
+    self.books[path] = workbook.made(path, using, removed)
+    self.dirs[key] = made
+    self.names[#self.names + 1] = key
+    self.gen = (self.gen or 0) + 1
+    return function()
+      self.dirs[key], self.books[path] = nil, nil
+      remove_name(self, key)
+      self.pending.removes[path] = removed
+      self.gen = (self.gen or 0) + 1
       undo_catalog()
     end
   end
@@ -2544,8 +2605,20 @@ function Dbs:drop_database(name, if_exists)
     E.raise("ERROR", "cannot drop database %s: it is attached (DETACH it)", name)
   end
   local info = self.dirs[key]
-  if info and info.book then
-    E.raise("UNSUPPORTED", "DROP DATABASE removes no workbook yet")
+  local entry = info and info.book and workbook.entry(self, info, stamp)
+  local text = entry and (entry.source or false)
+  if entry then
+    local odd = workbook.strangers(entry)
+    if #odd > 0 then
+      E.raise(
+        "ERROR",
+        "cannot drop database %s: its workbook has the sheet%s %s, which %s no table",
+        name,
+        #odd == 1 and "" or "s",
+        table.concat(odd, ", "),
+        #odd == 1 and "is" or "are"
+      )
+    end
   elseif info then
     local odd = strangers(self, info.path)
     if #odd > 0 then
@@ -2581,7 +2654,12 @@ function Dbs:drop_database(name, if_exists)
     self.current = "main"
   end
   local made
-  if info then
+  if entry then
+    self.dirs[key], self.books[info.book.path] = nil, nil
+    if text then
+      self.pending.removes[info.book.path] = text
+    end
+  elseif info then
     self.dirs[key] = nil
     made = self.pending.mkdirs[info.path]
     if made then
@@ -2594,7 +2672,10 @@ function Dbs:drop_database(name, if_exists)
   end
   self.gen = (self.gen or 0) + 1
   return function()
-    if info then
+    if entry then
+      self.dirs[key], self.books[info.book.path] = info, entry
+      self.pending.removes[info.book.path] = nil
+    elseif info then
       self.dirs[key] = info
       self.pending.rmdirs[info.path] = nil
       self.pending.mkdirs[info.path] = made
@@ -2790,7 +2871,7 @@ local function renew_books(self)
         keys[#keys + 1] = key
       end
     end
-    if not mine and not fresh(self, entry) then
+    if not (mine or entry.view or entry.noted) and not fresh(self, entry) then
       self.books[path] = nil
       for _, key in ipairs(keys) do
         self.stores[key] = nil
@@ -3062,6 +3143,16 @@ end
 -- databases' directories; and what must still be on disk (REPEATABLE READ: all the
 -- transaction read; READ COMMITTED and SERIALIZABLE: what it writes).
 local function plan_of(self)
+  -- A new table's sheet is made though it has no row yet.
+  for _, info in pairs(self.dirs) do
+    local entry = info.book and self.books[info.book.path]
+    for _, slot in ipairs(entry and entry.view or {}) do
+      if slot.sheet.new and not slot.blank then
+        local _, _, st = self:find(info.name, slot.name)
+        self:touch(st)
+      end
+    end
+  end
   local described = {}
   if not (self.unit.kind == "memory" or self.readonly) then
     described = describe_files(self)
@@ -3118,7 +3209,7 @@ local function plan_of(self)
     end
   end
   for _, entry in pairs(self.books) do
-    if entry.noted then
+    if entry.noted or entry.view then
       books[entry] = books[entry] or {}
     end
   end

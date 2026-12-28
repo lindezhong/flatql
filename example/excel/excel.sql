@@ -99,3 +99,40 @@ UPDATE shop.products SET price = 0 WHERE id = 1;
 PRAGMA integrity_check;
 -- integrity_check
 -- ok
+
+-- A renamed sheet or column is renamed in every formula. A new column goes beside the last; a
+-- dropped one takes its cells out of the sheet, the note with them.
+
+ALTER TABLE shop.products RENAME TO goods;
+
+ALTER TABLE shop.goods ADD COLUMN stock INTEGER DEFAULT 10;
+
+SELECT * FROM shop.goods;
+-- id | name   | price | stock
+-- 1  | tea    | 3.50  | 10
+-- 2  | cup    | 8.00  | 10
+-- 3  | kettle | 45.00 | 10
+
+-- CREATE DATABASE ... USING xlsx makes a workbook, db/report.xlsx, and CREATE TABLE a sheet in it,
+-- with its notes and with formats for its cells.
+
+CREATE DATABASE report USING xlsx;
+
+CREATE TABLE report.sold (product TEXT PRIMARY KEY, quantity INTEGER NOT NULL, first DATE);
+
+INSERT INTO report.sold
+SELECT p.name, sum(o.quantity), min(o.day)
+FROM shop.orders o JOIN shop.goods p ON p.id = o.product GROUP BY p.name;
+
+SELECT * FROM report.sold ORDER BY product;
+-- product | quantity | first
+-- cup     | 6        | 2026-03-05
+-- kettle  | 2        | 2026-03-02
+-- tea     | 2        | 2026-03-09
+
+-- DROP DATABASE removes the workbook, unless it has a sheet that is no table.
+
+DROP DATABASE shop;
+-- error: cannot drop database shop: its workbook has the sheet readme, which is no table
+
+DROP DATABASE report;

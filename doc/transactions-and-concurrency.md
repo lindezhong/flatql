@@ -127,7 +127,7 @@ files go.
 
 `CREATE DATABASE` makes its directory before step 1; `DROP DATABASE` removes its directory
 in step 3, after the tables' files, and fails the commit, changing nothing, if a file it
-does not know appeared in it meanwhile.
+does not know appeared in it meanwhile. A workbook (`USING xlsx`) is a file as any other.
 
 An extension's upgrade ([Extensions](extensions.md#versions-and-upgrades)) is one such
 commit, under the exclusive lock: the rewritten tables, the new `extversion` and the

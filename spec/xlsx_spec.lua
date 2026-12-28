@@ -382,19 +382,6 @@ for _, backend in ipairs(F.ORDER) do
         assert.are.same({ "2" }, all(db, "SELECT count(*) FROM items WHERE price = 1"))
       end)
 
-      it("makes, removes and renames no sheet yet", function()
-        write(dir .. "/data.xlsx", W.make({ sheets = USERS }))
-        open(dir)
-        for _, sql in ipairs({
-          "CREATE TABLE data.t (a)",
-          "DROP TABLE data.users",
-          "DROP DATABASE data",
-        }) do
-          assert.are.equal("UNSUPPORTED", fails(db, sql).code, sql)
-        end
-        assert.are.same({ "1|Ana", "2|Ben" }, all(db, "SELECT * FROM data.users"))
-      end)
-
       it("reads again what another program saved", function()
         write(dir .. "/data.xlsx", W.make({ sheets = USERS }))
         open(dir .. "/data.xlsx")
@@ -469,7 +456,7 @@ for _, backend in ipairs(F.ORDER) do
       it("is no format of a table", function()
         open(dir)
         assert.are.equal(
-          "a file of the format xlsx is a database, not a table",
+          "a file of the format xlsx is a database, not a table: CREATE DATABASE name USING xlsx",
           fails(db, "CREATE TABLE t (a) USING xlsx").message
         )
         local d, err = flatql.open(dir, { fs = backend, format = "xlsx" })

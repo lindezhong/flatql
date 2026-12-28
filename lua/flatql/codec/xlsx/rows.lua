@@ -221,6 +221,18 @@ function M.encode_value(doc, kind, data, old, _, v)
   return cell(doc, X.attr(old.text, "r"), s, ty, inner, shows), "value", v
 end
 
+-- The style a sheet gives a column's cells that have none (<cols>).
+local function column_style(doc, c)
+  local _, _, _, cols = X.element(doc.head, "cols")
+  for _, _, tag in X.elements(cols, "col") do
+    local a, b = tonumber(X.attr(tag, "min")), tonumber(X.attr(tag, "max"))
+    if a and b and a <= c and c <= b then
+      return tonumber(X.attr(tag, "style")) or 0
+    end
+  end
+  return 0
+end
+
 -- The style of the cells of a column: of its last row that has a cell there.
 local function style_of(doc, name)
   for i = #doc.records, 1, -1 do
@@ -229,16 +241,48 @@ local function style_of(doc, name)
       return tonumber(X.attr(f.value.text, "s")) or 0
     end
   end
-  return 0
+  return column_style(doc, doc.col[name])
 end
 
--- The column of a name; raises when the sheet has none: a declared table's that it lacks.
-local function column(doc, key)
-  local c = doc.col[key]
-  if not c then
-    E.raise("UNSUPPORTED", "sheet %s has no column %s to write to", doc.sheet.name, key)
+-- The number format that shows a type's values, for the cells of a column flatql makes; nil: none.
+local function format_of(col)
+  local affinity = col and col.affinity
+  if affinity == "TEXT" then
+    return "@"
+  elseif affinity == "DATE" then
+    return M.FORMATS.date
+  elseif affinity == "TIME" or affinity == "TIMESTAMP" then
+    return M.FORMATS[affinity:lower()]
+  elseif affinity == "DECIMAL" then
+    local digits, scale = (col.type or ""):match("%(%s*(%d+)%s*,%s*(%d+)%s*%)")
+    local n = tonumber(scale)
+    if n and tonumber(digits) <= 15 then
+      ---@cast n integer
+      return n > 0 and "0." .. ("0"):rep(n) or "0"
+    end
   end
-  return c
+  return nil
+end
+
+-- The <col> of a column flatql makes: as wide as its name, its type's format.
+local function col_tag(book, c, name, col)
+  local code = format_of(col)
+  local s = code and styles.with(book:styles(), 0, code) or 0
+  return format(
+    '<col min="%d" max="%d" width="%d" customWidth="1"%s/>',
+    c,
+    c,
+    math.max(10, math.min(#name + 2, 40)),
+    s ~= 0 and format(' style="%d"', s) or ""
+  )
+end
+
+-- The column of a name, made when the sheet has none: a declared table's that it lacks.
+local function column(doc, key)
+  if not doc.col[key] then
+    M.alter(doc, { op = "add", name = key })
+  end
+  return doc.col[key]
 end
 
 ---The parts of a record's new cell, for a column it has none of (cst.add_field).
@@ -475,10 +519,10 @@ end
 function M.moved(doc)
   settle(doc)
   push(doc)
-  if not doc.ops then
+  if not (doc.ops or doc.cops) then
     return nil
   end
-  local move = shift.move(doc.sheet, doc.ops)
+  local move = shift.move(doc.sheet, doc.ops, doc.cops)
   doc.head, doc.tail = shift.sheet(move, doc.head), shift.sheet(move, doc.tail)
   for _, rec in ipairs(doc.records) do
     for _, p in ipairs(rec.parts) do
@@ -489,6 +533,369 @@ function M.moved(doc)
     end
   end
   return move
+end
+
+-- Columns ------------------------------------------------------------------------------------
+
+-- The cells in a text each as change(cell, column) gives it; nil: gone.
+local function cells_changed(text, change)
+  if not find(text, "<row", 1, true) then
+    return text
+  end
+  local stop = find(text, "</sheetData>", 1, true) or #text + 1
+  local out, from = {}, 1
+  for _, _, _, _, a, b in S.rows(text, 1, stop - 1) do
+    for cs, ce, c in S.cells(text, a, b) do
+      out[#out + 1] = sub(text, from, cs - 1)
+      out[#out + 1] = change(sub(text, cs, ce), c) or ""
+      from = ce + 1
+    end
+  end
+  out[#out + 1] = sub(text, from)
+  return table.concat(out)
+end
+
+local function in_column(text, c)
+  local tag = text:match("^<[^>]*>")
+  local r = X.attr(tag, "r"):match("%d+$")
+  return X.set_attr(tag, "r", S.letters(c) .. r) .. sub(text, #tag + 1)
+end
+
+-- The columns of a sheet moved: each cell to column(c), nil when it goes.
+local function recolumned(doc, now)
+  local function change(text, c)
+    local to = now(c)
+    return to and (to == c and text or in_column(text, to)) or nil
+  end
+  doc.head, doc.tail = cells_changed(doc.head, change), cells_changed(doc.tail, change)
+  for _, rec in ipairs(doc.records) do
+    rec.lead = cells_changed(rec.lead, change)
+    for i = #rec.parts, 1, -1 do
+      local p = rec.parts[i]
+      if type(p) == "table" then
+        local v = p.value or p
+        local text = change(v.text, p.c)
+        if text then
+          v.text, p.c = text, now(p.c)
+        else
+          table.remove(rec.parts, i)
+        end
+      end
+    end
+  end
+end
+
+-- A cell of a column with a value that is not the table's (its total row is): its name; nil: none.
+local function other_value(doc, c)
+  local found
+  local t = doc.layout.table
+  local first, last = doc.layout.row, t and t.r2 or doc.layout.row
+  local function look(text)
+    cells_changed(text, function(cell_text, at)
+      local ref = X.attr(cell_text, "r") or ""
+      local r = tonumber(ref:match("%d+$")) or 0
+      local own = c <= doc.layout.c2 and r >= first and r <= last
+      if at == c and find(cell_text, "<[vfi][s%s>]") and not own then
+        found = found or ref
+      end
+      return cell_text
+    end)
+  end
+  look(doc.head)
+  look(doc.tail)
+  return found
+end
+
+-- The header's cell of a column written; at the end of its row when it has none.
+local function name_column(doc, c, name)
+  local row, ref = doc.layout.row, S.letters(c) .. doc.layout.row
+  local ty, inner = text_cell(name)
+  for s, _, r, _, a, b in S.rows(doc.head, 1, #doc.head) do
+    if r == row then
+      local style, at, to = 0, nil, nil
+      for cs, ce, n, attrs in S.cells(doc.head, a, b) do
+        if n < c then
+          style = tonumber(X.attr(attrs, "s")) or 0 -- (as the name before it looks)
+        elseif n == c then
+          style, at, to = tonumber(X.attr(attrs, "s")) or 0, cs, ce
+        elseif not at then
+          at, to = cs, cs - 1
+        end
+      end
+      if not at then
+        at = assert(find(doc.head, "</row>", s, true))
+        to = at - 1
+      end
+      doc.head = sub(doc.head, 1, at - 1)
+        .. cell(doc, ref, style, ty, inner)
+        .. sub(doc.head, to + 1)
+      return
+    end
+  end
+end
+
+-- Formulas that cells share, written in each, before cells move sideways.
+local function unshare(doc)
+  local masters = {}
+  for _ = 1, 2 do
+    each_text(doc, function(text)
+      return shift.expand(text, masters)
+    end)
+  end
+end
+
+local function move_columns(doc, op)
+  unshare(doc)
+  local map = formula.map({ op }, formula.COLUMNS)
+  recolumned(doc, function(c)
+    return map.area(c, c)
+  end)
+  doc.cops = doc.cops or {}
+  table.insert(doc.cops, op)
+end
+
+-- The layout again from the names by column.
+local function relaid(doc, at)
+  local layout = doc.layout
+  local list = {}
+  for c in pairs(at) do
+    list[#list + 1] = c
+  end
+  table.sort(list)
+  layout.at, layout.names, doc.col, doc.columns = at, {}, {}, {}
+  layout.c1, layout.c2 = list[1], list[#list]
+  for i, c in ipairs(list) do
+    layout.names[i], doc.columns[i], doc.col[at[c]] = at[c], at[c], c
+  end
+  if doc.schema then
+    doc.schema.columns = layout.names
+  end
+end
+
+local function add_column(doc, op)
+  local layout = doc.layout
+  local c = layout.c2 + 1
+  if c > formula.COLUMNS then
+    E.raise("ERROR", "sheet %s is full: it has %d columns", doc.sheet.name, formula.COLUMNS)
+  end
+  local taken = other_value(doc, c)
+  for _, rec in ipairs(doc.records) do
+    for _, p in ipairs(rec.parts) do
+      taken = taken or type(p) == "table" and p.c == c and find(p.text, "<[vfi][s%s>]")
+    end
+  end
+  if taken then -- (beside an Excel table: what is there moves right)
+    move_columns(doc, { at = c, n = 1 })
+  end
+  local at = {}
+  for k, name in pairs(layout.at) do
+    at[k] = name
+  end
+  at[c] = op.name
+  name_column(doc, c, op.name)
+  relaid(doc, at)
+  -- Its cells' format, where the sheet has none for the column.
+  local s, e, tag, cols = X.element(doc.head, "cols")
+  local covered = false
+  for _, _, t in X.elements(cols, "col") do
+    covered = covered or (tonumber(X.attr(t, "max")) or 0) >= c
+  end
+  if op.col and not covered and format_of(op.col) then
+    local new = col_tag(doc.book, c, op.name, op.col)
+    if s then
+      doc.head = sub(doc.head, 1, s - 1) .. tag .. cols .. new .. "</cols>" .. sub(doc.head, e + 1)
+    else
+      local data = assert(find(doc.head, "<sheetData", 1, true))
+      doc.head = sub(doc.head, 1, data - 1) .. "<cols>" .. new .. "</cols>" .. sub(doc.head, data)
+    end
+  end
+  local lit = op.literal
+  for _, rec in ipairs(lit and lit.kind ~= nil and doc.records or {}) do
+    local old = 0
+    for i = #rec.parts, 1, -1 do
+      local p = rec.parts[i]
+      if type(p) == "table" and p.c == c and not p.key then
+        old = tonumber(X.attr(p.text, "s")) or 0
+        table.remove(rec.parts, i)
+      end
+    end
+    if lit.extra.inner ~= "" then
+      local s0 = old ~= 0 and old or column_style(doc, c)
+      local ref = S.letters(c) .. rec.r
+      local text = cell(doc, ref, s0, lit.extra.ty, lit.extra.inner, lit.extra.shows)
+      local value = { text = text, kind = lit.kind, data = lit.data }
+      local f = { key = op.name, c = c, value = value, parts = { value } }
+      local place = #rec.parts
+      for i = #rec.parts, 2, -1 do
+        local p = rec.parts[i]
+        if type(p) == "table" and p.c > c then
+          place = i
+        end
+      end
+      table.insert(rec.parts, place, f)
+      rec.fields[#rec.fields + 1] = f
+      rec.by_name[op.name] = f
+    end
+  end
+end
+
+local function drop_column(doc, name)
+  local c = doc.col[name]
+  if not c then
+    return
+  end
+  local other = other_value(doc, c)
+  if other then
+    E.raise(
+      "ERROR",
+      "cannot drop column %s: cell %s of sheet %s, not of the table, has a value",
+      name,
+      other,
+      doc.sheet.name
+    )
+  end
+  local arrays = {}
+  each_text(doc, function(text)
+    shift.arrays(text, arrays)
+    return text
+  end)
+  for _, a in ipairs(arrays) do
+    if a.c1 <= c and c <= a.c2 and a.c1 < a.c2 then
+      E.raise("ERROR", "cannot drop column %s: it is a part of the array formula %s", name, a.ref)
+    end
+  end
+  for _, rec in ipairs(doc.records) do
+    rec.by_name[name] = nil
+    for i = #rec.fields, 1, -1 do
+      if rec.fields[i].key == name then
+        table.remove(rec.fields, i)
+      end
+    end
+  end
+  move_columns(doc, { gone = { c } })
+  local at = {}
+  for k, n in pairs(doc.layout.at) do
+    if k ~= c then
+      at[k > c and k - 1 or k] = n
+    end
+  end
+  relaid(doc, at)
+end
+
+---ALTER TABLE's change to the columns (as JSON's alter; "add" with op.literal, the default's cell,
+---written in every row; op.col the column, for its format).
+---@param doc table
+---@param op table
+function M.alter(doc, op)
+  if op.op == "add" then
+    add_column(doc, op)
+  elseif op.op == "drop" then
+    drop_column(doc, op.name)
+  elseif doc.col[op.old] then
+    local c, at = doc.col[op.old], {}
+    name_column(doc, c, op.new)
+    for k, name in pairs(doc.layout.at) do
+      at[k] = k == c and op.new or name
+    end
+    relaid(doc, at)
+    for _, rec in ipairs(doc.records) do
+      local f = rec.by_name[op.old]
+      if f then
+        f.key, rec.by_name[op.old], rec.by_name[op.new] = op.new, nil, f
+      end
+    end
+  end
+  local schema = doc.schema
+  if schema then
+    -- (its notes move with their cells)
+    local was = op.op == "rename" and op.old or op.name
+    local note = schema.notes[was]
+    schema.notes[was] = nil
+    if op.op == "rename" then
+      schema.notes[op.new] = note
+    end
+  end
+  if doc.layout.table then
+    doc.table_ops = doc.table_ops or {}
+    table.insert(doc.table_ops, op)
+  end
+end
+
+---A column with another type: its cells that have the format of the old one get the new one's; a
+---format somebody chose stays.
+---@param doc table
+---@param was table the column
+---@param now table
+function M.retype(doc, was, now)
+  local old, new, c = format_of(was), format_of(now), doc.col[now.name]
+  if old == new or not c then
+    return
+  end
+  local all = doc.book:styles()
+  local to = {}
+  local function other(tag, key)
+    local s = tonumber(X.attr(tag, key)) or 0
+    if to[s] == nil then
+      to[s] = styles.code(all, s) == old and styles.with(all, s, new) or s
+    end
+    return to[s] ~= s and X.set_attr(tag, key, to[s]) or tag
+  end
+  local s, e, tag, cols = X.element(doc.head, "cols")
+  if s then
+    cols = cols:gsub("<[%w_:]*col%s[^>]*>", function(t)
+      local at = ("%d"):format(c)
+      return X.attr(t, "min") == at and X.attr(t, "max") == at and other(t, "style") or t
+    end)
+    doc.head = sub(doc.head, 1, s - 1) .. tag .. cols .. "</cols>" .. sub(doc.head, e + 1)
+  end
+  for _, rec in ipairs(doc.records) do
+    local f = rec.by_name[now.name]
+    if f then
+      local first = f.value.text:match("^<[^>]*>")
+      f.value.text = other(first, "s") .. sub(f.value.text, #first + 1)
+    end
+  end
+end
+
+---A new sheet's tree: the names in its first row, a format for the cells of each column's type.
+---@param book table
+---@param sheet table
+---@param names string[]
+---@param def table? its columns' types
+---@return table doc
+function M.new(book, sheet, names, def)
+  local cols, cells, at = {}, {}, {}
+  if #names > formula.COLUMNS then
+    E.raise("ERROR", "a sheet has %d columns, not %d", formula.COLUMNS, #names)
+  end
+  for c, name in ipairs(names) do
+    local ty, inner = text_cell(name)
+    local cid = def and def.by_name[name:lower()]
+    cols[c] = col_tag(book, c, name, def and cid and def.columns[cid] or nil)
+    cells[c] = format('<c r="%s1"%s>%s</c>', S.letters(c), ty, inner)
+    at[c] = name
+  end
+  local doc = {
+    head = X.HEAD
+      .. format('<worksheet xmlns="%s" xmlns:r="%s">', X.MAIN, X.RELS)
+      .. format('<dimension ref="A1:%s1"/>', S.letters(math.max(#names, 1)))
+      .. '<sheetViews><sheetView workbookViewId="0"/></sheetViews>'
+      .. '<sheetFormatPr defaultRowHeight="15"/>'
+      .. (cols[1] and "<cols>" .. table.concat(cols) .. "</cols>" or "")
+      .. '<sheetData><row r="1">'
+      .. table.concat(cells)
+      .. "</row>",
+    records = {},
+    tail = '</sheetData><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" '
+      .. 'footer="0.3"/></worksheet>',
+    eol = "",
+    book = book,
+    sheet = sheet,
+    layout = { row = 1, names = {}, at = {} },
+    col = {},
+  }
+  relaid(doc, at)
+  return doc
 end
 
 -- Whether a row after the records has values in the table's columns: what is under an Excel table.

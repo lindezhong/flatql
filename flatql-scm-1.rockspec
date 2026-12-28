@@ -92,6 +92,7 @@ build = {
     ["flatql.codec.xlsx.book"] = "lua/flatql/codec/xlsx/book.lua",
     ["flatql.codec.xlsx.formula"] = "lua/flatql/codec/xlsx/formula.lua",
     ["flatql.codec.xlsx.notes"] = "lua/flatql/codec/xlsx/notes.lua",
+    ["flatql.codec.xlsx.package"] = "lua/flatql/codec/xlsx/package.lua",
     ["flatql.codec.xlsx.rows"] = "lua/flatql/codec/xlsx/rows.lua",
     ["flatql.codec.xlsx.sheet"] = "lua/flatql/codec/xlsx/sheet.lua",
     ["flatql.codec.xlsx.shift"] = "lua/flatql/codec/xlsx/shift.lua",

@@ -78,6 +78,29 @@ local function counted(text, name, n)
   return text, at, at + #inner - 1
 end
 
+---The number format of a style, of those M.with gives: nil for General and for Excel's others.
+---@param styles table
+---@param s integer
+---@return string?
+function M.code(styles, s)
+  local _, _, _, cells = X.element(styles.text, "cellXfs")
+  local n = 0
+  for _, _, tag in X.elements(cells or "", "xf") do
+    if n == s then
+      local id = X.attr(tag, "numFmtId")
+      local _, _, _, formats = X.element(styles.text, "numFmts")
+      for _, _, f in X.elements(formats or "", "numFmt") do
+        if X.attr(f, "numFmtId") == id then
+          return X.attr(f, "formatCode")
+        end
+      end
+      return ({ ["1"] = "0", ["2"] = "0.00", ["49"] = "@" })[id]
+    end
+    n = n + 1
+  end
+  return nil
+end
+
 ---The style that is another one with a number format (nil: General): one there is already, or a
 ---new one, added at the end, so that no other's number changes. styles.changed is set then.
 ---@param styles table M.read's, with a text

@@ -7332,6 +7332,9 @@ local function new_parser()
       local s = { kind = "create_database" }
       s.if_not_exists = if_not_exists()
       s.name = (name(true))
+      if accept_kw("USING") then
+        s.using = (name())
+      end
       return s
     elseif t.type == "id" and t.value:upper() == "EXTENSION" then
       nonstd("EXTENSION")

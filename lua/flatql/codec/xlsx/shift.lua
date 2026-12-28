@@ -16,14 +16,19 @@ local find, sub, gsub = string.find, string.sub, string.gsub
 ---@param sheet table
 ---@param rows table[]?
 ---@param columns table[]?
----@return table move { sheet, maps }
+---@return table move { sheet, maps, change = function(formula, own: whether it is on the sheet) }
 function M.move(sheet, rows, columns)
+  local maps = {
+    r = rows and F.map(rows, F.ROWS) or nil,
+    c = columns and F.map(columns, F.COLUMNS) or nil,
+  }
+  local name = sheet.name
   return {
     sheet = sheet,
-    maps = {
-      r = rows and F.map(rows, F.ROWS) or nil,
-      c = columns and F.map(columns, F.COLUMNS) or nil,
-    },
+    maps = maps,
+    change = function(f, own)
+      return F.moved(f, own, name, maps)
+    end,
   }
 end
 
@@ -119,7 +124,7 @@ end
 -- An XML text that is a formula, moved.
 local function formula(move, own, s)
   local f = X.unescape(s)
-  local new = F.moved(f, own, move.sheet.name, move.maps)
+  local new = move.change(f, own)
   return new == f and s or X.escape(new)
 end
 
@@ -142,12 +147,12 @@ local function named(move, own, text)
   text = formulas(move, own, text, OF_SHEET)
   if find(text, "<hyperlink ", 1, true) then
     text = gsub(text, '(<hyperlink%s[^>]*%slocation=")([^"]*)', function(a, at)
-      return a .. X.escape_attr(F.moved(X.unescape(at), own, move.sheet.name, move.maps))
+      return a .. X.escape_attr(move.change(X.unescape(at), own))
     end)
   end
   if find(text, "<cfvo ", 1, true) then
     text = gsub(text, '(<cfvo%s[^>]*%sval=")([^"]*)', function(a, v)
-      return a .. X.escape_attr(F.moved(X.unescape(v), own, move.sheet.name, move.maps))
+      return a .. X.escape_attr(move.change(X.unescape(v), own))
     end)
   end
   return text
@@ -528,7 +533,8 @@ function M.expand(text, masters)
   return table.concat(out)
 end
 
----The array formulas (and data tables) in a text, added to a list: { ref, first, last (rows) }.
+---The array formulas (and data tables) in a text, added to a list: { ref, first, last (rows), c1,
+---c2 }.
 ---@param text string
 ---@param list table[]
 function M.arrays(text, list)
@@ -539,8 +545,75 @@ function M.arrays(text, list)
     local t = X.attr(tag, "t")
     local ref = (t == "array" or t == "dataTable") and X.attr(tag, "ref")
     if ref then
-      local _, first, _, last = S.area(ref)
-      list[#list + 1] = { ref = ref, first = first, last = last }
+      local c1, first, c2, last = S.area(ref)
+      list[#list + 1] = { ref = ref, first = first, last = last, c1 = c1, c2 = c2 }
+    end
+  end
+end
+
+---Names changed in every part: sheets' (names[its name in lowercase]: the new one, or false when
+---it is gone) and Excel tables' columns (tables[...]: false, or { [column in lowercase] = new or
+---false }).
+---@param book table
+---@param names table<string, string|false>
+---@param tables table<string, table|false>
+function M.names(book, names, tables)
+  if not (next(names) or next(tables)) then
+    return
+  end
+  local move = {
+    change = function(f)
+      return F.names(f, function(name)
+        return names[name:lower()]
+      end, function(name)
+        local t = tables[name:lower()]
+        if not t then
+          return t
+        end
+        return function(column)
+          return t[column:lower()]
+        end
+      end)
+    end,
+  }
+  local function change(part, f)
+    local text = book:part(part, true)
+    local new = text and f(text)
+    if new and new ~= text then
+      book:put(part, new)
+      return true
+    end
+    return false
+  end
+  change(book.main, function(text)
+    return formulas(move, false, text, { "definedName" })
+  end)
+  for _, sheet in ipairs(book.sheets) do
+    if sheet.part and names[sheet.name:lower()] ~= false then
+      sheet.moved = change(sheet.part, function(text)
+        return named(move, false, text)
+      end) or sheet.moved
+    end
+  end
+  for _, entry in ipairs(book.archive.entries) do
+    local part = entry.name:lower()
+    if part:find("^xl/charts/[^/]*%.xml$") then
+      change(entry.name, function(text)
+        return formulas(move, false, text, { "c:f", "cx:f", "f" })
+      end)
+    elseif part:find("^xl/tables/[^/]*%.xml$") then
+      change(entry.name, function(text)
+        return formulas(move, false, text, { "calculatedColumnFormula", "totalsRowFormula" })
+      end)
+    elseif part:find("^xl/pivotcache/pivotcachedefinition[^/]*%.xml$") then
+      change(entry.name, function(text)
+        return (
+          gsub(text, "<worksheetSource%s[^>]*>", function(tag)
+            local new = names[(X.attr(tag, "sheet") or ""):lower()]
+            return new and not X.attr(tag, "r:id") and X.set_attr(tag, "sheet", new) or nil
+          end)
+        )
+      end)
     end
   end
 end

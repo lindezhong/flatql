@@ -673,6 +673,9 @@ function converted(cx, def, st, missing)
     map[cid] = cid
   end
   local nst = storage.altered(st, def, map, nil, nil)
+  if cx.only and nst.doc and nst.fmt.retype then
+    nst.fmt.retype(nst.doc, st.def.columns[cx.only], def.columns[cx.only])
+  end
   for _, cid in ipairs(missing or {}) do
     storage.write_missing(nst, cid)
   end

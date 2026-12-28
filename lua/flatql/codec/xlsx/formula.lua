@@ -282,4 +282,164 @@ function M.copied(f, rows, columns)
   end)
 end
 
+-- Names ---------------------------------------------------------------------------------------
+
+-- A sheet's name as a formula has it: quoted, but one of letters that is no column.
+local function quoted(name)
+  if find(name, "^%a%a%a%a%a*$") and not find(name:upper(), "^TRUE$") then
+    return name
+  end
+  return "'" .. name:gsub("'", "''") .. "'"
+end
+
+-- A column's name in a table's [ ], where these stand after a '.
+local function escaped(name)
+  return (name:gsub("[%[%]#'@]", "'%0"))
+end
+
+-- What a table's [ ... ] says with its columns' names as column gives them; nil when one of them
+-- is gone.
+local function structured(text, column)
+  local function item(s)
+    if find(s, "^#") then
+      return s
+    end
+    local at, name = match(s, "^(@?)(.*)$")
+    local new = column((name:gsub("'(.)", "%1")))
+    if new == false then
+      return nil
+    end
+    return new and at .. escaped(new) or s
+  end
+  local inner = sub(text, 2, -2)
+  if not find(inner:gsub("'.", ""), "[", 1, true) then
+    local new = item(inner)
+    return new and "[" .. new .. "]"
+  end
+  local out, i, n = {}, 1, #inner
+  while i <= n do
+    if byte(inner, i) == 91 then
+      local e = bracket(inner, i)
+      local new = item(sub(inner, i + 1, e - 1))
+      if not new then
+        return nil
+      end
+      out[#out + 1] = "[" .. new .. "]"
+      i = e + 1
+    else
+      out[#out + 1] = sub(inner, i, i)
+      i = i + 1
+    end
+  end
+  return "[" .. table.concat(out) .. "]"
+end
+
+---A formula with the names of sheets and of Excel tables' columns as they are now. sheet(name):
+---its new name, false when it is gone, nil when it is as it was; tables(name): nil when it is as
+---it was, false when it is gone, else a function that says so of its columns.
+---@param f string
+---@param sheet fun(name: string): string|false|nil
+---@param tables fun(name: string): any
+---@return string
+function M.names(f, sheet, tables)
+  local out, from, n, i = {}, 1, #f, 1
+  local function put(s, e, new)
+    out[#out + 1] = sub(f, from, s - 1)
+    out[#out + 1] = new
+    from = e + 1
+  end
+  -- The sheets (Sheet1, or Sheet1:Sheet3) from s on, their ! at bang.
+  local function sheets(s, names, bang)
+    local new, changed = {}, false
+    local _, e = find(f, WORD, bang + 1)
+    if e then
+      local _, e2 = find(f, "^:[%w%$]+", e + 1)
+      e = e2 or e
+    end
+    e = e or bang
+    for one in (names .. ":"):gmatch("([^:]*):") do
+      local now = sheet(one)
+      if now == false then
+        put(s, e, "#REF!")
+        return e + 1
+      end
+      changed = changed or now ~= nil
+      new[#new + 1] = now or one
+    end
+    if changed then
+      local name = table.concat(new, ":")
+      put(s, bang - 1, new[2] and "'" .. name:gsub("'", "''") .. "'" or quoted(name))
+    end
+    return e + 1
+  end
+  while i <= n do
+    local c = byte(f, i)
+    if c == 34 then
+      local _, e = find(f, '^"[^"]*"', i)
+      i = (e or n) + 1
+    elseif c == 39 then
+      local e = i ---@type integer?
+      local twice
+      repeat
+        e = find(f, "'", e + 1, true)
+        twice = e and byte(f, e + 1) == 39
+        e = twice and e + 1 or e
+      until not twice
+      if not e then
+        break
+      end
+      local name = sub(f, i + 1, e - 1):gsub("''", "'")
+      if byte(f, e + 1) == 33 and not find(name, "[", 1, true) then
+        i = sheets(i, name, e + 1)
+      else
+        i = e + 1
+      end
+    elseif c == 91 then
+      i = bracket(f, i) + 1
+      local _, e = find(f, WORD .. "!" .. sub(WORD, 2), i)
+      i = (e or i - 1) + 1
+    elseif c == 35 then
+      local _, e = find(f, "^#[%u%d/]+[!%?]?", i)
+      i = (e or i) + 1
+    else
+      local s, e = find(f, WORD, i)
+      if not s then
+        i = i + 1
+      else
+        local _, bang = find(f, "^:[%w_%.\\\128-\255]+!", e + 1)
+        if byte(f, e + 1) == 33 then
+          i = sheets(s, sub(f, s, e), e + 1)
+        elseif bang then
+          i = sheets(s, sub(f, s, bang - 1), bang)
+        else
+          local list = byte(f, e + 1) == 91
+          local stop = list and bracket(f, e + 1) or e
+          ---@cast stop integer
+          local t ---@type any
+          if byte(f, e + 1) ~= 40 then
+            t = tables(sub(f, s, e))
+          end
+          if t == false then
+            put(s, stop, "#REF!")
+          elseif t and list then
+            local old = sub(f, e + 1, stop)
+            local new = structured(old, t)
+            if not new then
+              put(s, stop, "#REF!")
+            elseif new ~= old then
+              put(e + 1, stop, new)
+            end
+          end
+          i = stop + 1
+        end
+      end
+    end
+  end
+  if #out == 0 then
+    return f
+  end
+  out[#out + 1] = sub(f, from)
+  return table.concat(out)
+end
+
 return M

@@ -75,6 +75,15 @@ return {
     doc.schema = said(b, s, doc.layout, ctx)
     return doc
   end,
+  new_document = function(columns, ctx)
+    local doc = rows.new(ctx.book, ctx.sheet, columns, ctx.def)
+    if ctx.options.schema ~= "none" then
+      doc.schema = { notes = {}, columns = doc.layout.names }
+    end
+    return doc
+  end,
+  alter = rows.alter,
+  retype = rows.retype,
   serialize = rows.serialize,
   encode_value = rows.encode_value,
   new_field = rows.new_field,

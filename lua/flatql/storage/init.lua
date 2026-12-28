@@ -682,10 +682,14 @@ function M.empty(fmt, def, opts)
   if fmt.level ~= "cst" then
     return { def = def, rows = {}, fmt = fmt, file = opts.file, new = true }
   end
-  local doc = fmt.new_document(
-    M.column_names(def),
-    { file = opts.file, options = M.options(fmt, opts.options, true), itself = opts.itself }
-  )
+  local doc = fmt.new_document(M.column_names(def), {
+    file = opts.file,
+    options = M.options(fmt, opts.options, true),
+    itself = opts.itself,
+    book = opts.book,
+    sheet = opts.sheet,
+    def = def,
+  })
   return {
     def = def,
     rows = {},
@@ -1099,7 +1103,7 @@ function M.altered(store, def, map, value, op, file)
       end
       E.raise("ERROR", "format %s: %s", fmt.name or "?", tostring(err))
     end
-    if op.op == "rename" and doc.schema then
+    if op.op == "rename" and doc.schema and not fmt.notes then
       require("flatql.tableschema").rename(doc.schema, op.old, op.new)
     end
   end

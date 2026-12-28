@@ -69,4 +69,34 @@ describe("codec/xlsx/formula", function()
     assert.are.equal("#REF!", formula.copied("A1", -1, 0))
     assert.are.equal("SUM(B3:C4)", formula.copied("SUM(A1:B2)", 2, 1))
   end)
+
+  it("follows the names of sheets and of a table's columns", function()
+    local function sheet(name)
+      return ({ T = "New one", ["It's"] = "Its", gone = false })[name]
+    end
+    local function tables(name)
+      if name == "Old" then
+        return false
+      end
+      return name == "Tab"
+          and function(column)
+            return ({ a = "b]", ["x#y"] = "z", lost = false })[column]
+          end
+        or nil
+    end
+    for _, c in ipairs({
+      { "T!A1+U!A1+A1+'T'!B2:C3", "'New one'!A1+U!A1+A1+'New one'!B2:C3" },
+      { "'It''s'!A1&\"T!A1\"", "'Its'!A1&\"T!A1\"" },
+      { "SUM(T:U!A1)+SUM('T:It''s'!A1:B2)", "SUM('New one:U'!A1)+SUM('New one:Its'!A1:B2)" },
+      { "gone!A1+SUM(gone!$A$1:B2)+gone!name+1", "#REF!+SUM(#REF!)+#REF!+1" },
+      { "[1]T!A1+'[1]T'!A1", "[1]T!A1+'[1]T'!A1" },
+      { "SUM(Tab[a])+Tab[c]", "SUM(Tab[b']])+Tab[c]" },
+      { "Tab[[#This Row],[a]]*Tab[[a]:[x'#y]]", "Tab[[#This Row],[b']]]*Tab[[b']]:[z]]" },
+      { "Tab[@a]+Tab[#Totals]+Tab", "Tab[@b']]+Tab[#Totals]+Tab" },
+      { "SUM(Tab[lost])+Tab[[#Data],[lost]]", "SUM(#REF!)+#REF!" },
+      { "SUM(Old[a])+ROWS(Old)+Old(1)", "SUM(#REF!)+ROWS(#REF!)+Old(1)" },
+    }) do
+      assert.are.equal(c[2], formula.names(c[1], sheet, tables), c[1])
+    end
+  end)
 end)

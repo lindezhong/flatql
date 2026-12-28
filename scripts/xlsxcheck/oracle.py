@@ -1,8 +1,9 @@
-"""LibreOffice as the measure of what flatql does when rows go: the same workbook, its rows taken
-out by LibreOffice, and as flatql wrote it, said cell by cell. For scripts/test_xlsx.lua.
+"""LibreOffice as the measure of what flatql does when cells move: the same workbook, changed by
+LibreOffice, and as flatql wrote it, said cell by cell. For scripts/test_xlsx.lua.
 
-    python3 oracle.py PROFILE BEFORE AFTER SHEET ROW...
-        BEFORE with the rows of SHEET taken out, against AFTER; prints what differs, exits 1 then
+    python3 oracle.py PROFILE BEFORE AFTER SHEET CHANGE...
+        BEFORE with SHEET changed, against AFTER; prints what differs, exits 1 then
+        CHANGE: a row's number, column:C, rename:NAME, remove (the sheet)
 
 It needs LibreOffice's python bridge (python3-uno). No -I: uno is where the system has it.
 """
@@ -45,7 +46,8 @@ def load(desktop, path):
 
 
 def lost(f):
-    """A reference that is gone: B#REF! to LibreOffice, #REF! to Excel, and its case unread."""
+    """A reference that is gone: B#REF! or #REF!.B2 to LibreOffice, #REF! to Excel."""
+    f = re.sub(r"#REF!\.[$A-Z0-9:]+", "#REF!", f)
     return re.sub(r"(\$?('([^']|'')+'|\w+)[.!])?(\$?[A-Z]{1,3})?\$?#ref!", "#REF!", f, flags=re.I)
 
 
@@ -118,12 +120,21 @@ def say(doc):
 
 def main():
     profile, before, after, name = sys.argv[1:5]
-    rows = sorted((int(r) for r in sys.argv[5:]), reverse=True)
+    changes = sys.argv[5:]
+    rows = sorted((int(r) for r in changes if r.isdigit()), reverse=True)
     office, desktop = connect(os.path.abspath(profile))
     try:
         doc = load(desktop, before)
         for r in rows:
             doc.Sheets.getByName(name).Rows.removeByIndex(r - 1, 1)
+        for change in changes:
+            what, _, arg = change.partition(":")
+            if what == "column":
+                doc.Sheets.getByName(name).Columns.removeByIndex(ord(arg) - 65, 1)
+            elif what == "rename":
+                doc.Sheets.getByName(name).Name = arg
+            elif what == "remove":
+                doc.Sheets.removeByName(name)
         want = say(doc)
         doc.close(True)
         doc = load(desktop, after)

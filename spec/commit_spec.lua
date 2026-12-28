@@ -57,6 +57,7 @@ local TABLES = {
   "gone.yaml",
   "fresh.json",
   "shop.xlsx",
+  "made.xlsx",
   ".flatql/tables.json",
   ".flatql/columns.json",
   ".flatql/indexes.json",
@@ -218,6 +219,10 @@ for _, backend in ipairs(backends) do
         assert(db:exec("UPDATE notes SET t = 'A' WHERE id = 1"))
         assert(db:exec("INSERT INTO orders VALUES (2, 7)"))
         assert(db:exec("INSERT INTO shop.items VALUES (2, 6)"))
+        assert(db:exec("CREATE TABLE shop.extra (v TEXT)"))
+        assert(db:exec("CREATE DATABASE made USING xlsx"))
+        assert(db:exec("CREATE TABLE made.t (v INTEGER)"))
+        assert(db:exec("INSERT INTO made.t VALUES (1)"))
         assert(db:exec("DROP TABLE gone"))
         assert(db:exec("CREATE TABLE fresh (id INTEGER PRIMARY KEY, v TEXT)"))
         assert(db:exec("INSERT INTO fresh VALUES (1, 'new')"))

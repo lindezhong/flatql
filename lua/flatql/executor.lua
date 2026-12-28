@@ -3312,6 +3312,9 @@ local function run_create_table(session, s, param)
   -- A file of that name not yet recorded is adopted: the declaration then checks its data
   -- (design 7.5); else the table's format is USING's, or the handle's (json by default).
   local file = not s.foreign and dbs:data_file(schema, s.name)
+  if file and databases.blank_sheet(file) then
+    file = false -- a new sheet takes its place
+  end
   local format
   if s.foreign then
     format = nil -- a foreign table has no file
@@ -3323,7 +3326,21 @@ local function run_create_table(session, s, param)
     end
     format = file.ext
   elseif unit.kind ~= "memory" and sc ~= "temp" and d.dirs[sc].book then
-    E.raise("UNSUPPORTED", "CREATE TABLE makes no new sheet yet: %s has none of that name", schema)
+    format = d.dirs[sc].book.ext
+    if s.using and s.using:lower() ~= format then
+      E.raise(
+        "ERROR",
+        "database %s is a workbook: its tables are %s, not %s",
+        schema,
+        format,
+        s.using
+      )
+    end
+    local given = {}
+    for _, w in ipairs(s.with) do
+      given[w.key] = w.value
+    end
+    storage.options(assert(dbs.realm:format(format)), given)
   elseif unit.kind ~= "memory" and sc ~= "temp" then
     format = (s.using or (unit.table and d.dirs.main.single.ext) or d.format):lower()
     local fmt = dbs.realm:format(format)
@@ -3335,7 +3352,12 @@ local function run_create_table(session, s, param)
         table.concat(dbs.realm:format_extensions(true), ", ")
       )
     elseif fmt.container then
-      E.raise("ERROR", "a file of the format %s is a database, not a table", format)
+      E.raise(
+        "ERROR",
+        "a file of the format %s is a database, not a table: CREATE DATABASE name USING %s",
+        format,
+        format
+      )
     end
     local given = {}
     for _, w in ipairs(s.with) do
@@ -3393,6 +3415,10 @@ local function run_create_table(session, s, param)
     end
     cols[#cols + 1] = sysversion.mark_column()
     s = setmetatable({ columns = cols }, { __index = s })
+  end
+  local unsheet = not file and not s.foreign and dbs:new_sheet(schema, s.name)
+  if unsheet then
+    session.journal:push(unsheet)
   end
   session.journal:push(d.catalog:add_table(sc, s, format))
   for _, q in ipairs(seqs) do
@@ -4215,7 +4241,7 @@ end
 
 local function run_create_database(session, s)
   writable_unit(session)
-  local undo = session.dbs:create_database(s.name, s.if_not_exists, s.path, s.charset)
+  local undo = session.dbs:create_database(s.name, s.if_not_exists, s.path, s.charset, s.using)
   if undo then
     session.journal:push(undo)
   end

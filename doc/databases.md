@@ -54,10 +54,11 @@ Declaring it (`CREATE TABLE people (...)`) writes its metadata beside it, in
 ## A workbook
 
 An Excel workbook is a database, its sheets are its tables ([how a sheet is
-read and written](tables-and-files.md#excel); example/excel/). `INSERT`, `UPDATE` and `DELETE`
-change it; making, dropping or renaming a sheet is not there yet (`UNSUPPORTED`).
+read and written](tables-and-files.md#excel); example/excel/).
 
 ```sql
+CREATE DATABASE sales USING xlsx;         -- a new workbook, sales.xlsx
+CREATE TABLE sales.orders (id INTEGER PRIMARY KEY, amount DECIMAL(8,2));     -- its sheet "orders"
 SELECT * FROM shop.orders;                -- in the directory shop.xlsx is in: no ATTACH needed
 ATTACH '/reports/2026.xlsx' AS r;         -- one elsewhere
 ```
@@ -76,11 +77,15 @@ local db = flatql.open("shop.xlsx")       -- alone: main.products, main.orders
 - It is read when a statement first names it: a damaged workbook, or one with a password, does
   not keep the directory from opening. Excel's `~$shop.xlsx`, there while the workbook is open, is
   passed over.
+- `CREATE TABLE` makes a sheet, `ALTER TABLE ... RENAME TO` renames it, `DROP TABLE` removes it:
+  [what else changes](tables-and-files.md#excel). A workbook has at least one sheet that is seen,
+  so an empty database has a blank `Sheet1`; a new table takes its place.
 
 ## Creating and dropping databases
 
 ```sql
 CREATE DATABASE sales;             -- the directory sales/, recorded in flatql.databases
+CREATE DATABASE report USING xlsx; -- the workbook report.xlsx
 CREATE TABLE sales.orders (id INTEGER PRIMARY KEY, amount REAL);
 DROP DATABASE sales;               -- its tables' files, its directory, its metadata
 ```
@@ -89,17 +94,20 @@ DROP DATABASE sales;               -- its tables' files, its directory, its meta
   [`flatql.databases`](metadata.md#flatqldatabases), so that it is a database even
   where directories cannot be listed. On a subdirectory that exists already it only
   records it.
+- `CREATE DATABASE name USING xlsx` (or `xlsm`) makes a [workbook](#a-workbook) instead. It fails
+  when the file is there already and is not a database of the directory.
 - `DROP DATABASE [IF EXISTS] name` drops every table of the database and removes its
   directory. It fails when the directory holds a file that is not a table's (a
   `README.txt`, a subdirectory): flatql never removes what it does not know. It checks
-  when the statement runs and again at `COMMIT`. Dropping the current database makes
+  when the statement runs and again at `COMMIT`. A workbook's file is removed, but not when it has
+  a sheet that is no table and is not blank. Dropping the current database makes
   `main` current.
-- Both are transactional: the directory is made or removed at `COMMIT`, and `ROLLBACK`
-  undoes them.
+- Both are transactional: the directory or the workbook is made or removed at `COMMIT`, and
+  `ROLLBACK` undoes them.
 - `main`, `temp` and `flatql` cannot be created nor dropped, nor can a name starting with
   `.`. A database of one file or `:memory:` has no subdirectories: `CREATE DATABASE` there
   fails (attach another database instead), except on `:memory:`, where the database is
-  in memory too.
+  in memory too (and cannot be `USING xlsx`).
 - With the `stdlib` backend, which cannot list a directory, `DROP DATABASE` cannot see
   the files it does not know: it removes the tables' files, then moves the directory,
   if it is not empty, aside as `.<name>.flatql-dropped` rather than lose anything.

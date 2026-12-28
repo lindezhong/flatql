@@ -10,6 +10,7 @@ local E = require("flatql.error")
 local X = require("flatql.codec.xlsx.xml")
 local S = require("flatql.codec.xlsx.sheet")
 local notes = require("flatql.codec.xlsx.notes")
+local pkg = require("flatql.codec.xlsx.package")
 local rows = require("flatql.codec.xlsx.rows")
 local shift = require("flatql.codec.xlsx.shift")
 local styles = require("flatql.codec.xlsx.styles")
@@ -86,18 +87,23 @@ local function rels_of(part)
   return dir .. "_rels/" .. file .. ".rels"
 end
 
+Book.rels_of = rels_of
+
 ---A name for a new part, and its kind declared.
 ---@param pattern string with %d for its number
 ---@param kind string
 ---@param extension string? the kind is that of all parts with it
 ---@return string
 function Book:new_part(pattern, kind, extension)
-  local n = 0
+  local n, taken = 0, {}
   local name
+  for _, one in ipairs(self.added) do -- (it may have no text yet)
+    taken[one:lower()] = true
+  end
   repeat
     n = n + 1
     name = pattern:format(n)
-  until not (self.archive.by_name[name:lower()] or self.changed[name])
+  until not (self.archive.by_name[name:lower()] or self.changed[name] or taken[name:lower()])
   self.added[#self.added + 1] = name
   local types = assert(self:part("[Content_Types].xml"))
   local tag = extension and ('<Default Extension="%s" ContentType="%s"/>'):format(extension, kind)
@@ -293,13 +299,13 @@ local function compute_on_load(text)
 end
 
 -- An Excel table's part with its last row another.
-local function resized(text, last)
+local function resized(text, last, wide)
   local s, _, tag = X.element(text, "table")
-  local c1, r1, c2 = S.area(X.attr(tag, "ref") or "")
+  local c1, r1 = S.area(X.attr(tag, "ref") or "")
   ---@cast c1 -nil
   local totals = tonumber(X.attr(tag, "totalsRowCount")) or 0
   local function area(to)
-    return ("%s%d:%s%d"):format(S.letters(c1), r1, S.letters(c2), to)
+    return ("%s%d:%s%d"):format(S.letters(c1), r1, S.letters(wide), to)
   end
   local new = X.set_attr(tag, "ref", area(last + totals))
   text = text:sub(1, s - 1) .. new .. text:sub(s + #tag)
@@ -347,8 +353,17 @@ end
 ---The workbook's bytes with sheets changed: docs, their trees (rows.lua).
 ---@param docs table[]
 ---@param noted table[]? { sheet, notes = { [column's name] = text or false } }: header cells' notes
+---@param view table[]? the sheets there are to be, when that changed (workbook.lua)
 ---@return string
-function Book:write(docs, noted)
+function Book:write(docs, noted, view)
+  for _, slot in ipairs(view or {}) do
+    if slot.sheet.new then
+      pkg.add_sheet(self, slot.sheet)
+      if slot.blank then
+        self:put(slot.sheet.part, rows.serialize(rows.new(self, slot.sheet, {})))
+      end
+    end
+  end
   local moves = {}
   for i, doc in ipairs(docs) do
     moves[i] = rows.moved(doc)
@@ -363,10 +378,31 @@ function Book:write(docs, noted)
   end
   for i, doc in ipairs(docs) do
     local t, last = doc.layout.table, doc.records[#doc.records]
-    if t and (doc.added or moves[i]) then
+    if t and (doc.added or moves[i] or doc.table_ops) then
       -- (Excel wants a row in it, blank when there is none)
-      self:put(t.part, resized(assert(self:part(t.part)), last and last.r or doc.layout.row + 1))
+      local text = assert(self:part(t.part))
+      if doc.table_ops then
+        text = pkg.table_columns(text, doc.table_ops)
+      end
+      self:put(t.part, resized(text, last and last.r or doc.layout.row + 1, doc.layout.c2))
     end
+    if t and doc.table_ops then
+      local columns = {}
+      for _, op in ipairs(doc.table_ops) do
+        if op.op ~= "add" then
+          local was = op.op == "rename" and op.old or op.name
+          local first = was:lower()
+          for k, v in pairs(columns) do -- (renamed before)
+            first = v and v:lower() == first and k or first
+          end
+          columns[first] = op.op == "rename" and op.new or false
+        end
+      end
+      shift.names(self, {}, { [t.name:lower()] = columns })
+    end
+  end
+  if view then
+    pkg.arrange(self, view)
   end
   for _, n in ipairs(noted or {}) do
     local layout = assert(S.layout(self, n.sheet, assert(self:part(n.sheet.part))))
@@ -396,8 +432,31 @@ function Book:written(bytes, docs)
     self.style.changed = nil
   end
   for _, doc in ipairs(docs) do
-    doc.added, doc.ops, doc.sheet.read = nil, nil, nil
+    doc.added, doc.ops, doc.cops, doc.table_ops = nil, nil, nil, nil
+    doc.sheet.read = nil
+    if doc.sheet.new then
+      doc.sheet.new, doc.sheet.is_table = nil, true
+    end
   end
+end
+
+-- (A sheet is one thing: what copies a tree that has it does not copy it, storage.altered.)
+M.SHEET = {}
+
+---A sheet that is to be made.
+---@param name string
+---@return table
+function M.sheet(name)
+  return setmetatable({ name = name, new = true }, M.SHEET)
+end
+
+---A new workbook, without sheets yet.
+---@param ext string
+---@param file string?
+---@return table
+function M.new(ext, file)
+  local parts, names = pkg.blank(ext)
+  return M.open(zip.write(nil, parts, names), file)
 end
 
 ---A workbook from its file's bytes; raises CORRUPT when it is none.
@@ -437,13 +496,13 @@ function M.open(bytes, file)
     local id = tag:match("%s[%w_]+:id%s*=%s*[\"']([^\"']*)")
     local r = rels[id or ""]
     local state = X.attr(tag, "state")
-    local sheet = {
+    local sheet = setmetatable({
       name = X.attr(tag, "name") or "",
       id = X.attr(tag, "sheetId"),
       rid = id,
       part = r and r.type == "worksheet" and r.target or nil,
       hidden = state ~= nil and state ~= "visible",
-    }
+    }, M.SHEET)
     self.sheets[#self.sheets + 1] = sheet
     self.by_name[sheet.name:lower()] = sheet
   end
