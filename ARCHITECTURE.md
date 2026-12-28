@@ -474,8 +474,8 @@ each kind; `parser.dump` prints them as S-expressions, which `spec/golden/parser
   table-valued function's definition (`renamed`), and reads a table as `(SELECT * FROM
   t)`, its scope's `base` the table's for ALTER TABLE ... RENAME COLUMN.
 - Compound queries combine the plans of their SELECTs (`compound`), left to right: UNION /
-  INTERSECT / EXCEPT by `tuple_key` with the SELECTs' collations (INTERSECT ALL and
-  EXCEPT ALL counting the right side's keys), the result sorted as
+  INTERSECT / EXCEPT by `tuple_key` with the SELECTs' collations (`M.set_operation`; INTERSECT
+  ALL and EXCEPT ALL counting the right side's keys), the result sorted as
   SQLite's temporary index gives it; ORDER BY resolves to result columns as
   `resolveCompoundOrderBy`.
 - CTEs: a WITH clause is pushed on `session.ctes` while the query it belongs to is
@@ -1043,12 +1043,17 @@ the handle; 64 MB, 0: no limit) bounds the rows a statement keeps:
   small files would be slower and free little). `spill.sorter` (ORDER BY) writes what it has as a
   sorted run and goes on; the runs are merged 16 at a time, equal rows in the order they came, as
   SQLite's `vdbesort.c`. `spill.list` (a SELECT's result) writes its rows as they come.
-- Groups beyond the limit (planner `feed`): those made go on taking their rows, the rows of new ones
-  go to a sorter, behind their GROUP BY values. After the last row these come group by group
-  (`M.late_groups`) and are merged with the sorted list of the others. An aggregate's state, an
+- Groups beyond the limit (planner `feed`): those made go on taking their rows, the rows of new
+  ones go to a sorter, behind their GROUP BY values. After the last row these come group by group
+  (`M.peers`) and are merged with the sorted list of the others. An aggregate's state, an
   extension's say, is never written, and each group takes its rows in the order they were read.
-  They are compared by `types.compare_keys`, which finds only values of one key equal; `compare` has
-  2^53 as a REAL equal to two decimals that differ, so it cannot bring equal ones together.
+  They are compared by `types.compare_keys`, which finds only values of one key equal; `compare`
+  has 2^53 as a REAL equal to two decimals that differ, so it cannot bring equal ones together.
+- DISTINCT (`M.distinct`) likewise: the rows with values that have no room are sorted by them, and
+  the first of each then by when it came. UNION, INTERSECT and EXCEPT (`M.set_operation`) give
+  their rows sorted by all columns: from the lists in memory, or from one sorter with both sides'
+  rows, the right side's before the left's that are equal to them. Each is a feed of the feeds of
+  its sides.
 - A result is written only for who takes its rows one at a time: `db:rows`, `stmt:rows` and the
   command line pass `reading` to `executor.program` and may get the result's `more`, an iterator,
   instead of `rows`. The statement has ended by then; the file is closed after the last row, or

@@ -5395,11 +5395,16 @@ end
 -- only when their keys are (T.compare_keys), for what makes groups of the sorted rows.
 local function order_compare(terms, at)
   return function(a, b)
-    for i, t in ipairs(terms) do
-      local k = at and at[i] or i
+    for i = 1, #terms do
+      local t, k = terms[i], at and at[i] or i
       local x, y = a[k], b[k]
       local c
-      if x == NULL or y == NULL then
+      if type(x) == "number" and type(y) == "number" then -- (most often)
+        c = x < y and -1 or x > y and 1 or 0
+        if t.desc then
+          c = -c
+        end
+      elseif x == NULL or y == NULL then
         if x == y then
           c = 0
         else
@@ -5423,47 +5428,240 @@ local function order_compare(terms, at)
   end
 end
 
----The groups of rows sorted by their GROUP BY values (the first n of each, before the row's own),
----each made when its first row comes and given to take when its last one has; until take says that
----it has enough.
+---DISTINCT before what else a query's rows go through (put and finish, as chain gives them): the
+---first of equal rows, in their order. When work_mem has no room for more values, rows with others
+---are sorted by them, in a file, then the first of each by when they came.
+---@param session table
+---@param o table chain's, distinct = { keys = the columns' key functions, terms }
+---@param next_put fun(row: table): boolean?
+---@param next_finish fun()
+---@return fun(row: table): boolean?
+---@return fun()
+function M.distinct(session, o, next_put, next_finish)
+  local ncol, keyfns, seq = o.n, o.distinct.keys, o.width + 1
+  local mem = not o.whole and spill.account(session) or nil
+  local seen, kept, n, enough = {}, 0, 0, nil
+  local late
+  local function put(row)
+    local key = T.tuple_key(row, ncol, keyfns)
+    if seen[key] then
+      return
+    elseif late then
+      n = n + 1
+      row[seq] = n
+      return late.add(row)
+    end
+    seen[key] = true
+    if mem then
+      local size = 60 + #key
+      kept, mem.used = kept + size, mem.used + size
+      if mem.used > mem.limit and kept * 8 >= mem.limit then
+        late = spill.sorter(mem, seq, order_compare(o.distinct.terms))
+        if not late.ready(row, seq - 1) then
+          late, mem = nil, nil
+        end
+      end
+    end
+    enough = next_put(row)
+    return enough
+  end
+  local function finish()
+    if late and not enough then
+      seen = {}
+      local account = mem ---@cast account table
+      account.used = account.used - kept
+      local first = spill.sorter(account, seq, function(a, b)
+        return a[seq] - b[seq]
+      end)
+      M.peers(late.rows(), ncol, order_compare(o.distinct.terms), keyfns, function(p, row)
+        if not p.row then
+          p.row = row
+        end
+      end, function(p)
+        first.add(p.row)
+      end)
+      for row in first.rows() do
+        row[seq] = nil
+        if next_put(row) then
+          break
+        end
+      end
+    end
+    next_finish()
+  end
+  return put, finish
+end
+
+---Sorted rows, those that are equal together: add(p, row) for each row, p a table of the rows
+---equal to it (by the key of their first n values), and take(p) after the last of them; until one
+---of the two says that it has enough.
 ---@param rows fun(): table?
 ---@param n integer
----@param ncols integer
----@param cmp fun(a: table, b: table): number
----@param keyfns table the terms' key functions
----@param new fun(vals: table, row: table): table
----@param step fun(g: table, row: table, first: boolean?)
----@param take fun(g: table): boolean?
-function M.late_groups(rows, n, ncols, cmp, keyfns, new, step, take)
-  local by, list = {}, {} -- (more than one when what sorts as equal has not one key)
+---@param cmp fun(a: table, b: table): number of the first n values
+---@param keyfns table
+---@param add fun(p: table, row: table): boolean?
+---@param take fun(p: table): boolean?
+function M.peers(rows, n, cmp, keyfns, add, take)
+  local by, list, last = {}, {}, nil -- (several when a collation has texts of two keys equal)
   local function done()
-    for _, g in ipairs(list) do
-      if take(g) then
+    for _, p in ipairs(list) do
+      if take(p) then
         return true
       end
     end
   end
-  for vals in rows do
-    if list[1] and cmp(list[1].vals, vals) ~= 0 then
+  for row in rows do
+    if last and cmp(last, row) ~= 0 then
       if done() then
         return
       end
       by, list = {}, {}
     end
-    local row = {}
-    for i = 1, ncols do
-      row[i] = vals[n + i]
-      vals[n + i] = nil
+    last = row
+    local key = T.tuple_key(row, n, keyfns)
+    local p = by[key]
+    if not p then
+      p = {}
+      by[key], list[#list + 1] = p, p
     end
-    local key = T.tuple_key(vals, n, keyfns)
-    local g = by[key]
-    if not g then
-      by[key] = new(vals, row)
-      list[#list + 1] = by[key]
+    if add(p, row) then
+      return
     end
-    step(by[key], row, not g)
   end
   done()
+end
+
+---The rows of two SELECTs as UNION, INTERSECT or EXCEPT makes them one, by a function that gives
+---them, sorted by their values. The left side's rows are kept (UNION: each side's), equal ones once
+---but for ALL; what work_mem has no room for is sorted in a file, the right side's rows before the
+---left's that are equal to them.
+---@param session table
+---@param o table { n = columns, keys = their key functions, terms }
+---@param left fun(take: fun(row: table): boolean?)
+---@param right fun(take: fun(row: table): boolean?)
+---@param op string
+---@return fun(take: fun(row: table): boolean?)
+function M.set_operation(session, o, left, right, op)
+  local n, keyfns, side = o.n, o.keys, o.n + 1
+  local cmp = order_compare(o.terms)
+  local union = op == "union"
+  local all = op == "intersect all" or op == "except all"
+  local want = op == "intersect" or op == "intersect all"
+  return function(take)
+    local mem = spill.account(session)
+    local kept = 0
+    local out, at = {}, {} -- the rows, and the place of each key's (ALL: true)
+    local from_right = {} -- UNION: by place, whether it is a right one; else by key, how many
+    local late
+    local function add_late(row, k)
+      local copy = {}
+      for i = 1, n do
+        copy[i] = row[i]
+      end
+      copy[side] = k
+      late.add(copy)
+    end
+    local count = 0
+    local function keep(row, key, is_right)
+      count = count + 1
+      out[count], at[key] = row, count
+      if union then
+        from_right[count] = is_right
+      end
+      if mem then
+        local size = 60 + #key + spill.size(row, n)
+        kept, mem.used = kept + size, mem.used + size
+        if mem.used > mem.limit and kept * 8 >= mem.limit then
+          late = spill.sorter(mem, side, function(a, b)
+            local c = cmp(a, b)
+            return c ~= 0 and c or a[side] - b[side]
+          end)
+          if not late.ready(row, n) then
+            late, mem = nil, nil
+            return
+          end
+          mem.used = mem.used - kept
+          for i, r in ipairs(out) do
+            add_late(r, union and from_right[i] and 0 or 1)
+          end
+          out, at = {}, {}
+        end
+      end
+    end
+    left(function(row)
+      if late then
+        return add_late(row, 1)
+      end
+      local key = T.tuple_key(row, n, keyfns)
+      if all or not at[key] then
+        keep(row, key, false)
+      end
+    end)
+    right(function(row)
+      if late then
+        return add_late(row, 0)
+      end
+      local key = T.tuple_key(row, n, keyfns)
+      local i = at[key]
+      if not union then
+        if i then
+          from_right[key] = (from_right[key] or 0) + 1
+        end
+      elseif not i then
+        keep(row, key, true)
+      elseif not from_right[i] then
+        -- (the right side's takes the left's place: SQLite's temporary index overwrites it)
+        out[i], from_right[i] = row, true
+      end
+    end)
+    if late then
+      -- p.row: the first of the right side's, else of the left's; p.n: the right side's left over.
+      return M.peers(late.rows(), n, cmp, keyfns, function(p, row)
+        local is_left = row[side] == 1
+        row[side] = nil
+        if union then
+          p.row = p.row or row
+        elseif not is_left then
+          p.n = (p.n or 0) + 1
+        elseif not all then
+          p.row = p.row or row
+        else
+          local matched = (p.n or 0) > 0
+          if matched then
+            p.n = p.n - 1
+          end
+          return matched == want and take(row)
+        end
+      end, function(p)
+        return p.row and (union or (p.n ~= nil) == want) and take(p.row)
+      end)
+    end
+    if not union then
+      -- Of m equal rows on the left and n on the right, INTERSECT ALL keeps min(m, n) and
+      -- EXCEPT ALL max(m - n, 0), the left side's first (PostgreSQL nodeSetOp.c).
+      local some = {}
+      for _, row in ipairs(out) do
+        local key = T.tuple_key(row, n, keyfns)
+        local c = from_right[key] or 0
+        if all and c > 0 then
+          from_right[key] = c - 1
+        end
+        if (c > 0) == want then
+          some[#some + 1] = row
+        end
+      end
+      out = some
+    end
+    if mem then
+      mem.used = mem.used - kept
+    end
+    spill.sort(out, cmp)
+    for _, row in ipairs(out) do
+      if take(row) then
+        return
+      end
+    end
+  end
 end
 
 ---What takes a query's result rows in the order they are made and gives them to take(row), in
@@ -5471,7 +5669,7 @@ end
 ---finish(), which gives what waited for the last.
 ---@param session table
 ---@param o table { limits, terms, at (order_compare), n = columns, width = with the terms' values
----  after them, ties, distinct = key functions, whole = the rows' own tables are wanted }
+---  after them, ties, distinct (M.distinct), whole = the rows' own tables are wanted }
 ---@param take fun(row: table): boolean?
 ---@param max integer?
 ---@return fun(row: table): boolean?
@@ -5529,14 +5727,7 @@ function M.chain(session, o, take, max)
     end
   end
   if o.distinct then
-    local seen, next_put = {}, put
-    put = function(row)
-      local key = T.tuple_key(row, o.n, o.distinct)
-      if not seen[key] then
-        seen[key] = true
-        return next_put(row)
-      end
-    end
+    return M.distinct(session, o, put, finish)
   end
   return put, finish
 end
@@ -7650,9 +7841,10 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     fs[i] = c.x.f
   end
   fs[1] = first_of_row(fs[1], cx)
-  local distinct_keyfns = {}
+  local distinct_keyfns, distinct_terms = {}, {}
   for i, c in ipairs(cols) do
     distinct_keyfns[i] = c.x.coll and c.x.coll.key or false
+    distinct_terms[i] = { cmp = cmpfn(c.x.coll), nulls_first = true, keys = true }
   end
 
   -- What the result rows go through (M.chain). A term that is no result column has its value after
@@ -7663,7 +7855,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     n = ncol,
     at = {},
     ties = ties,
-    distinct = s.distinct and distinct_keyfns or nil,
+    distinct = s.distinct and { keys = distinct_keyfns, terms = distinct_terms } or nil,
     whole = s.cursor, -- (its rows are noted by their tables: bases)
   }
   output.width = ncol
@@ -7938,7 +8130,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       -- (member), for the GROUP BY terms' values and grouping().
       for _, set in ipairs(s.grouping_sets or { false }) do
         local by, list = {}, {}
-        local later -- the rows of groups that work_mem has no room for (M.late_groups)
+        local later -- the rows of groups that work_mem has no room for, behind their values
         local kept, room = 0, true
         each_row(rows, from, function(row)
           if not where or truth(where.f(row)) then
@@ -8028,8 +8220,16 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           end
         end
         if later then
-          M.late_groups(later.rows(), ngroups, ncols, gcmp, gkeyfns, new_group, step, function(g)
-            return before(g.vals) or each(g)
+          M.peers(later.rows(), ngroups, gcmp, gkeyfns, function(p, vals)
+            local row, first = {}, not p.g
+            for i = 1, ncols do
+              row[i] = vals[ngroups + i]
+              vals[ngroups + i] = nil
+            end
+            p.g = p.g or new_group(vals, row)
+            step(p.g, row, first)
+          end, function(p)
+            return before(p.g.vals) or each(p.g)
           end)
         end
         if enough or before() then
@@ -8476,7 +8676,6 @@ local function compound(session, s, param, outer, rec)
       c.run, c.feed = sqlrow().named_columns(c.run, meta, session), nil
     end
   end
-  local by_all = order_compare(sorted)
 
   -- ORDER BY (select.c resolveCompoundOrderBy).
   local terms = {}
@@ -8534,81 +8733,39 @@ local function compound(session, s, param, outer, rec)
   local function key(r)
     return T.tuple_key(r, n, keyfns)
   end
-  -- The rows of SELECTs from to to combined.
-  local function combine(from, to)
-    local acc = {}
-    for i, r in ipairs(cores[from].run()) do
-      acc[i] = r
-    end
-    for k = from + 1, to do
-      local rows, op = cores[k].run(), ops[k]
+  -- What gives a SELECT's rows, and those of the first to of them combined.
+  local function core_feed(c)
+    return c.feed
+      or function(take)
+        for _, row in ipairs(c.run()) do
+          if take(row) then
+            return
+          end
+        end
+      end
+  end
+  local same = { n = n, keys = keyfns, terms = sorted }
+  local function combine(to)
+    local rows = core_feed(cores[1])
+    for k = 2, to do
+      local left, right, op = rows, core_feed(cores[k]), ops[k]
       if op == "union all" then
-        for _, r in ipairs(rows) do
-          acc[#acc + 1] = r
+        rows = function(take)
+          local enough
+          local function each(row)
+            enough = take(row)
+            return enough
+          end
+          left(each)
+          if not enough then
+            right(take)
+          end
         end
       else
-        local seen, out = {}, {}
-        if op == "union" then
-          -- Each side keeps the first of its equal rows; the right side's replaces the
-          -- left's (SQLite's temporary index overwrites an equal key).
-          local at = {}
-          for _, r in ipairs(acc) do
-            local kk = key(r)
-            if not at[kk] then
-              out[#out + 1] = r
-              at[kk] = #out
-            end
-          end
-          for _, r in ipairs(rows) do
-            local kk = key(r)
-            if not seen[kk] then
-              seen[kk] = true
-              if at[kk] then
-                out[at[kk]] = r
-              else
-                out[#out + 1] = r
-                at[kk] = #out
-              end
-            end
-          end
-        elseif op == "intersect all" or op == "except all" then
-          -- Of m equal rows on the left and n on the right, INTERSECT ALL keeps min(m, n)
-          -- and EXCEPT ALL max(m - n, 0), the left side's first (PostgreSQL nodeSetOp.c).
-          local count = {}
-          for _, r in ipairs(rows) do
-            local kk = key(r)
-            count[kk] = (count[kk] or 0) + 1
-          end
-          local intersect = op == "intersect all"
-          for _, r in ipairs(acc) do
-            local kk = key(r)
-            local c = count[kk] or 0
-            if c > 0 then
-              count[kk] = c - 1
-            end
-            if (c > 0) == intersect then
-              out[#out + 1] = r
-            end
-          end
-        else
-          local right = {}
-          for _, r in ipairs(rows) do
-            right[key(r)] = true
-          end
-          local want = op == "intersect"
-          for _, r in ipairs(acc) do
-            local kk = key(r)
-            if not seen[kk] and (right[kk] or false) == want then
-              seen[kk] = true
-              out[#out + 1] = r
-            end
-          end
-        end
-        spill.sort(out, by_all)
-        acc = out
+        rows = M.set_operation(session, same, left, right, op)
       end
     end
-    return acc
+    return rows
   end
 
   if first_rec then
@@ -8695,9 +8852,9 @@ local function compound(session, s, param, outer, rec)
         end
         return top.r
       end
-      for _, r in ipairs(combine(1, first_rec - 1)) do
+      combine(first_rec - 1)(function(r)
         push(r)
-      end
+      end)
       local pending
       local skipped, given = 0, 0
       return function()
@@ -8765,36 +8922,10 @@ local function compound(session, s, param, outer, rec)
   for i, t in ipairs(terms) do
     output.at[i] = t.col
   end
-  -- UNION ALL alone: each SELECT's rows as it makes them.
+  local rows = combine(#cores)
   local function feed(take, max)
     local put, finish = M.chain(session, output, take, max)
-    local enough = false ---@type boolean?
-    local function each(row)
-      enough = put(row)
-      return enough
-    end
-    if compared then
-      for _, row in ipairs(combine(1, #cores)) do
-        if each(row) then
-          break
-        end
-      end
-    else
-      for _, c in ipairs(cores) do
-        if c.feed then
-          c.feed(each)
-        else
-          for _, row in ipairs(c.run()) do
-            if each(row) then
-              break
-            end
-          end
-        end
-        if enough then
-          break
-        end
-      end
-    end
+    rows(put)
     finish()
   end
 

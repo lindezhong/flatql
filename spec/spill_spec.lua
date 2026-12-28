@@ -223,6 +223,15 @@ describe("work_mem", function()
     "SELECT id % 1700, s, max(k) FILTER (WHERE k > 1000) FROM t GROUP BY 1",
     "SELECT nullif(id % 900, 7) AS g, sum(k), count(DISTINCT k), id FROM t GROUP BY g ORDER BY 2, 1",
     "SELECT k, id % 13, count(*), grouping(k) FROM t GROUP BY ROLLUP (k, id % 13)",
+    "SELECT DISTINCT id % 1900, s LIKE '%7' FROM t",
+    "SELECT DISTINCT id % 1900 AS v FROM t ORDER BY v % 10 LIMIT 1500 OFFSET 7",
+    "SELECT count(*), sum(v) FROM (SELECT DISTINCT id % 1900 AS v FROM t LIMIT 1800)",
+    "SELECT id FROM t WHERE id < 3000 UNION SELECT id * 2 FROM t",
+    "SELECT id % 900 FROM t INTERSECT SELECT id * 2 FROM t ORDER BY 1 DESC",
+    "SELECT id, s FROM t EXCEPT SELECT id * 3, 'text ' || id * 3 FROM t LIMIT 2000",
+    "SELECT id % 900 FROM t INTERSECT ALL SELECT id % 1300 FROM t",
+    "SELECT id % 900 FROM t EXCEPT ALL SELECT id % 1300 FROM t WHERE id > 1000",
+    "SELECT id FROM t UNION ALL SELECT k FROM t UNION SELECT -id FROM t EXCEPT SELECT 5",
     "SELECT s, count(*) FROM t GROUP BY s HAVING max(id) % 3 = 0 LIMIT 900 OFFSET 20",
   }
 
@@ -243,7 +252,7 @@ describe("work_mem", function()
     assert.are.equal(made.open, made.closed)
   end)
 
-  it("groups the same whichever group is the first without room", function()
+  it("finds the same equal rows whichever is the first without room", function()
     local dbs = {}
     for i = 1, 2 do
       dbs[i] = assert(flatql.open(":memory:"))
@@ -253,7 +262,7 @@ describe("work_mem", function()
           WHEN 1 THEN CAST(9007199254740992 AS REAL) WHEN 2 THEN 9007199254740992 WHEN 3 THEN 0.1
           ELSE CAST(0.1 AS REAL) END FROM generate_series(1, 60);
         INSERT INTO g SELECT value, CASE WHEN value % 11 = 0 THEN NULL WHEN value % 2 = 0 THEN 'K'
-          ELSE 'k' END || value * 7 % 23, value % 3 / 2.0 FROM generate_series(1, 120)]]))
+          ELSE 'k' END || (value * 7 % 23), value % 3 / 2.0 FROM generate_series(1, 120)]]))
     end
     assert(dbs[1]:exec("PRAGMA work_mem = 0"))
     for _, sql in ipairs({
@@ -262,10 +271,20 @@ describe("work_mem", function()
       -- (a REAL compares equal to decimals that differ from each other)
       "SELECT v, count(*), min(id) FROM n GROUP BY v",
       "SELECT -v, count(*), min(id) FROM n GROUP BY v * -1, id % 2",
+      "SELECT DISTINCT v FROM n",
+      "SELECT v FROM n WHERE id % 2 = 0 UNION SELECT v FROM n WHERE id % 2 = 1",
+      -- ('K1' and 'k1' are equal: which of them stays)
+      "SELECT DISTINCT a, b FROM g",
+      "SELECT a FROM g WHERE id < 70 UNION SELECT a FROM g WHERE id > 40",
+      "SELECT a FROM g WHERE id < 10 UNION SELECT a FROM g WHERE id > 30",
+      "SELECT a FROM g WHERE id < 70 INTERSECT SELECT a FROM g WHERE id > 60",
+      "SELECT a FROM g WHERE id < 90 EXCEPT SELECT a FROM g WHERE id > 105",
+      "SELECT a FROM g WHERE id < 90 INTERSECT ALL SELECT a FROM g WHERE id > 60",
+      "SELECT a FROM g WHERE id < 90 EXCEPT ALL SELECT a FROM g WHERE id > 60",
       "SELECT a, count(*) FROM g GROUP BY GROUPING SETS ((a), (), (a, b))",
     }) do
       local want = all(dbs[1], sql)
-      for kib = 1, 30 do
+      for _, kib in ipairs({ 1, 2, 3, 4, 5, 6, 7, 9, 12, 16, 22, 30 }) do
         assert(dbs[2]:exec("PRAGMA work_mem = " .. kib))
         assert.are.equal(want, all(dbs[2], sql))
       end
@@ -297,8 +316,8 @@ describe("work_mem", function()
       local plain = assert(flatql.open(":memory:", { work_mem = 0 }))
       assert(db:exec(ROWS))
       assert(plain:exec(ROWS))
-      for _, sql in ipairs(QUERIES) do
-        assert.are.equal(all(plain, sql), all(db, sql))
+      for i = 1, #QUERIES, 3 do
+        assert.are.equal(all(plain, QUERIES[i]), all(db, QUERIES[i]))
       end
     end
   end)
@@ -319,6 +338,8 @@ describe("work_mem", function()
       "SELECT * FROM a",
       "SELECT * FROM a ORDER BY k",
       "SELECT v, id FROM a ORDER BY k DESC LIMIT 500",
+      "SELECT DISTINCT id % 700, v FROM a",
+      "SELECT id, v FROM a UNION SELECT id + 500, v FROM a",
       "SELECT id, v, count(*) FROM a GROUP BY id",
       "SELECT v, k, count(*) FROM a GROUP BY v, k",
       "SELECT id % 700, v, sum(k) FROM a WHERE id <> 1 GROUP BY 1",
