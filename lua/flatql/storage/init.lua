@@ -1176,7 +1176,8 @@ end
 ---@return table?
 function M.schema(store)
   local part = store.lazy and store.around or store.doc
-  return part and store.fmt and store.fmt.describe and part.schema or nil
+  local fmt = store.fmt
+  return part and fmt and (fmt.describe or fmt.notes) and part.schema or nil
 end
 
 ---Write other members into the text around a store's rows (the format's describe); the rows are

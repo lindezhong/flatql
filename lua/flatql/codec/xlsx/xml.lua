@@ -9,6 +9,7 @@ local find, sub, match, gsub, format =
   string.find, string.sub, string.match, string.gsub, string.format
 
 M.MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+M.HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
 M.RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 local NAMED = { lt = "<", gt = ">", amp = "&", quot = '"', apos = "'" }
@@ -145,6 +146,44 @@ function M.elements(text, name, init)
       i = e + 1
     end
     return s, e, tag, inner, at
+  end
+end
+
+---The elements at one level of a text, from a place in it: where each begins, its name, where it
+---ends; last the end tag of what they are in, with the name "/".
+---@param text string
+---@param init integer
+---@return fun(): integer?, string, integer
+function M.children(text, init)
+  local i, done = init, false
+  return function()
+    if done then
+      return nil, "", 0
+    end
+    local s, _, name = find(text, "<(/?[%a_][^%s/>]*)", i)
+    if not s then
+      return nil, "", 0
+    elseif sub(name, 1, 1) == "/" then
+      done = true
+      return s, "/", s
+    end
+    ---@cast name -nil
+    local depth, at = 0, s
+    repeat
+      local b, e, close = find(text, "<(/?)[%a_][^>]*>", at)
+      if not (b and e) then
+        done = true
+        return s, name, #text
+      end
+      if close == "/" then
+        depth = depth - 1
+      elseif sub(text, e - 1, e - 1) ~= "/" then
+        depth = depth + 1
+      end
+      at = e + 1
+    until depth == 0
+    i = at
+    return s, name, at - 1
   end
 end
 

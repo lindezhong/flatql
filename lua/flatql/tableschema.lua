@@ -396,6 +396,42 @@ end
 local OWN = { "tables", "columns", "indexes", "index_columns", "constraints", "periods" }
 OWN[#OWN + 1] = "comments"
 
+---A definition from a table as CREATE TABLE's parser gives it, by a catalog of its own; for what a
+---file says of its table. o: { schema, name, cat (the database's), file, format }; infer: { [i] =
+---true }, the columns whose values tell their type.
+---@param s table
+---@param o table
+---@param infer table<integer, boolean?>
+---@param comments table
+---@return table def
+function M.define(s, o, infer, comments)
+  local catalog = require("flatql.catalog")
+  local rows = {}
+  for t, list in pairs(o.cat.rows) do
+    rows[t] = list
+  end
+  for _, t in ipairs(OWN) do
+    rows[t] = {}
+  end
+  local own = catalog.new(rows)
+  own.types = o.cat.types
+  local ok, err = pcall(own.add_table, own, o.schema, s, o.format)
+  if not ok then
+    E.raise_at(
+      "CORRUPT",
+      { file = o.file },
+      "%s",
+      E.is(err) and (err --[[@as flatql.Error]]).message or tostring(err)
+    )
+  end
+  local def = assert(own:def(o.schema, o.name))
+  def.described, def.comments = true, comments
+  for i in pairs(infer) do
+    def.columns[i].infer = true
+  end
+  return def
+end
+
 ---The definition a schema gives the table name of the database schema; nil when it describes
 ---no columns. cat: the database's catalog; opts: { file (its errors name it), collation =
 ---function(name): whether there is such a collation }. A column whose schema is not mapped has
@@ -506,25 +542,12 @@ function M.to_def(tree, schema, name, cat, opts)
     s.checks[i] = { sql = list[1].sql }
   end
 
-  local catalog = require("flatql.catalog")
-  local rows = {}
-  for t, list in pairs(cat.rows) do
-    rows[t] = list
-  end
-  for _, t in ipairs(OWN) do
-    rows[t] = {}
-  end
-  local own = catalog.new(rows)
-  own.types = cat.types
-  local ok, err = pcall(own.add_table, own, schema, s, opts.format)
-  if not ok then
-    fail("%s", E.is(err) and (err --[[@as flatql.Error]]).message or tostring(err))
-  end
-  local def = assert(own:def(schema, name))
-  def.described, def.comments = true, comments
-  for i in pairs(infer) do
-    def.columns[i].infer = true
-  end
+  local def = M.define(
+    s,
+    { schema = schema, name = name, cat = cat, file = opts.file, format = opts.format },
+    infer,
+    comments
+  )
   return def, said
 end
 
@@ -789,10 +812,22 @@ function M.resolve(tree, dir, file, read)
 end
 
 ---The definition a file's own $schema gives its table, nil when it gives none.
----@param tree table the file's members but rows
+---@param tree table the file's members but rows; a sheet's notes (noteschema.lua)
 ---@param o table { schema, name, format, file, under (resolve's dir), read, cat, realm }
 ---@return table? def
 function M.describe(tree, o)
+  if tree.notes then
+    return require("flatql.noteschema").describe(tree, {
+      schema = o.schema,
+      name = o.name,
+      format = o.format,
+      file = o.file,
+      cat = o.cat,
+      collation = function(name)
+        return o.realm:collation(name) ~= nil or o.cat:collation_row(o.schema, name) ~= nil
+      end,
+    })
+  end
   local found = M.resolve(tree, o.under, o.file, o.read)
   return found
     and M.to_def(found, o.schema, o.name, o.cat, {

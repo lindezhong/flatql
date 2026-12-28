@@ -5047,7 +5047,12 @@ local function integrity_check(session, s, name)
           local differs = d:schema_difference(inner, def, st)
           if
             differs
-            and report(("the $schema of %s is not table %s: %s"):format(st.file, def.name, differs))
+            and report(
+              (
+                st.book and "the notes of %s are not table %s: %s"
+                or "the $schema of %s is not table %s: %s"
+              ):format(st.file, def.name, differs)
+            )
           then
             return { names = { name }, rows = errors }
           end

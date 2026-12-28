@@ -230,6 +230,19 @@ scenario("write", "example/excel/db/shop.xlsx", {
   "F3 f '=D3*VLOOKUP(B3,products!A$2:C$4,3)'",
 })
 
+-- Notes: put on a sheet that has none, changed, one taken away.
+scenario("notes", "example/excel/db/shop.xlsx", {
+  "CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price DECIMAL(8,2) "
+    .. "CHECK (price > 0)) WITH (schema = 'self')",
+  "COMMENT ON COLUMN products.price IS 'in EUR & <without> tax'",
+  "COMMENT ON TABLE products IS 'what we sell'",
+  "COMMENT ON TABLE products IS NULL",
+}, { products = "id,name,price\n1,tea,3.5\n2,cup,8\n3,kettle,42.9\n" }, {
+  "A1 s 'id' [General] note 'INTEGER PRIMARY KEY'",
+  "B1 s 'name' [General] note 'TEXT NOT NULL'",
+  "C1 s 'price' [General] note 'DECIMAL(8,2) CHECK (price > 0)\\n-- in EUR & <without> tax'",
+})
+
 -- Rows deleted: LibreOffice deletes the same rows of the same workbook, and has everything where
 -- flatql has it (scripts/xlsxcheck/oracle.py; what the workbook has: references.py).
 if has.office and has.openpyxl then

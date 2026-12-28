@@ -72,3 +72,30 @@ DELETE FROM shop.orders WHERE id = 1;
 
 UPDATE shop.orders SET total = 0 WHERE id = 2;
 -- error: cannot update total: cell F2 of sheet orders has a formula
+
+-- What a column is may be in the sheet, as SQL in the note of the cell that names it, as $schema
+-- is in a JSON file. A sheet that is there already gets notes when it is asked for: C1 has
+-- "DECIMAL(8,2) CHECK (price > 0)", and "-- in EUR" on a line below.
+
+CREATE TABLE shop.products (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  price DECIMAL(8,2) CHECK (price > 0)
+) WITH (schema = 'self');
+
+COMMENT ON COLUMN shop.products.price IS 'in EUR';
+
+SELECT * FROM shop.products;
+-- id | name   | price
+-- 1  | tea    | 3.50
+-- 2  | cup    | 8.00
+-- 3  | kettle | 45.00
+
+UPDATE shop.products SET price = 0 WHERE id = 1;
+-- error: CHECK constraint failed: price > 0
+
+-- Whoever gets db/shop.xlsx alone has the table with its types and constraints.
+
+PRAGMA integrity_check;
+-- integrity_check
+-- ok

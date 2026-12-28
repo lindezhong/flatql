@@ -82,11 +82,22 @@ function M.names(entry)
   return out
 end
 
+---The notes a sheet's header cells are to have, for the commit's M.text.
+---@param entry table
+---@param sheet table
+---@param notes table<string, string|false> by column
+function M.note(entry, sheet, notes)
+  entry.noted = entry.noted or {}
+  table.insert(entry.noted, { sheet = sheet, notes = notes })
+end
+
 ---The workbook's bytes with what a transaction changed: stores, those of its sheets it wrote.
 ---@param entry table
 ---@param stores table[]
 ---@return string
 function M.text(entry, stores)
+  local noted = entry.noted
+  entry.noted = nil
   local docs = {}
   for i, st in ipairs(stores) do
     docs[i] = st.doc
@@ -95,7 +106,7 @@ function M.text(entry, stores)
     return a.sheet.part < b.sheet.part
   end)
   entry.docs = docs
-  return entry.book:write(docs)
+  return entry.book:write(docs, noted)
 end
 
 ---The bytes M.text gave are in the file: all its tables stand for it now.

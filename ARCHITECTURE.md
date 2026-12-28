@@ -1047,6 +1047,14 @@ share are written out in each first. A sheet whose formulas were changed so is r
 other tables' next use (`workbook.committed`). Rows that may not go are refused by the statement
 (`storage.guard_delete`), before anything is changed.
 
+A sheet's own schema is in the notes of its header cells, as SQL. The format's decode gives them as
+`schema = { notes, columns }`, where a JSON file gives its members; `tableschema.describe` hands
+them to `noteschema.lua`, which puts them together as one `CREATE TABLE` for the parser and takes
+the definition from a catalog of its own (`tableschema.define`, the back half of both). To write
+them it says each column's note from the definition, compares it with what the note there means,
+and changes those that differ (`workbook.note`; `codec/xlsx/notes.lua` writes the text and its box,
+a VML shape). What does not parse is the reader's note and stays.
+
 A table that is only read needs no CST: `databases` loads it with `storage.load_fast`
 (the codec's `decode`, values only: a tenth of the memory, half the time) and marks the
 store `lazy`. The executor's first write to it (`writable`) calls `databases:materialize`:
@@ -1789,6 +1797,7 @@ lua/flatql/
   distinct.lua        distinct types: their statements, conversions and checks (0.13.0)
   altertype.lua       ALTER TYPE: attributes, methods, new names for the values there are (0.13.0)
   tableschema.lua     a table's structure as JSON Schema and back: files with $schema
+  noteschema.lua      the same as SQL in the notes of a sheet's header cells
   typedtable.lua      typed tables: CREATE TABLE t OF type (0.13.0)
   subtable.lua        subtables: CREATE TABLE t OF type UNDER s, the rows of a family (0.13.0)
   inherit.lua         subtables: constraints, keys and triggers of their supertables (0.13.0)
@@ -1869,7 +1878,8 @@ lua/flatql/
   codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)
              deflate, zip (what a workbook is); xlsx/: book (its parts, sheets), sheet
              (cells as a table), rows (as a CST), formula (its references), shift (all that names
-             cells, once rows moved), styles (number formats), xml (parts as text)
+             cells, once rows moved), notes (cells' notes and their
+             boxes), styles (number formats), xml (parts as text)
   storage/   rows ⇄ CST, the format interface; large files as streams (P1)
   formats/, functions/, aggregates/, collations/, types/, index_types/, cli/modes/,
   table_functions/, fdw/ (foreign-data wrappers' handlers and validators)

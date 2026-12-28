@@ -2962,8 +2962,15 @@ function Dbs:describe(sc, def, st, file)
   if not tree then
     return false
   end
-  local tableschema = require("flatql.tableschema")
   local comments = comments_of(self, sc, def)
+  if tree.notes then
+    local notes, any = require("flatql.noteschema").changes(tree, def, comments, self.catalog)
+    if any and st.book then
+      workbook.note(st.book, st.load_opts.sheet, notes)
+    end
+    return false
+  end
+  local tableschema = require("flatql.tableschema")
   return storage.describe(st, tableschema.members(tree, def, comments, self.catalog, file))
 end
 
@@ -3046,8 +3053,8 @@ function Dbs:schema_difference(sc, def, st)
   if not tree then
     return nil
   end
-  local tableschema = require("flatql.tableschema")
-  return tableschema.difference(tree, def, comments_of(self, sc, def), self.catalog)
+  local schema = require(tree.notes and "flatql.noteschema" or "flatql.tableschema")
+  return schema.difference(tree, def, comments_of(self, sc, def), self.catalog)
 end
 
 -- What a unit's commit writes (commit.commit's plan), or nil when nothing: the changed
@@ -3108,6 +3115,11 @@ local function plan_of(self)
       else
         writes[#writes + 1] = { st = st, path = st.file }
       end
+    end
+  end
+  for _, entry in pairs(self.books) do
+    if entry.noted then
+      books[entry] = books[entry] or {}
     end
   end
   for entry, changed in pairs(books) do -- one file, whatever its tables that changed

@@ -138,6 +138,40 @@ The schema of a declared table is written by flatql:
   not `required`. The dates `infinity` and those before the year 1 are text that JSON Schema's
   `format` does not allow, though the table does.
 
+### In the notes of an Excel sheet
+
+A [sheet](tables-and-files.md#excel) says the same in the notes of the cells that name its columns
+(*Review, New Note*; old versions of Excel call them comments), as SQL:
+
+| Cell | Its note |
+|---|---|
+| A1 `id` | `INTEGER PRIMARY KEY`<br>`TABLE: UNIQUE (customer, amount)`<br>`TABLE: -- All orders` |
+| B1 `customer` | `VARCHAR(20) NOT NULL` |
+| C1 `amount` | `decimal(8,2) CHECK (amount > 0)`<br>`-- With tax` |
+| D1 `paid` | `BOOLEAN DEFAULT false` |
+
+- A note is what `CREATE TABLE` has after the column's name: a type, `PRIMARY KEY`, `NOT NULL`,
+  `UNIQUE`, `DEFAULT`, `CHECK`, `COLLATE`, `AS (...)`. A line that begins with `--` is the column's
+  comment.
+- The first column's note may have the table's own lines, which begin with `TABLE:`: a constraint
+  of several columns, or after `--` the table's comment.
+- A name on a first line of its own (`Ana:`), as Excel begins a note, is passed over.
+- Any other note is its reader's: `in EUR`, `Total amount`, a type flatql does not have. It says
+  nothing of the table and is never changed; the column's type is inferred. So is that of a column
+  without a note.
+- Notes that are SQL but do not fit the sheet (`UNIQUE` of a column that is not there) fail the
+  read.
+
+What is said above of `$schema` holds for notes: the metadata has the say once the table is
+declared, every change of the structure or of a comment writes the notes that differ in the same
+commit, `PRAGMA integrity_check` tells of others (`the notes of mydb/sales.xlsx are not table
+orders: column amount`), and foreign keys, indexes and the names of constraints are not in them. A
+column of a domain, or of an extension's type, has the type it is made of. A sheet that is there
+already and has no such notes gets none, but by `CREATE TABLE ... WITH (schema = 'self')`.
+
+Notes are flatql's check of what statements write, and of the file in `integrity_check`. Excel does
+not check them; its own data validation is another thing, which flatql keeps and does not read.
+
 ## In the files
 
 | SQL | JSON | YAML | CSV |

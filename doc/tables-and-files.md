@@ -198,7 +198,9 @@ What a statement writes there:
   is a part of an array formula's cells.
 - What names a cell in a text (`INDIRECT("A5")`), in a macro or in another workbook's file is not
   changed.
-- A sheet has no place for a type: in a column of type ANY, 1.0 is read back as 1, and a DECIMAL
+- Types and constraints may be in the sheet itself, as SQL in the [notes of the cells that name the
+  columns](schema-and-types.md#in-the-notes-of-an-excel-sheet): `decimal(8,2) CHECK (amount > 0)`.
+- A cell has no place for a type: in a column of type ANY, 1.0 is read back as 1, and a DECIMAL
   of more than 15 digits as text. A declared type gives each its own again.
 - A row whose values are all NULL is gone when the table is opened again, as in a CSV file of one
   column.

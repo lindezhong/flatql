@@ -3,6 +3,7 @@
 -- the first sheet that is one.
 local E = require("flatql.error")
 local book = require("flatql.codec.xlsx.book")
+local noteschema = require("flatql.noteschema")
 local rows = require("flatql.codec.xlsx.rows")
 
 -- The sheet to read when the workbook is no database of ours: named, or the first table.
@@ -26,13 +27,27 @@ local function no_table(b, s, why)
   E.raise_at("CORRUPT", { file = b.file }, "sheet %s is no table: %s", s.name, why)
 end
 
+-- What the sheet's notes say of its table (noteschema.lua); nil when none is a definition.
+local function said(b, s, layout, ctx)
+  local notes = b:notes(s, layout)
+  if ctx.options and ctx.options.schema == "self" or noteschema.defines(notes) then
+    return { notes = notes, columns = layout.names }
+  end
+  return nil
+end
+
 return {
   container = true,
   level = "cst",
   infer = "typed",
   nested = "text",
   blank = true,
-  options = { sheet = { type = "TEXT" } },
+  -- WITH (schema = 'none'): no notes on a new sheet; 'self': notes on one that has none.
+  options = {
+    sheet = { type = "TEXT" },
+    schema = { type = "TEXT", values = { "self", "none" } },
+  },
+  notes = true, -- what a table's file says of it are notes (noteschema.lua)
   decode = function(text, ctx)
     local b = ctx.book or book.open(text, ctx.file)
     local s = ctx.sheet or pick(b, ctx.options and ctx.options.sheet)
@@ -41,6 +56,7 @@ return {
       no_table(b, s, why)
     end
     ---@cast t -nil
+    t.schema = said(b, s, t.layout, ctx)
     t.place = function(r)
       return ("sheet %s, row %d: "):format(s.name, t.at[r])
     end
@@ -55,6 +71,8 @@ return {
     if not doc then
       no_table(b, s, why)
     end
+    ---@cast doc -nil
+    doc.schema = said(b, s, doc.layout, ctx)
     return doc
   end,
   serialize = rows.serialize,

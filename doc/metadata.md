@@ -277,7 +277,7 @@ Read-only, made when queried, never stored.
 | `ncol` | the number of columns (a view's: of its query; NULL when it fails now) |
 | `file` | the absolute path (a sheet's: of its workbook); NULL before the table's first write, for a view or a foreign table, and in memory |
 | `format`, `format_level` | `json` / `csv` / `yaml`: `cst` (written back without losing a byte that did not change); `xlsx`: `cst` too, by cell |
-| `type_source` | `declared` (in `flatql.tables`), `schema` (by the file's [`$schema`](schema-and-types.md#a-tables-schema-in-its-file)) or `inferred` |
+| `type_source` | `declared` (in `flatql.tables`), `schema` (by the file's [`$schema`](schema-and-types.md#a-tables-schema-in-its-file), or a sheet's notes) or `inferred` |
 
 `flatql.extension_status`: the extensions this handle has enabled, in the order enabled
 (an extension's `requires` before it), then those main declares that it could not.

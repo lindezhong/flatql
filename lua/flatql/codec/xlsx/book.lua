@@ -9,6 +9,7 @@ local M = {}
 local E = require("flatql.error")
 local X = require("flatql.codec.xlsx.xml")
 local S = require("flatql.codec.xlsx.sheet")
+local notes = require("flatql.codec.xlsx.notes")
 local rows = require("flatql.codec.xlsx.rows")
 local shift = require("flatql.codec.xlsx.shift")
 local styles = require("flatql.codec.xlsx.styles")
@@ -83,6 +84,66 @@ end
 local function rels_of(part)
   local dir, file = part:match("^(.-)([^/]*)$")
   return dir .. "_rels/" .. file .. ".rels"
+end
+
+---A name for a new part, and its kind declared.
+---@param pattern string with %d for its number
+---@param kind string
+---@param extension string? the kind is that of all parts with it
+---@return string
+function Book:new_part(pattern, kind, extension)
+  local n = 0
+  local name
+  repeat
+    n = n + 1
+    name = pattern:format(n)
+  until not (self.archive.by_name[name:lower()] or self.changed[name])
+  self.added[#self.added + 1] = name
+  local types = assert(self:part("[Content_Types].xml"))
+  local tag = extension and ('<Default Extension="%s" ContentType="%s"/>'):format(extension, kind)
+    or ('<Override PartName="/%s" ContentType="%s"/>'):format(name, kind)
+  local has = false
+  for _, _, t in X.elements(types, "Default") do
+    has = has or extension ~= nil and (X.attr(t, "Extension") or ""):lower() == extension
+  end
+  if not has then
+    -- (Default elements first, as Excel writes them)
+    local at = extension and types:find("<Override[%s]") or types:find("</Types%s*>")
+    at = assert(at or types:find("</Types%s*>"))
+    self:put("[Content_Types].xml", types:sub(1, at - 1) .. tag .. types:sub(at))
+  end
+  return name
+end
+
+---A part said to belong to another: the relationship's id.
+---@param part string
+---@param kind string the last word of its type
+---@param target string
+---@return string id
+function Book:relate(part, kind, target)
+  local name = rels_of(part)
+  local text = self:part(name)
+  if not text then
+    self.added[#self.added + 1] = name
+    text = X.HEAD
+      .. '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      .. "</Relationships>"
+  end
+  text = text:gsub("<Relationships([^>]*)/>", "<Relationships%1></Relationships>")
+  local n, taken = 0, self:rels(part)
+  local id
+  repeat
+    n = n + 1
+    id = "rId" .. n
+  until not taken[id]
+  local at = assert(text:find("</Relationships%s*>"))
+  self:put(
+    name,
+    text:sub(1, at - 1)
+      .. ('<Relationship Id="%s" Type="%s/%s" Target="/%s"/>'):format(id, X.RELS, kind, target)
+      .. text:sub(at)
+  )
+  return id
 end
 
 ---The parts a part names: { [id] = { type (the last word of its URI), target (a part's name),
@@ -271,10 +332,23 @@ local function forget_order(self)
   end
 end
 
+---The notes of the header cells of a sheet's table: { [column's name] = text }.
+---@param sheet table
+---@param layout table
+---@return table<string, string>
+function Book:notes(sheet, layout)
+  local out, all = {}, notes.read(self, sheet)
+  for c, name in pairs(next(all) and layout.at or {}) do
+    out[name] = all[S.letters(c) .. layout.row]
+  end
+  return out
+end
+
 ---The workbook's bytes with sheets changed: docs, their trees (rows.lua).
 ---@param docs table[]
+---@param noted table[]? { sheet, notes = { [column's name] = text or false } }: header cells' notes
 ---@return string
-function Book:write(docs)
+function Book:write(docs, noted)
   local moves = {}
   for i, doc in ipairs(docs) do
     moves[i] = rows.moved(doc)
@@ -294,13 +368,22 @@ function Book:write(docs)
       self:put(t.part, resized(assert(self:part(t.part)), last and last.r or doc.layout.row + 1))
     end
   end
+  for _, n in ipairs(noted or {}) do
+    local layout = assert(S.layout(self, n.sheet, assert(self:part(n.sheet.part))))
+    local cells = {}
+    for c, name in pairs(layout.at) do
+      cells[S.letters(c) .. layout.row] = n.notes[name]
+    end
+    notes.write(self, n.sheet, cells)
+    n.sheet.moved = true
+  end
   if self.style and self.style.changed then
     self:put(self.style.part, self.style.text)
   end
   if has_formulas(self) then
     self:put(self.main, compute_on_load(assert(self:part(self.main))))
   end
-  return zip.write(self.archive, self.changed)
+  return zip.write(self.archive, self.changed, self.added)
 end
 
 ---The workbook is now what M.write gave: its bytes, once they are in its file.
@@ -308,7 +391,7 @@ end
 ---@param docs table[] as M.write's
 function Book:written(bytes, docs)
   self.archive = assert(zip.read(bytes))
-  self.changed, self.parts = {}, {}
+  self.changed, self.parts, self.added = {}, {}, {}
   if self.style then
     self.style.changed = nil
   end
@@ -329,7 +412,8 @@ function M.open(bytes, file)
   if not archive then
     fail(file, "not a workbook: %s", err)
   end
-  local self = setmetatable({ archive = archive, file = file, parts = {}, changed = {} }, Book)
+  local self =
+    setmetatable({ archive = archive, file = file, parts = {}, changed = {}, added = {} }, Book)
   local main
   for _, r in pairs(self:rels("")) do
     if r.type == "officeDocument" then
