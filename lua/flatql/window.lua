@@ -206,6 +206,65 @@ local function real(x)
   return T.real(x)
 end
 
+---The argument of ntile, from the partition's first row, as a number of tiles.
+---@param v any
+---@return number
+function M.tiles(v)
+  local n = T.intvalue(v)
+  if n <= 0 then
+    E.raise("ERROR", "argument of ntile must be a positive integer")
+  end
+  return n
+end
+
+---The tile, of n, that row j of m is in (window.c ntileStepFunc / ntileValueFunc).
+---@param n number
+---@param j integer
+---@param m integer
+---@return integer
+function M.tile(n, j, m)
+  local size, i = math.floor(m / n), j - 1
+  if size == 0 then
+    return i + 1
+  end
+  local large = m - n * size
+  local small = large * (size + 1)
+  if i < small then
+    return 1 + math.floor(i / (size + 1))
+  end
+  return 1 + large + math.floor((i - small) / size)
+end
+
+---What steps an aggregate fn over the rows of a frame: step(state, row), the state after it.
+---DISTINCT (T627; PostgreSQL has none): a value the frame stepped already is skipped (of the
+---frame's state: anew() for another one).
+---@param fn table
+---@return fun(st: any, row: table): any step
+---@return fun() anew
+function M.stepper(fn)
+  local d, ctx, filter, args = fn.d, fn.ctx, fn.filter, fn.args
+  local n, buf = #args, {}
+  local seen = fn.distinct and {} or nil
+  return function(st, row)
+    if filter and not truth(filter(row)) then
+      return st
+    end
+    for i = 1, n do
+      buf[i] = args[i](row)
+    end
+    if seen then
+      local key = T.tuple_key(buf, 1, fn.keyfns)
+      if seen[key] then
+        return st
+      end
+      seen[key] = true
+    end
+    return (realm.step(d, ctx, st, buf, n))
+  end, function()
+    seen = seen and {}
+  end
+end
+
 -- The values of fn for one partition (rows: the partition's rows in order), into out[k]
 -- for each row (out: row -> results).
 local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1, off, out)
@@ -256,27 +315,9 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
       out[rows[j]][k] = real(ge[peer[j]] / m)
     end
   elseif name == "ntile" then
-    -- window.c ntileStepFunc / ntileValueFunc: N from the partition's first row.
-    local n = T.intvalue(args[1](rows[1]))
-    if n <= 0 then
-      E.raise("ERROR", "argument of ntile must be a positive integer")
-    end
-    local size = math.floor(m / n)
+    local n = M.tiles(args[1](rows[1]))
     for j = 1, m do
-      local i = j - 1
-      local v
-      if size == 0 then
-        v = i + 1
-      else
-        local large = m - n * size
-        local small = large * (size + 1)
-        if i < small then
-          v = 1 + math.floor(i / (size + 1))
-        else
-          v = 1 + large + math.floor((i - small) / size)
-        end
-      end
-      out[rows[j]][k] = v
+      out[rows[j]][k] = M.tile(n, j, m)
     end
   elseif name == "lead" or name == "lag" then
     -- window.c: the row at the current one's rowid plus (lead) or minus (lag) the offset,
@@ -382,32 +423,10 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
     -- frame only grows: its rows are stepped once and the value taken at each row (a
     -- built-in aggregate's final leaves its state as it was); else each frame is computed
     -- anew (window.c uses xInverse; flatql's aggregates have none yet).
-    -- DISTINCT (T627; PostgreSQL has none): a value the frame stepped already is skipped
-    -- (seen, of the frame's state: the frame is computed anew unless it only grows).
     local d, ctx, filter = fn.d, fn.ctx, fn.filter
     local n = #args
-    local buf = {}
-    local seen
-    local function step(st, row)
-      if filter and not truth(filter(row)) then
-        return st
-      end
-      for i = 1, n do
-        buf[i] = args[i](row)
-      end
-      if seen then
-        local key = T.tuple_key(buf, 1, fn.keyfns)
-        if seen[key] then
-          return st
-        end
-        seen[key] = true
-      end
-      return (realm.step(d, ctx, st, buf, n))
-    end
+    local step, anew_seen = M.stepper(fn)
     local growing = w.frame.start.kind == "unbounded" and not ex and d.trusted
-    if fn.distinct then
-      seen = {}
-    end
     if fn.nested then
       -- The arguments may depend on the current row and its frame: each frame is computed anew.
       local at = fn.nested
@@ -419,7 +438,7 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
         end)
         at.current_row, at.begin_frame, at.end_frame = j, frame[1], frame[#frame]
         local st = realm.init(d, ctx)
-        seen = seen and {}
+        anew_seen()
         for _, p in ipairs(frame) do
           at.frame_row = p
           st = step(st, rows[p])
@@ -498,13 +517,111 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
     else
       for j = 1, m do
         local st = realm.init(d, ctx)
-        seen = seen and {}
+        anew_seen()
         each_in_frame(j, function(p)
           st = step(st, rows[p])
         end)
         out[rows[j]][k] = realm.final(d, ctx, st)
       end
     end
+  end
+end
+
+---The windows of fns, by their first appearance, and the numbers of each one's functions.
+---@param fns table[]
+---@return table[] windows
+---@return table<table, integer[]> of
+function M.grouped(fns)
+  local windows, of = {}, {}
+  for k, fn in ipairs(fns) do
+    local w = fn.window
+    if not of[w] then
+      of[w] = {}
+      windows[#windows + 1] = w
+    end
+    local list = of[w]
+    list[#list + 1] = k
+  end
+  return windows, of
+end
+
+-- A partition (rows in their order; ov: row -> its ORDER BY values): its peers are the runs of
+-- equal ORDER BY values.
+local function partition_of(rows, ov, ocmp)
+  local peer, gs, ge, povs, ng = {}, {}, {}, {}, 0
+  for q, row in ipairs(rows) do
+    povs[q] = ov[row]
+    if q == 1 or ocmp(povs[q], povs[q - 1]) ~= 0 then
+      ng = ng + 1
+      gs[ng] = q
+    end
+    peer[q], ge[ng] = ng, q
+  end
+  return { rows = rows, peer = peer, gs = gs, ge = ge, ng = ng, ov = povs }
+end
+
+-- What window w's frames need of the first ORDER BY term.
+local function first_term(w, order_compare)
+  local t1 = w.order.terms[1]
+  if not t1 then
+    return nil
+  end
+  local single = order_compare({ t1 })
+  return {
+    desc = t1.desc,
+    compare = function(a, b)
+      return single({ a }, { b })
+    end,
+  }
+end
+
+-- The row pattern's matches in a partition (w.match), in part.reduced.
+local function reduce(w, part, cmp1, off)
+  local n = #part.rows
+  w.reduced = nil
+  local first, last, values = w.match.reduce(part.rows, function(j)
+    local _, e = frame_of(w, j, n, part.peer, part.gs, part.ge, part.ng, part.ov, cmp1, off)
+    return e
+  end, w.frame.finish.kind == "unbounded")
+  part.reduced = { first = first, last = last, values = values }
+end
+
+local function values_of(w, fn, k, part, cmp1, off, out)
+  w.reduced = part.reduced
+  local rows = part.rows
+  local peer, gs, ge, ng, ov = part.peer, part.gs, part.ge, part.ng, part.ov
+  partition_values(fn, k, rows, #rows, peer, gs, ge, ng, ov, cmp1, off, out)
+end
+
+-- Whether fn needs its frame's offsets.
+local function framed(fn)
+  return not fn.name or M.BUILTIN[fn.name].framed
+end
+
+---The values of a window's functions (their numbers: ks) for one of its partitions, into
+---out[row][k] (windowparts.lua). state: a table kept for the window's partitions.
+---@param w table
+---@param ks integer[]
+---@param fns table[]
+---@param rows table[] in the window's order
+---@param ov table<table, table> row -> its ORDER BY values
+---@param order_compare fun(terms: table[]): fun(a: table, b: table): integer
+---@param state table
+---@param out table<table, table>
+function M.partition(w, ks, fns, rows, ov, order_compare, state, out)
+  if not state.ocmp then
+    state.ocmp, state.cmp1 = order_compare(w.order.terms), first_term(w, order_compare)
+  end
+  local part = partition_of(rows, ov, state.ocmp)
+  if w.match then
+    state.off = state.off or w.offsets()
+    reduce(w, part, state.cmp1, state.off)
+  end
+  for _, k in ipairs(ks) do
+    if framed(fns[k]) then
+      state.off = state.off or w.offsets()
+    end
+    values_of(w, fns[k], k, part, state.cmp1, state.off, out)
   end
 end
 
@@ -525,16 +642,7 @@ function M.compute(rows, fns, order_compare)
   if #rows == 0 then
     return out, rows
   end
-  local windows, of = {}, {}
-  for k, fn in ipairs(fns) do
-    local w = fn.window
-    if not of[w] then
-      of[w] = {}
-      windows[#windows + 1] = w
-    end
-    local list = of[w]
-    list[#list + 1] = k
-  end
+  local windows, of = M.grouped(fns)
   local list = {}
   for i, row in ipairs(rows) do
     list[i] = row
@@ -570,67 +678,27 @@ function M.compute(rows, fns, order_compare)
       while j < #list and pcmp(pv[list[j + 1]], pv[list[i]]) == 0 do
         j = j + 1
       end
-      local prows, peer, gs, ge, povs = {}, {}, {}, {}, {}
-      local ng = 0
+      local prows = {}
       for p = i, j do
-        local row = list[p]
-        local q = p - i + 1
-        prows[q], povs[q] = row, ov[row]
-        if q == 1 or ocmp(ov[row], ov[list[p - 1]]) ~= 0 then
-          ng = ng + 1
-          gs[ng] = q
-        end
-        peer[q], ge[ng] = ng, q
+        prows[p - i + 1] = list[p]
       end
-      parts[#parts + 1] = { rows = prows, peer = peer, gs = gs, ge = ge, ng = ng, ov = povs }
+      parts[#parts + 1] = partition_of(prows, ov, ocmp)
       i = j + 1
     end
-    local t1 = w.order.terms[1]
-    local cmp1
-    if t1 then
-      local single = order_compare({ t1 })
-      cmp1 = {
-        desc = t1.desc,
-        compare = function(a, b)
-          return single({ a }, { b })
-        end,
-      }
-    end
+    local cmp1 = first_term(w, order_compare)
     local off
     if w.match then
       off = w.offsets()
-      local whole = w.frame.finish.kind == "unbounded"
       for _, part in ipairs(parts) do
-        local n = #part.rows
-        w.reduced = nil
-        local first, last, values = w.match.reduce(part.rows, function(j)
-          local _, e = frame_of(w, j, n, part.peer, part.gs, part.ge, part.ng, part.ov, cmp1, off)
-          return e
-        end, whole)
-        part.reduced = { first = first, last = last, values = values }
+        reduce(w, part, cmp1, off)
       end
     end
     for _, k in ipairs(of[w]) do
-      local fn = fns[k]
-      if not fn.name or M.BUILTIN[fn.name].framed then
+      if framed(fns[k]) then
         off = off or w.offsets()
       end
       for _, part in ipairs(parts) do
-        w.reduced = part.reduced
-        partition_values(
-          fn,
-          k,
-          part.rows,
-          #part.rows,
-          part.peer,
-          part.gs,
-          part.ge,
-          part.ng,
-          part.ov,
-          cmp1,
-          off,
-          out
-        )
+        values_of(w, fns[k], k, part, cmp1, off, out)
       end
     end
   end

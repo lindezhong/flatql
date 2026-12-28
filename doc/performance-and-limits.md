@@ -343,11 +343,11 @@ and since 0.14.0:
   those of a `UNION ALL` in one; those an `ORDER BY` with a `LIMIT` leaves out.
 - **In a [temporary file](#temporary-files-work_mem) when they are many**: the rows an `ORDER BY`
   sorts, those of the groups, `DISTINCT` values, also an aggregate's, and `UNION`, `INTERSECT` and
-  `EXCEPT` rows that have no room, the rows of a large file that is joined on an `=`, and the
-  result that `db:rows`, `stmt:rows` and the command line give row by row.
-- **Kept in memory until the statement ends**: the rows a window function takes, the values of an
-  `IN (SELECT ...)`, the rows of a subquery that is joined, of a CTE named twice, and those a
-  write or a cursor works on.
+  `EXCEPT` rows that have no room, those of window functions, the rows of a large file that is
+  joined on an `=`, and the result that `db:rows`, `stmt:rows` and the command line give row by
+  row.
+- **Kept in memory until the statement ends**: the values of an `IN (SELECT ...)`, the rows of a
+  subquery that is joined, of a CTE named twice, and those a write or a cursor works on.
 
 ## Temporary files: `work_mem`
 
@@ -367,9 +367,12 @@ and messages are the same with any value. A million rows of csv as above, on Lua
 | `SELECT count(*) FROM (SELECT DISTINCT id FROM l)` | 157 MB, 3.4 s | 163 MB, 3.2 s | 73 MB, 5.4 s |
 | `SELECT id FROM l UNION SELECT id + 1000000 FROM l` | 924 MB, 7.6 s | 317 MB, 9.3 s | 74 MB, 6.5 s |
 | `SELECT count(DISTINCT id) FROM l` | 157 MB, 2.7 s | 158 MB, 2.8 s | 70 MB, 6.1 s |
+| `row_number() OVER (ORDER BY id)`, each row | 610 MB, 4.4 s | 184 MB, 3.1 s | 65 MB, 3.2 s |
+| `sum(qty) OVER (PARTITION BY oid % 1000 ORDER BY id)` | 1053 MB, 8.2 s | 146 MB, 4.6 s | 66 MB, 4.0 s |
+| `avg(qty) OVER (ORDER BY id ROWS 5 PRECEDING)` | 1705 MB, 10.0 s | 311 MB, 6.8 s | 97 MB, 5.9 s |
 | the join of three such tables [above](#large-files-stream_size) | 134 MB, 4.6 s | 97 MB, 8.7 s | 54 MB, 8.5 s |
 
-In json and yaml these take 43 to 91 MB with 16384, on Lua 5.4 60 to 80 MB (and 7 to 47 s). The
+In json and yaml these take 43 to 91 MB with 16384, on Lua 5.4 55 to 92 MB (and 7 to 47 s). The
 join pays most for its file, up to twice the time, and `DISTINCT` next; with 300,000 rows in the
 table that is joined, or as many groups, the time is within a quarter of that without a limit. On
 a machine with the memory, a larger `work_mem` is for such queries, or 0.
@@ -385,6 +388,15 @@ a machine with the memory, a larger `work_mem` is for such queries, or 0.
   `DISTINCT`.
 - **`DISTINCT`** does the same with its values, and `UNION`, `INTERSECT` and `EXCEPT` sort the
   rows of both sides. A `UNION ALL` keeps nothing.
+- **Window functions** have the rows sorted by the window's `PARTITION BY` and `ORDER BY`, in the
+  file, and one partition at a time in memory. One that has no room itself is computed as its rows
+  are read, for `row_number`, `rank`, `dense_rank`, `percent_rank`, `cume_dist`, `ntile`;
+  `first_value`, `last_value` and the built-in aggregates over a frame that begins with the
+  partition (the default) and ends with it or the current row; any function over a `ROWS` frame of
+  at most 1000 rows to each side; `lag` and `lead` by a constant of at most 1000. A partition is
+  in memory whole, however large, for the others: a frame with a `RANGE` or `GROUPS` offset or
+  `EXCLUDE GROUP` or `TIES`, `nth_value` or `IGNORE NULLS` over a long frame, a row pattern, and
+  so is a query with `GROUPING SETS`.
 - **A join** on an `=` keeps the rows of a large file in memory with a hash. When they have no
   room, the rows of both sides go to a file in parts, by a hash of the key; then one part at a
   time is joined, as in PostgreSQL, and the joined rows are put back in the order they have in

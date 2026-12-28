@@ -366,6 +366,7 @@ build = {
     ["flatql.versions"] = "lua/flatql/versions.lua",
     ["flatql.viewjoin"] = "lua/flatql/viewjoin.lua",
     ["flatql.viewwrite"] = "lua/flatql/viewwrite.lua",
+    ["flatql.windowparts"] = "lua/flatql/windowparts.lua",
     ["flatql.window"] = "lua/flatql/window.lua",
     ["flatql.xmlatomic"] = "lua/flatql/xmlatomic.lua",
     ["flatql.xmlmap"] = "lua/flatql/xmlmap.lua",

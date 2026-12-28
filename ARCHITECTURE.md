@@ -1052,6 +1052,13 @@ the handle; 16 MB, 0: no limit) bounds the rows a statement keeps:
 - An aggregate's DISTINCT (`M.distinct_values`): a set a group; without room, new values go to one
   sorter an aggregate, by group number and value, and `settle` steps the first of each, in the
   order they came (`count`: in any), before the groups are given.
+- Window functions (`windowparts.lua`): the rows go to a sorter by PARTITION BY and ORDER BY
+  values, each a record with room for its functions' values, for each window in `window.compute`'s
+  order. A partition of less than half the limit is given to `window.partition`, as in memory. A
+  larger one goes through stages, each giving some functions their values and the records on:
+  `slide` (blocks with the rows their ROWS frames reach), `partition` and `peers` (records wait in
+  a sorter for the last row, or peer), `row`, `lead`. `stage_of` says which; one function without
+  a stage has the partition in memory.
 - DISTINCT (`M.distinct`) likewise: the rows with values that have no room are sorted by them, and
   the first of each then by when it came. UNION, INTERSECT and EXCEPT (`M.set_operation`) give
   their rows sorted by all columns: from the lists in memory, or from one sorter with both sides'
@@ -1718,6 +1725,7 @@ lua/flatql/
   lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
   spill.lua, partjoin.lua                     rows in temporary files (work_mem)
   window.lua          window functions: partitions, peers, frames (P3a)
+  windowparts.lua     their rows in temporary files (work_mem; 0.14.0)
   index.lua           a table's indexes in memory: keys, places, UNIQUE maps (P3b, P3c)
   index_types/        ordered/, hash/: the built-in index types (P3c)
   alter.lua           ALTER TABLE: catalog, SQL texts, data file (P3b)

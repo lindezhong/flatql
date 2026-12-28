@@ -2078,12 +2078,12 @@ local function window_call(e, cx, lname, n)
     E.raise("ERROR", "DISTINCT aggregates must have exactly one argument")
   end
   cx.in_window = true
-  local args, xs = {}, {}
+  local args, xs, consts = {}, {}, {}
   local nested = not builtin and {} or nil
   cx.nested = nested
   for i = 1, n do
     xs[i] = compile(e.args[i], cx)
-    args[i] = xs[i].f
+    args[i], consts[i] = xs[i].f, xs[i].const or false
   end
   cx.nested = nil
   if xs[1] and (e.distinct or lname == "min" or lname == "max") then
@@ -2111,6 +2111,7 @@ local function window_call(e, cx, lname, n)
     ctx = ctx,
     args = args,
     filter = filter,
+    const = consts,
     ignore_nulls = e.ignore_nulls,
     from_last = e.from_last,
     distinct = e.distinct,
@@ -5429,6 +5430,36 @@ local function order_compare(terms, at)
   end
 end
 
+---windowparts.lua's of a query whose window functions are W's (as the planner's cx.win), with the
+---values that they read; give: each row, in their order.
+---@param mem table
+---@param W table
+---@param width integer
+---@param row table
+---@param give fun(row: table): boolean?
+---@return table?
+function M.window_parts(mem, W, width, row, give)
+  local vals
+  local late = require("flatql.windowparts").new({
+    mem = mem,
+    fns = W.fns,
+    width = width,
+    order_compare = order_compare,
+    give = function(rec, values)
+      vals = values
+      return give(rec)
+    end,
+  }, row)
+  if late then
+    W.vals = setmetatable({}, {
+      __index = function()
+        return vals
+      end,
+    })
+  end
+  return late
+end
+
 ---DISTINCT before what else a query's rows go through (put and finish, as chain gives them): the
 ---first of equal rows, in their order. When work_mem has no room for more values, rows with others
 ---are sorted by them, in a file, then the first of each by when they came.
@@ -8117,14 +8148,37 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     local rows, from = source()
     -- With window functions, the rows are kept (each a copy: its own window values) and
     -- given their result columns once window.compute has the values.
+    -- (windowparts.lua has those that work_mem has no room for: late.)
     local held = nwin > 0 and {} or nil
+    local wmem = held and not s.grouping_sets and spill.account(session) or nil
+    local wide, wkept, late = ncols + (is_agg and #cx.agg.slots or 0), 0, nil
     local function put(row)
       if held then
         local c = {}
         for i, v in pairs(row) do
           c[i] = v
         end
+        if late then
+          return late.add(c)
+        end
         held[#held + 1] = c
+        if wmem then
+          local size = spill.size(c, wide) + 200 + 40 * nwin
+          wkept, wmem.used = wkept + size, wmem.used + size
+          if wmem.used > wmem.limit and wkept * 8 >= wmem.limit then
+            late = M.window_parts(wmem, W, wide, c, function(r)
+              return give(emit_row(r))
+            end)
+            if late then
+              wmem.used = wmem.used - wkept
+              for i = 1, #held do
+                late.add(held[i])
+              end
+              held = {}
+            end
+            wmem = nil
+          end
+        end
         return
       end
       return give(emit(row))
@@ -8379,7 +8433,10 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         end
       end
     end
-    if held then
+    if late then
+      M.until_end(session, run_rows)
+      late.finish()
+    elseif held then
       local ordered
       W.vals, ordered = window.compute(held, W.fns, order_compare)
       M.until_end(session, run_rows)
