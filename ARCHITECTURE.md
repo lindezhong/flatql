@@ -205,6 +205,10 @@ unless the [Status](#status) table says so.
 | Datetime templates, `CAST(x AS type FORMAT '...')` (T839), and a path's date and time methods (T867, T873-T878): template.lua reads and writes by a template (cached by its text), after PostgreSQL's formatting.c in its standard mode; planner.lua `cast_format`, not constant when the template takes the current date | 0.13.0 | done |
 | SQL/JSON's query functions (T803, T823, T825, T826, T828, T829, T851) and path language (T831-T836, T840, T865, T866, T868-T872): jsonpath.lua parses a path (cached by its text) and runs it over jsonvalue.lua's trees, after PostgreSQL's jsonpath_exec.c; its numbers are decimal.lua's. The functions' descriptors have `build(fs, opts, conv)` in place of `x`: they get the compiled arguments, so a `DEFAULT` is computed when needed, and `RETURNING`'s conversion (planner.lua `returning`) | 0.13.0 | done |
 | make slt: 5,934,883 pass, 0 fail, 4,988 skipped, 8 tainted; 0.13.0 tagged | 0.13.0 | done |
+| JSON and YAML tables with a `$schema` in their file: tableschema.lua maps a definition to JSON Schema and back; written with every change of the table | 0.14.0 | done |
+| Large files read as a stream (`stream_size`, design 14.7): storage/stream.lua; rows passed on one at a time | 0.14.0 | done |
+| Temporary files (`work_mem`, design 14.8): spill.lua for sorts, groups, `DISTINCT`, compounds and results; partjoin.lua, windowparts.lua and semijoin.lua for joins, windows and `IN (SELECT ...)` | 0.14.0 | done |
+| make slt: as at 0.13.0; 0.14.0 tagged | 0.14.0 | done |
 
 ## Overview
 
@@ -1701,7 +1705,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   lengths checked, two more skipped (a text too long for its VARCHAR(16)) and two more
   tainted; with exact decimals the same: 5,934,886 passed, 0 failed, 4,987 skipped, 6
   tainted; at 0.13.0 (an `UPDATE` that sets a column twice is an error): 5,934,883 passed,
-  0 failed, 4,988 skipped, 8 tainted.
+  0 failed, 4,988 skipped, 8 tainted, and the same
+  at 0.14.0.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

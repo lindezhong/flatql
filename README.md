@@ -10,7 +10,7 @@ friendly to `git diff`. It is not LuaSQL (C bindings to database servers) nor fl
 key-value store): it speaks SQL (SQLite's dialect, and some of the standard's syntax that
 SQLite lacks) over text files.
 
-> **Status: 0.13.0**. SQL runs on directories, single files and `:memory:`, with joins (in
+> **Status: 0.14.0**. SQL runs on directories, single files and `:memory:`, with joins (in
 > parentheses too), subqueries (row values too), views, common table expressions
 > (recursive too), window functions, `RETURNING`, `UPSERT` and SQLite's conflict
 > resolution, triggers, foreign keys, generated columns, table-valued functions
@@ -28,8 +28,8 @@ SQLite lacks) over text files.
 > SQLite's sqllogictest suite and the imported tests of SQLite's own pass wherever flatql
 > has the feature. Extensions add functions, aggregates, table-valued functions, collations,
 > output modes, file formats, data types, index types and foreign-data wrappers, with
-> versions, upgrades and backups ([doc/extensions.md](doc/extensions.md)). 0.13.0 is
-> tagged (`v0.13.0`, `rockspecs/`) but not on LuaRocks yet.
+> versions, upgrades and backups ([doc/extensions.md](doc/extensions.md)). 0.14.0 is
+> tagged (`v0.14.0`, `rockspecs/`) but not on LuaRocks yet.
 > The features below come in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
 > The user guide is [doc/](doc/README.md), one chapter per file, and runnable SQL
 > examples are in [example/](example/README.md), both written as the features land.

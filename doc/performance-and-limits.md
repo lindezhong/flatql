@@ -444,12 +444,12 @@ is skipped, and a record that fails after a skipped statement of its file (its t
 then not SQLite's) is tainted, not failed. In 0.1.0 and 0.2.0:
 5,919,293 records pass, 0 fail, 20,578 are skipped and 8 tainted; in 0.3.0 5,919,301
 pass, 0 fail, 20,574 are skipped and 4 tainted (`REPLACE INTO` and `INSERT OR` now run);
-in 0.4.0 and 0.5.0 5,936,618 pass, 0 fail, 3,257 are skipped and 4 tainted (the files of
-`index/` now run); in 0.5.1 5,939,850 pass, 0 fail, 25 are skipped and 4 tainted (joins in
-parentheses and bitwise operators run); in 0.6.0 to 0.12.0 5,939,873 pass, 0 fail, 2 are skipped
-and 4 tainted (triggers run). The skipped records are two `INSERT`s of `1 << 63`, beyond
-flatql's integers (its file then tests `sum()` overflowing at 2⁶³), counted as skipped on
-purpose (`scripts/slt.lua`). In 0.13.0 5,934,883 pass, 0 fail, 4,988 are skipped and 8 tainted:
-flatql does as the standard says where SQLite does not. 119 queries divide by zero, 4,860 `DROP
-VIEW`s are of a view another one reads; the other nine are the two `INSERT`s, four changes of a
-view, two texts too long for their `VARCHAR(16)` and an `UPDATE` that sets a column twice.
+in 0.4.0 and 0.5.0 5,936,618 pass, 0 fail, 3,257 are skipped and 4 tainted (the files of `index/`
+now run); in 0.5.1 5,939,850 pass, 0 fail, 25 are skipped and 4 tainted (joins in parentheses and
+bitwise operators run); in 0.6.0 to 0.12.0 5,939,873 pass, 0 fail, 2 are skipped and 4 tainted
+(triggers run). The skipped records are two `INSERT`s of `1 << 63`, beyond flatql's integers (its
+file then tests `sum()` overflowing at 2⁶³), counted as skipped on purpose (`scripts/slt.lua`). In
+0.13.0 and 0.14.0 5,934,883 pass, 0 fail, 4,988 are skipped and 8 tainted: flatql does as the
+standard says where SQLite does not. 119 queries divide by zero, 4,860 `DROP VIEW`s are of a view
+another one reads; the other nine are the two `INSERT`s, four changes of a view, two texts too
+long for their `VARCHAR(16)` and an `UPDATE` that sets a column twice.
