@@ -1034,7 +1034,7 @@ source at the next write), then the stores themselves (read again at the next lo
 
 <a id="temporary-files"></a>
 **Temporary files** (`spill.lua`, design 14.8). `work_mem` (an open option, a `PRAGMA`, KiB, of
-the handle; 64 MB, 0: no limit) bounds the rows a statement keeps:
+the handle; 16 MB, 0: no limit) bounds the rows a statement keeps:
 
 - `session.mem` is the statement's account (`spill.account`): the limit, the bytes its operations
   keep by an estimate (`spill.size`), its open files. `executor` `M.run` begins each statement

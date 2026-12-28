@@ -1704,8 +1704,9 @@ function Dbs:set_cache_size(kib)
   self.cache_tick = self.cache_tick or 0
 end
 
--- What the rows a statement keeps may take in memory before they go to temporary files: 64 MB.
-M.WORK_MEM = 64 * 1024
+-- What the rows a statement keeps may take in memory before they go to temporary files: 16 MB, with
+-- which queries of a million rows stay under 100 MB of process (doc/performance-and-limits.md).
+M.WORK_MEM = 16 * 1024
 
 ---Set the memory for the rows a statement keeps (design 14.8): KiB, a negative number its absolute
 ---value (as cache_size), 0 no limit, nil the default. Raises on what is not a number.

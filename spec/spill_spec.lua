@@ -291,9 +291,10 @@ describe("work_mem", function()
     end
   end)
 
-  it("is a setting: 64 MB, an option, a PRAGMA in KiB", function()
+  it("is a setting: 16 MB, an option, a PRAGMA in KiB", function()
     local db = assert(flatql.open(":memory:"))
-    assert.are.equal(tostring(require("flatql.databases").WORK_MEM), all(db, "PRAGMA work_mem"))
+    local default = require("flatql.databases").WORK_MEM
+    assert.are.equal(tostring(default), all(db, "PRAGMA work_mem"))
     assert(db:exec("PRAGMA work_mem = -100"))
     assert.are.equal("100", all(db, "SELECT * FROM pragma_work_mem"))
     local message = "work_mem takes a number of KiB (0: no limit)"

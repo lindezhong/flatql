@@ -328,12 +328,12 @@ and since 0.14.0:
 | | 0.13.0 | since |
 |---|---|---|
 | `SELECT max(id) FROM l` | 477 MB | 42 MB |
-| `SELECT * FROM l ORDER BY qty LIMIT 10` | 727 MB | 43 MB |
-| `SELECT count(*) FROM (SELECT DISTINCT id FROM l)` | 858 MB | 165 MB |
+| `SELECT * FROM l ORDER BY qty LIMIT 10` | 727 MB | 41 MB |
+| `SELECT count(*) FROM (SELECT DISTINCT id FROM l)` | 858 MB | 81 MB |
 | `SELECT count(*) FROM l WHERE id IN (SELECT id FROM o)` | 1096 MB | 206 MB |
-| `SELECT * FROM l` | 1086 MB | 179 MB |
-| `SELECT * FROM l ORDER BY qty` | 1080 MB | 229 MB |
-| `SELECT id, count(*) FROM l GROUP BY id` (a million groups) | 1346 MB | 284 MB |
+| `SELECT * FROM l` | 1086 MB | 66 MB |
+| `SELECT * FROM l ORDER BY qty` | 1080 MB | 73 MB |
+| `SELECT id, count(*) FROM l GROUP BY id` (a million groups) | 1346 MB | 101 MB |
 
 - **Passed on, not kept**: the rows of the only subquery, view, CTE or table function in a `FROM`;
   those of a `UNION ALL` in one; those an `ORDER BY` with a `LIMIT` leaves out.
@@ -346,21 +346,26 @@ and since 0.14.0:
 
 ## Temporary files: `work_mem`
 
-`work_mem` is how much a statement may keep in memory of the rows named above, in KiB: 65536 (64
-MB) unless `flatql.open(path, { work_mem = 16384 })` or `PRAGMA work_mem = 16384`, for the session,
-says otherwise. It is one limit for the whole statement (PostgreSQL's is for each sort), of an
-estimate of the rows' bytes: Lua lets go of memory late, so the process takes two to four times as
-much. Beyond it the rows go to a temporary file, a sort's in sorted parts that are merged at the
-end, as in SQLite and PostgreSQL. 0 is no limit: nothing is written. Results, their order and
-messages are the same with any value. The queries of the table above, on LuaJIT:
+`work_mem` is how much a statement may keep in memory of the rows named above, in KiB: 16384 (16
+MB) unless `flatql.open(path, { work_mem = 65536 })` or `PRAGMA work_mem = 65536`, for the
+session, says otherwise. It is one limit for the whole statement (PostgreSQL's is for each sort),
+of an estimate of the rows' bytes: Lua lets go of memory late, so the process takes two to four
+times as much. Beyond it the rows go to a temporary file, a sort's in sorted parts that are merged
+at the end, as in SQLite and PostgreSQL. 0 is no limit: nothing is written. Results, their order
+and messages are the same with any value. A million rows of csv as above, on LuaJIT:
 
 | `work_mem` | 0 | 65536 | 16384 |
 |---|---|---|---|
-| `SELECT * FROM l` | 312 MB, 2.5 s | 179 MB, 3.2 s | 60 MB, 3.0 s |
-| `SELECT * FROM l ORDER BY qty` | 330 MB, 3.8 s | 229 MB, 6.7 s | 73 MB, 5.9 s |
-| `SELECT id, count(*) FROM l GROUP BY id` | 1456 MB, 7.9 s | 284 MB, 9.9 s | 94 MB, 10.1 s |
-| `SELECT count(*) FROM (SELECT DISTINCT id FROM l)` | 164 MB, 3.3 s | 167 MB, 3.3 s | 79 MB, 8.1 s |
-| `SELECT id FROM l UNION SELECT id + 1000000 FROM l` | 964 MB, 9.1 s | 231 MB, 14.1 s | 75 MB, 10.9 s |
+| `SELECT * FROM l` | 313 MB, 2.5 s | 197 MB, 3.3 s | 66 MB, 3.2 s |
+| `SELECT * FROM l ORDER BY qty` | 359 MB, 2.8 s | 206 MB, 5.3 s | 73 MB, 4.5 s |
+| `SELECT id, count(*) FROM l GROUP BY id` | 1235 MB, 6.0 s | 277 MB, 9.3 s | 101 MB, 9.2 s |
+| `SELECT count(*) FROM (SELECT DISTINCT id FROM l)` | 164 MB, 3.2 s | 164 MB, 3.2 s | 81 MB, 6.7 s |
+| `SELECT id FROM l UNION SELECT id + 1000000 FROM l` | 925 MB, 7.5 s | 235 MB, 11.7 s | 85 MB, 8.5 s |
+
+In json and yaml these take 60 to 91 MB with 16384, on Lua 5.4 63 to 83 MB (and 8 to 25 s). A sort
+of 100,000 of these rows is done in memory, one of 200,000 takes 2.0 s, not 1.7; 100,000 groups of
+the million rows take 4.4 s, 2.7 s with 65536: on a machine with the memory, a larger `work_mem`
+is for such queries.
 
 - **`GROUP BY`** makes groups in memory while there is room. Then these go on, and the rows of
   other groups are sorted by the `GROUP BY` terms, in the file, so that one more group at a time
