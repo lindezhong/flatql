@@ -2793,8 +2793,8 @@ session's [time zone](#the-sessions-time-zone) is a fixed offset, UTC until it i
   `INTERVAL DAY(3) TO SECOND(2)`, `SECOND(3, 2)` with those of the fraction second. A value
   that needs more is an error (`interval field value out of range: "100 days" has more than 2
   digits`). Without them nothing is checked, as in PostgreSQL (the standard has 2 then).
-  `SECOND(p)` alone is the digits of the fraction, PostgreSQL's meaning; in the standard it is
-  those before the point.
+  `SECOND(p)` alone is the digits of the fraction, on purpose, as in PostgreSQL; in the standard
+  it is those before the point.
 - `(a - b) DAY TO SECOND` is the difference of two datetimes in these fields, cut to the
   smallest: `(TIMESTAMP '2020-01-03 12:30:00' - TIMESTAMP '2020-01-01 10:00:00') DAY TO HOUR`
   is `2 days 02:00:00`. In `YEAR`, `MONTH` or `YEAR TO MONTH` it is that between their years
@@ -3909,7 +3909,9 @@ classes for that. Without one they are compared attribute by attribute, as above
 - `DROP ORDERING` is refused while a view, a routine, a trigger, a `CHECK` or an assertion compares
   by it (`2BP01`), `CASCADE` drops that; so are `DROP FUNCTION` of its function and an `EQUALS ONLY`
   over what orders the type.
-- A [distinct type](#distinct-types) keeps the ordering of its source type (`0A000`).
+- A [distinct type](#distinct-types) keeps the ordering of its source type (`0A000`), on purpose, as
+  PostgreSQL's domains do; the standard lets it have another. A structured type with one attribute
+  takes a `CREATE ORDERING`.
 
 #### ALTER TYPE
 

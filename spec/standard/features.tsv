@@ -68,7 +68,7 @@ E021-09	TRIM function	yes
 E021-10	Implicit casting among the character string types	yes	
 E021-11	POSITION function	yes	
 E021-12	Character comparison	yes	
-E031	Identifiers	partial	see its subfeatures
+E031	Identifiers	partial	on purpose: only E031-01 is not whole; see its subfeatures
 E031-01	Delimited identifiers	partial	delimited identifiers are not case-sensitive ("a" and "A" are one name), on purpose: a table is a file, and file systems may ignore case
 E031-02	Lower case identifiers	yes	
 E031-03	Trailing underscore	yes	
@@ -162,7 +162,7 @@ F021-03	VIEWS view	yes
 F021-04	TABLE_CONSTRAINTS view	yes	
 F021-05	REFERENTIAL_CONSTRAINTS view	yes	
 F021-06	CHECK_CONSTRAINTS view	yes	
-F031	Basic schema manipulation	partial	GRANT and REVOKE only is missing (host); see its subfeatures
+F031	Basic schema manipulation	partial	GRANT and REVOKE only are missing (host), on purpose: a database is files, which the operating system's permissions protect; see its subfeatures
 F031-01	CREATE TABLE statement to create persistent base tables	yes	
 F031-02	CREATE VIEW statement	yes	
 F031-03	GRANT statement	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
@@ -194,7 +194,7 @@ F051-05	Explicit CAST between datetime types and character string types	yes
 F051-06	CURRENT_DATE	yes	
 F051-07	LOCALTIME	yes	
 F051-08	LOCALTIMESTAMP	yes	
-F052	Intervals and datetime arithmetic	partial	SECOND(p) is the digits of the fraction, as in PostgreSQL, not those before the point
+F052	Intervals and datetime arithmetic	partial	on purpose: SECOND(p) is the digits of the fraction, as in PostgreSQL, not those before the point
 F053	OVERLAPS predicate	yes	
 F054	TIMESTAMP in DATE type precedence list	yes	
 F081	UNION and EXCEPT in views	yes	
@@ -239,7 +239,7 @@ F302	INTERSECT table operator	yes
 F303	INTERSECT DISTINCT table operator	yes	
 F304	EXCEPT ALL table operator	yes	
 F305	INTERSECT ALL table operator	yes	
-F311	Schema definition statement	partial	GRANT only is missing (host); see its subfeatures
+F311	Schema definition statement	partial	GRANT only is missing (host), on purpose: a database is files, which the operating system's permissions protect; see its subfeatures
 F311-01	CREATE SCHEMA	yes	
 F311-02	CREATE TABLE for persistent base tables	yes	
 F311-03	CREATE VIEW	yes	
@@ -319,12 +319,12 @@ F751	View CHECK enhancements	yes
 F761	Session management	yes	
 F762	CURRENT_CATALOG	yes	
 F763	CURRENT_SCHEMA	yes	
-F771	Connection management	network	connections (CONNECT, DISCONNECT, SET CONNECTION)
+F771	Connection management	network	connections (CONNECT, DISCONNECT, SET CONNECTION): on purpose, flatql has no server and networking is out of its scope
 F781	Self-referencing operations	yes	
 F791	Insensitive cursors	yes	
 F801	Full set function	yes	
 F812	Basic flagging	yes	PRAGMA flagging: warning events for the constructs doc/sql.md lists (spec/flagging_spec.lua tests the warnings)
-F813	Extended flagging	no	flagging (F812) is of the syntax only; no records: what a flagger checks is an option outside SQL
+F813	Extended flagging	no	not done yet: flagging (F812) is of the syntax only, not of what the catalog says (types of columns); no records: what a flagger checks is an option outside SQL
 F821	Local table references	host	modules
 F831	Full cursor update	yes	
 F832	Updatable scrollable cursors	yes	
@@ -394,7 +394,7 @@ S232	Array locators	host	locators
 S233	Multiset locators	host	locators
 S241	Transform functions	yes	
 S242	Alter transform statement	yes	
-S251	User-defined orderings	partial	a distinct type keeps its own ordering
+S251	User-defined orderings	partial	on purpose: a distinct type keeps the ordering of its source type, as PostgreSQL's domains do; DROP ORDERING and CREATE ORDERING are for structured types
 S261	Specific type method	yes	
 S271	Basic multiset support	yes	
 S272	Multisets of user-defined types	yes	
@@ -432,7 +432,7 @@ T055	String padding functions	yes
 T056	Multi-character TRIM functions	yes	
 T061	UCS support	yes	
 T062	Character length units	yes	
-T071	BIGINT data type	partial	BIGINT holds integers within ±(2^53−1) only (on purpose)
+T071	BIGINT data type	partial	BIGINT holds integers within ±(2^53−1) only, on purpose: those a Lua number (a double) holds exactly
 T076	DECFLOAT data type	yes	no public draft has its text: after Db2's and Firebird's manuals; no NaN and no infinity
 T081	Optional string types maximum length	yes	
 T101	Enhanced nullability determination	yes	
@@ -468,9 +468,9 @@ T217	TRIGGER privilege	host	privileges and roles: a database is files, which the
 T218	Multiple triggers for the same event executed in the order created	yes	
 T231	Sensitive cursors	yes	
 T241	START TRANSACTION statement	yes	
-T251	SET TRANSACTION statement: LOCAL option	no	no SET LOCAL TRANSACTION; no records: it is of a branch at another SQL-server, else an error
+T251	SET TRANSACTION statement: LOCAL option	no	no SET LOCAL TRANSACTION, on purpose: it is of a transaction's branch at another SQL-server, and networking is out of flatql's scope; no records: it is of a branch at another SQL-server, else an error
 T261	Chained transactions	yes	
-T262	Multiple server transactions	network	transactions across servers
+T262	Multiple server transactions	network	transactions across servers: on purpose, flatql has no server and networking is out of its scope
 T271	Savepoints	yes	
 T272	Enhanced savepoint management	yes	
 T281	SELECT privilege with column granularity	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
