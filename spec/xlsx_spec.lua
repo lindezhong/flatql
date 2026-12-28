@@ -389,7 +389,6 @@ for _, backend in ipairs(F.ORDER) do
           "CREATE TABLE data.t (a)",
           "DROP TABLE data.users",
           "DROP DATABASE data",
-          "DELETE FROM data.users",
         }) do
           assert.are.equal("UNSUPPORTED", fails(db, sql).code, sql)
         end

@@ -64,3 +64,11 @@ WHERE p.name = 'kettle' ORDER BY o.id;
 
 UPDATE shop.orders SET total = 0 WHERE id = 2;
 -- error: cannot update total: cell F3 of sheet orders has a formula
+
+-- DELETE takes the sheet's row out, as Excel does: the rows below move up, and formulas on every
+-- sheet follow them. The formula in F3 is now in F2.
+
+DELETE FROM shop.orders WHERE id = 1;
+
+UPDATE shop.orders SET total = 0 WHERE id = 2;
+-- error: cannot update total: cell F2 of sheet orders has a formula

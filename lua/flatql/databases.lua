@@ -3201,7 +3201,9 @@ local function committed(self, plan)
       w.st.new, w.st.altered, w.st.source = nil, nil, w.text
       w.st.stamp = stamp(self.fs, w.path)
     elseif w.book then
-      workbook.committed(w.book, w.text, stamp(self.fs, w.path), self.stores)
+      if workbook.committed(w.book, w.text, stamp(self.fs, w.path), self.stores) then
+        self.gen = (self.gen or 0) + 1
+      end
     end
   end
   self.unit.exists = true

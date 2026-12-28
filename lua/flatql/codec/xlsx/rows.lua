@@ -11,7 +11,9 @@ local E = require("flatql.error")
 local T = require("flatql.types")
 local X = require("flatql.codec.xlsx.xml")
 local S = require("flatql.codec.xlsx.sheet")
+local shift = require("flatql.codec.xlsx.shift")
 local styles = require("flatql.codec.xlsx.styles")
+local formula = require("flatql.codec.xlsx.formula")
 local cst = require("flatql.codec.cst")
 local jsonvalue = require("flatql.jsonvalue")
 
@@ -273,23 +275,268 @@ local function take_row(doc, r)
   end
 end
 
----A record for a new row, under the last one: on the blank row there, when it is written.
+-- A row's tag, or a cell, with another row's number.
+local function numbered_as(text, r)
+  local new, n = text:gsub('^(<c[^>]-%sr="%$?%a+%$?)%d+"', "%1" .. ("%d"):format(r) .. '"', 1)
+  if n == 1 then
+    return new
+  end
+  local ref = X.attr(text, "r") or ""
+  local tag = text:match("^<[^>]*>")
+  local place = (ref:match("^%$?%a+") or "") .. ("%d"):format(r)
+  return X.set_attr(tag, "r", place) .. sub(text, #tag + 1)
+end
+
+-- The rows in a text with the numbers now(r) gives.
+local function renumbered(text, now)
+  if not find(text, "<row", 1, true) then
+    return text
+  end
+  local stop = find(text, "</sheetData>", 1, true) or #text + 1
+  local out, from = {}, 1
+  for s, _, r, tag, a, b in S.rows(text, 1, stop - 1) do
+    local to = now(r)
+    out[#out + 1] = sub(text, from, s - 1)
+    out[#out + 1] = numbered_as(tag, to)
+    from = s + #tag
+    for cs, ce in S.cells(text, a, b) do
+      out[#out + 1] = sub(text, from, cs - 1)
+      out[#out + 1] = numbered_as(sub(text, cs, ce), to)
+      from = ce + 1
+    end
+  end
+  out[#out + 1] = sub(text, from)
+  return table.concat(out)
+end
+
+-- Raises when some rows of an array formula's are taken out, and not all.
+local function whole_arrays(doc, gone)
+  for _, a in ipairs(doc.arrays or {}) do
+    local n = 0
+    for r = a.first, a.last do
+      n = n + (gone[r] and 1 or 0)
+    end
+    if n > 0 and n <= a.last - a.first then
+      E.raise(
+        "ERROR",
+        "cannot delete a part of the array formula %s of sheet %s",
+        a.ref,
+        doc.sheet.name
+      )
+    end
+  end
+end
+
+-- Every text of a tree given to change, which gives what it is now.
+local function each_text(doc, change)
+  doc.head = change(doc.head)
+  for _, rec in ipairs(doc.records) do
+    rec.lead = change(rec.lead)
+    for i, p in ipairs(rec.parts) do
+      if type(p) == "string" then
+        rec.parts[i] = change(p)
+      elseif p.value then
+        p.value.text = change(p.value.text)
+      else
+        p.text = change(p.text)
+      end
+    end
+  end
+  doc.tail = change(doc.tail)
+end
+
+-- Raises when a row has a value beside the sheet's Excel table: it would go too.
+local function beside(doc, rec)
+  for _, p in ipairs(rec.parts) do
+    if type(p) == "table" and not p.key and find(p.text, "<[vfi][s%s>]") then
+      E.raise(
+        "ERROR",
+        "cannot delete row %d of sheet %s: cell %s, beside its table, has a value",
+        rec.r,
+        doc.sheet.name,
+        X.attr(p.text, "r")
+      )
+    end
+  end
+end
+
+---Raises when rows may not be taken out: as M.delete and settle do, before anything is changed.
+---@param doc table
+---@param recs table[]
+function M.guard_delete(doc, recs)
+  if not doc.arrays then
+    doc.arrays = {}
+    each_text(doc, function(text)
+      shift.arrays(text, doc.arrays)
+      return text
+    end)
+  end
+  local set = {}
+  for _, rec in ipairs(recs) do
+    beside(doc, rec)
+    set[rec.r] = true
+  end
+  whole_arrays(doc, set)
+end
+
+---Take a record's row out of the sheet; the rows under it move up once all are out (settle).
+---@param doc table
+---@param i integer
+function M.delete(doc, i)
+  local rec = table.remove(doc.records, i)
+  beside(doc, rec)
+  local after = doc.records[i]
+  if after then
+    after.lead = rec.lead .. after.lead
+  else
+    doc.tail = rec.lead .. doc.tail
+  end
+  doc.gone = doc.gone or {}
+  doc.gone[#doc.gone + 1] = rec.r
+  doc.took = doc.took or {} -- (an array formula may be in them)
+  doc.took[#doc.took + 1] = cst.record_text(rec)
+end
+
+-- The rows under those taken out get their new numbers.
+local function settle(doc)
+  local gone, took = doc.gone, doc.took
+  if not gone then
+    return
+  end
+  doc.gone, doc.took = nil, nil
+  doc.arrays = {}
+  table.sort(gone)
+  if doc.layout.table and not doc.records[1] then
+    table.remove(gone, 1) -- an Excel table keeps a row, a blank one
+  end
+  local set = {}
+  for _, r in ipairs(gone) do
+    set[r] = true
+  end
+  local masters = {}
+  for _, text in ipairs(took) do
+    shift.arrays(text, doc.arrays)
+    shift.expand(text, masters) -- (a formula other cells share may be in one)
+  end
+  each_text(doc, function(text)
+    shift.arrays(text, doc.arrays)
+    return text
+  end)
+  whole_arrays(doc, set)
+  doc.arrays = nil
+  for _ = 1, 2 do -- (twice: one that shares may be before the one it shares with)
+    each_text(doc, function(text)
+      return shift.expand(text, masters)
+    end)
+  end
+  if not gone[1] then
+    return
+  end
+  local map = formula.map({ { gone = gone } }, formula.ROWS)
+  for _, rec in ipairs(doc.records) do
+    rec.lead = renumbered(rec.lead, map.near)
+    local r = map.near(rec.r)
+    if r ~= rec.r then
+      rec.r = r
+      for i, p in ipairs(rec.parts) do
+        if i == 1 then
+          rec.parts[1] = numbered_as(p, r)
+        elseif type(p) == "table" then
+          local v = p.value or p
+          v.text = numbered_as(v.text, r)
+        end
+      end
+    end
+  end
+  doc.tail = renumbered(doc.tail, map.near)
+  doc.ops = doc.ops or {}
+  table.insert(doc.ops, { gone = gone })
+end
+
+-- The rows under those put in: they too.
+local function push(doc)
+  local op = doc.push
+  if op then
+    doc.push = nil
+    if not op.still then
+      doc.tail = renumbered(doc.tail, function(r)
+        return r >= op.at and r + op.n or r
+      end)
+    end
+    doc.ops = doc.ops or {}
+    table.insert(doc.ops, op)
+  end
+end
+
+---The rows' last changes; what moved on the sheet for all that names its cells, those in this
+---tree changed already. nil when nothing did.
+---@param doc table
+---@return table? move (shift.lua)
+function M.moved(doc)
+  settle(doc)
+  push(doc)
+  if not doc.ops then
+    return nil
+  end
+  local move = shift.move(doc.sheet, doc.ops)
+  doc.head, doc.tail = shift.sheet(move, doc.head), shift.sheet(move, doc.tail)
+  for _, rec in ipairs(doc.records) do
+    for _, p in ipairs(rec.parts) do
+      local v = type(p) == "table" and (p.value or p)
+      if v and find(v.text, "<f", 1, true) then
+        v.text = shift.cell(move, v.text)
+      end
+    end
+  end
+  return move
+end
+
+-- Whether a row after the records has values in the table's columns: what is under an Excel table.
+local function in_the_way(doc, r)
+  if not doc.layout.table then
+    return false
+  end
+  for _, _, n, _, a, b in S.rows(doc.tail, 1, #doc.tail) do
+    if n >= r then
+      if n == r then
+        for _, _, c, _, inner in S.cells(doc.tail, a, b) do
+          if c >= doc.layout.c1 and c <= doc.layout.c2 and inner ~= "" then
+            return true
+          end
+        end
+      end
+      return false
+    end
+  end
+  return false
+end
+
+---A record for a new row, under the last one: on the blank row there, when it is written; what is
+---under an Excel table moves down.
 function M.new_record(doc, columns, literals)
+  settle(doc)
   local last = doc.records[#doc.records]
   local r = (last and last.r or doc.layout.row) + 1
   if r > M.MAX_ROW then
     E.raise("ERROR", "sheet %s is full: it has %d rows", doc.sheet.name, M.MAX_ROW)
   end
-  local tag, cells = take_row(doc, r)
-  for c, text in pairs(doc.layout.table and cells or {}) do
-    if c >= doc.layout.c1 and c <= doc.layout.c2 and find(text, "<[vft][%s>]") then
-      E.raise(
-        "UNSUPPORTED",
-        "sheet %s has cells under its Excel table %s: flatql adds no rows there yet",
-        doc.sheet.name,
-        doc.layout.table.name
-      )
+  local tag, cells
+  if not doc.push and doc.layout.table then
+    local under = { first = doc.layout.row + 1, c1 = doc.layout.c1, c2 = doc.layout.c2 }
+    doc.push = { at = r, n = 0, under = under, still = not in_the_way(doc, r) }
+  end
+  if doc.push then
+    doc.push.n = doc.push.n + 1
+    if doc.push.still and in_the_way(doc, r) then
+      -- (the first rows had room; from this one on they push)
+      doc.push.n = doc.push.n - 1
+      push(doc)
+      local under = { first = doc.layout.row + 1, c1 = doc.layout.c1, c2 = doc.layout.c2 }
+      doc.push = { at = r, n = 1, under = under }
     end
+  end
+  if not doc.push or doc.push.still then
+    tag, cells = take_row(doc, r)
   end
   if tag and tag:sub(-2) == "/>" then
     tag = (tag:sub(1, -3):gsub("%s+$", "")) .. ">"

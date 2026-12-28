@@ -153,7 +153,7 @@ end
 ---@param text string
 ---@return string
 function M.plain(text)
-  local p = match(text, "^[%s%S]-<([%w_%-%.]+):[%w]+[%s>]")
+  local p = match(match(text, "<([%a_][^%s/>]*)") or "", "^([%w_%-%.]+):") -- the root's
   local root = p and match(text, "<" .. gsub(p, "[%-%.]", "%%%0") .. ":%w+[^>]*>")
   if not root or not find(root, "xmlns:" .. p, 1, true) or find(root, "%sxmlns=") then
     return text

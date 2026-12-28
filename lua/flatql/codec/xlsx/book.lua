@@ -10,6 +10,7 @@ local E = require("flatql.error")
 local X = require("flatql.codec.xlsx.xml")
 local S = require("flatql.codec.xlsx.sheet")
 local rows = require("flatql.codec.xlsx.rows")
+local shift = require("flatql.codec.xlsx.shift")
 local styles = require("flatql.codec.xlsx.styles")
 local zip = require("flatql.codec.zip")
 
@@ -36,10 +37,14 @@ end
 
 ---A part's text, its prefixes gone (xml.lua plain); nil when the workbook has none of the name.
 ---@param name string
+---@param raw boolean? with its prefixes: a part whose text is changed, not read
 ---@return string?
-function Book:part(name)
+function Book:part(name, raw)
   local key = name:lower()
   local text = self.parts[key]
+  if text == nil then
+    text = self.changed[name]
+  end
   if text == nil then
     local err
     text, err = zip.data(self.archive, name)
@@ -49,6 +54,9 @@ function Book:part(name)
     if text then
       if text:find("^\254\255") or text:find("^\255\254") then
         fail(self.file, "%s is UTF-16, which flatql does not read", name)
+      end
+      if raw then
+        return text
       end
       text = X.plain(text)
     end
@@ -71,14 +79,19 @@ function Book:put(name, text)
   self.parts[name:lower()] = text
 end
 
+-- The part that says what a part names.
+local function rels_of(part)
+  local dir, file = part:match("^(.-)([^/]*)$")
+  return dir .. "_rels/" .. file .. ".rels"
+end
+
 ---The parts a part names: { [id] = { type (the last word of its URI), target (a part's name),
 ---external } }.
 ---@param part string
 ---@return table
 function Book:rels(part)
-  local dir, file = part:match("^(.-)([^/]*)$")
   local out = {}
-  local text = self:part(dir .. "_rels/" .. file .. ".rels")
+  local text = self:part(rels_of(part))
   for _, _, tag in X.elements(text or "", "Relationship") do
     local id, target = X.attr(tag, "Id"), X.attr(tag, "Target")
     if id and target then
@@ -236,15 +249,49 @@ local function resized(text, last)
   return text
 end
 
+-- The order Excel computes formulas in, which it makes again when there is none: it names cells
+-- that moved.
+local function forget_order(self)
+  local rels = rels_of(self.main)
+  for id, r in pairs(self:rels(self.main)) do
+    if r.type == "calcChain" then
+      local function without(part, name, attr, value)
+        local text = assert(self:part(part))
+        for s, e, tag in X.elements(text, name) do
+          if X.attr(tag, attr) == value then
+            self:put(part, text:sub(1, s - 1) .. text:sub(e + 1))
+            return
+          end
+        end
+      end
+      without(rels, "Relationship", "Id", id)
+      without("[Content_Types].xml", "Override", "PartName", "/" .. r.target)
+      self.changed[r.target] = false
+    end
+  end
+end
+
 ---The workbook's bytes with sheets changed: docs, their trees (rows.lua).
 ---@param docs table[]
 ---@return string
 function Book:write(docs)
-  for _, doc in ipairs(docs) do
+  local moves = {}
+  for i, doc in ipairs(docs) do
+    moves[i] = rows.moved(doc)
     self:put(doc.sheet.part, rows.serialize(doc))
+  end
+  for i in ipairs(docs) do
+    if moves[i] then
+      has_formulas(self) -- (before the chain that says so goes)
+      shift.others(self, moves[i])
+      forget_order(self)
+    end
+  end
+  for i, doc in ipairs(docs) do
     local t, last = doc.layout.table, doc.records[#doc.records]
-    if t and doc.added and last then
-      self:put(t.part, resized(assert(self:part(t.part)), last.r))
+    if t and (doc.added or moves[i]) then
+      -- (Excel wants a row in it, blank when there is none)
+      self:put(t.part, resized(assert(self:part(t.part)), last and last.r or doc.layout.row + 1))
     end
   end
   if self.style and self.style.changed then
@@ -266,7 +313,7 @@ function Book:written(bytes, docs)
     self.style.changed = nil
   end
   for _, doc in ipairs(docs) do
-    doc.added, doc.sheet.read = nil, nil
+    doc.added, doc.ops, doc.sheet.read = nil, nil, nil
   end
 end
 

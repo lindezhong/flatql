@@ -82,6 +82,19 @@ local function profile()
   end
 end
 
+-- A workbook saved again by LibreOffice: its formulas have values then.
+local function saved(path, dir)
+  profile()
+  return output(
+    ("mkdir -p %s && soffice -env:UserInstallation=file://%s --headless --convert-to xlsx --outdir %s %s"):format(
+      q(dir),
+      q(output("pwd"):gsub("\n", "") .. "/" .. WORK .. "/office"),
+      q(dir),
+      q(path)
+    )
+  )
+end
+
 -- A workbook as LibreOffice has it after computing its formulas: a CSV text for each sheet.
 local function computed(path)
   profile()
@@ -216,6 +229,43 @@ scenario("write", "example/excel/db/shop.xlsx", {
   "B4 s 'kettle <2 l> & lid' [General]",
   "F3 f '=D3*VLOOKUP(B3,products!A$2:C$4,3)'",
 })
+
+-- Rows deleted: LibreOffice deletes the same rows of the same workbook, and has everything where
+-- flatql has it (scripts/xlsxcheck/oracle.py; what the workbook has: references.py).
+if has.office and has.openpyxl then
+  local uno = tools.run("python3 -c 'import uno' >/dev/null 2>&1")
+  if uno then
+    local made = output("python3 -I scripts/xlsxcheck/references.py " .. q(WORK .. "/refs.xlsx"))
+    report(made == "", "openpyxl writes a workbook with references", made)
+    saved(WORK .. "/refs.xlsx", WORK .. "/refs")
+    for _, c in ipairs({
+      { "delete", "It's data", "n IN (40, 50, 90)", "4 5 9" },
+      { "delete-table", "tab", "q IN (2, 3)", "3 4" },
+      { "delete-last", "tab", "q = 5", "6" },
+      { "delete-first", "It's data", "id = 1", "2" },
+    }) do
+      local before = WORK .. "/refs/refs.xlsx"
+      scenario(c[1], before, { ('DELETE FROM "%s" WHERE %s'):format(c[2], c[3]) }, {}, {})
+      local out = output(
+        ("timeout 60 python3 scripts/xlsxcheck/oracle.py %s %s %s %s %s"):format(
+          q(WORK .. "/office"),
+          q(before),
+          q(WORK .. "/" .. c[1] .. "/book.xlsx"),
+          q(c[2]),
+          c[4]
+        )
+      )
+      report(out:find(", 0 differ\n", 1, true) ~= nil, c[1] .. ": as LibreOffice deletes", out)
+    end
+    scenario("insert-table", WORK .. "/refs/refs.xlsx", {
+      "INSERT INTO tab VALUES (6, 36), (7, 49)",
+    }, { tab = "q,w\n1,1\n2,4\n3,9\n4,16\n5,25\n6,36\n7,49\nTotal,140\n,\nunder,140\n" }, {
+      "B9 f '=SUM(B2:B8)'",
+    })
+  else
+    skip("LibreOffice's python bridge (python3-uno)")
+  end
+end
 
 io.stdout:write(("test-xlsx: %d failed, %d tool(s) skipped\n"):format(failures, skipped))
 os.exit(failures == 0 and skipped == 0 and 0 or 1)

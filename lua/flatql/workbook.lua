@@ -103,15 +103,26 @@ end
 ---@param text string
 ---@param stamp any
 ---@param stores table<string, table> the unit's
+---@return boolean dropped a table whose sheet names cells that moved is to be read again
 function M.committed(entry, text, stamp, stores)
   entry.source, entry.stamp = text, stamp
   entry.book:written(text, entry.docs)
   entry.docs = nil
-  for _, st in pairs(stores) do
+  local dropped = false
+  for key, st in pairs(stores) do
     if st.book == entry then
       st.source, st.stamp, st.new, st.altered = text, stamp, nil, nil
+      if st.load_opts.sheet.moved then
+        stores[key], dropped = nil, true
+      end
     end
   end
+  for _, sheet in ipairs(entry.book.sheets) do
+    if sheet.moved then
+      sheet.moved, sheet.read = nil, nil
+    end
+  end
+  return dropped
 end
 
 return M

@@ -210,7 +210,7 @@ unless the [Status](#status) table says so.
 | Large files read as a stream (`stream_size`, design 14.7): storage/stream.lua; rows passed on one at a time | 0.14.0 | done |
 | Temporary files (`work_mem`, design 14.8): spill.lua for sorts, groups, `DISTINCT`, compounds and results; partjoin.lua, windowparts.lua and semijoin.lua for joins, windows and `IN (SELECT ...)` | 0.14.0 | done |
 | make slt: as at 0.13.0; 0.14.0 tagged | 0.14.0 | done |
-| Workbooks (`.xlsx`) as databases, a sheet a table: ZIP and DEFLATE, codec/xlsx/, workbook.lua; the schema in notes | next | in part: no DELETE, no DDL |
+| Workbooks (`.xlsx`) as databases, a sheet a table: ZIP and DEFLATE, codec/xlsx/, workbook.lua; the schema in notes | next | in part: no DDL |
 
 ## Overview
 
@@ -1039,6 +1039,14 @@ workbook that changed to `workbook.text`, one write with one text expected on di
 changed by two processes are a conflict as one file is. New text is written in its cell, the
 shared strings stay as they are; a number format that is needed is added at the end of the styles.
 
+Rows that go, or come in above an Excel table's total, are operations of the commit: `rows.lua`
+gives the rows below their new numbers, once for all of them (`settle`), and `shift.lua` changes
+whatever in the workbook names a cell of the sheet. `formula.lua` reads a formula only as far as
+its references; `map` says what a list of operations makes of a row or an area. Formulas that cells
+share are written out in each first. A sheet whose formulas were changed so is read again by its
+other tables' next use (`workbook.committed`). Rows that may not go are refused by the statement
+(`storage.guard_delete`), before anything is changed.
+
 A table that is only read needs no CST: `databases` loads it with `storage.load_fast`
 (the codec's `decode`, values only: a tenth of the memory, half the time) and marks the
 store `lazy`. The executor's first write to it (`writable`) calls `databases:materialize`:
@@ -1640,7 +1648,9 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
 - Workbooks: `make test-xlsx` asks programs that are not flatql: Microsoft's Open XML SDK
   whether a file is what Excel's format says (`scripts/xlsxcheck/`, built by `make deps-xlsx`
   into `deps/xlsxcheck/` with the .NET 10 SDK), LibreOffice what its formulas give, openpyxl
-  what its values, number formats and notes are. These must be installed; without one the
+  what its values, number formats and notes are. For DELETE LibreOffice is the measure: it takes
+  the same rows out of the same workbook, which has all that can name a cell, and `oracle.py`
+  compares the two, cell by cell. These must be installed; without one the
   recipe says what it skips, and fails. `make test` needs none of them.
   `make test-xlsx FILE=x.xlsx` shows what they say of one file.
 - SQLite's own results: `make golden` builds the SQLite release pinned in
@@ -1858,7 +1868,8 @@ lua/flatql/
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)
   codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)
              deflate, zip (what a workbook is); xlsx/: book (its parts, sheets), sheet
-             (cells as a table), rows (as a CST), styles (number formats), xml (parts as text)
+             (cells as a table), rows (as a CST), formula (its references), shift (all that names
+             cells, once rows moved), styles (number formats), xml (parts as text)
   storage/   rows ⇄ CST, the format interface; large files as streams (P1)
   formats/, functions/, aggregates/, collations/, types/, index_types/, cli/modes/,
   table_functions/, fdw/ (foreign-data wrappers' handlers and validators)
@@ -1879,7 +1890,7 @@ scripts/              pins.sh (every pinned version and checksum); bootstrap.sh 
                       deps); tools.lua, lint.lua, test.lua, bench.lua, golden.lua,
                       example.lua, slt.lua, md5.lua, test_wine.lua, standard_report.lua,
                       sqlfeatures.lua, unicode.lua, test_xlsx.lua; xlsxcheck/ (its
-                      validator in C#, and what openpyxl reads)
+                      validator in C#, what openpyxl reads and makes, LibreOffice's deletion)
                       (run by deps' LuaJIT)
 deps/                 git-ignored: lua/{5.1,5.4,jit}, rocks/<rt>, tools/, cache/, bench/,
                       sqlite/, postgres/, slt/, test/, example/, lua/jit-win/, wine/,

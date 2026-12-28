@@ -175,6 +175,7 @@ What a statement writes there:
 |---|---|
 | UPDATE a value | only that cell, in its own style; every other cell, sheet, chart and picture stays as it was |
 | INSERT | a row under the last one, each cell in the style of the one above; an Excel table grows with it |
+| DELETE | the row goes from the sheet, all of it, and the rows below move up, as *Delete Sheet Rows* does |
 | INTEGER, REAL, BOOLEAN | a number, `TRUE` or `FALSE` |
 | DECIMAL | a number; text when it has more than 15 digits, all that Excel keeps |
 | DATE, TIME, TIMESTAMP | Excel's number, with a format that shows it; text for what Excel has no number for: a time zone, years before 1900, parts of a millisecond |
@@ -186,6 +187,17 @@ What a statement writes there:
   opens the file; until it saves it, a query sees the values of before. LibreOffice shows those
   too, unless its option *Recalculation on File Load* for Excel files is *Always* (or
   *Recalculate Hard* is chosen).
+- When rows move, so does all that names their cells, on every sheet: formulas, names, merged
+  cells, formats by condition, validations, links, filters, notes, page breaks, print areas,
+  pictures, charts, what a pivot table reads. A formula of a cell that is gone says `#REF!`, as in
+  Excel; an area keeps what is left of it.
+- An Excel table grows above its total row, whose cells and all below move down; an area over all
+  the table's rows (`SUM(C3:C6)`) has the new ones too. It never loses its last row: without rows
+  it has a blank one.
+- A `DELETE` fails, and changes nothing, when a row has a value beside the sheet's Excel table, or
+  is a part of an array formula's cells.
+- What names a cell in a text (`INDIRECT("A5")`), in a macro or in another workbook's file is not
+  changed.
 - A sheet has no place for a type: in a column of type ANY, 1.0 is read back as 1, and a DECIMAL
   of more than 15 digits as text. A declared type gives each its own again.
 - A row whose values are all NULL is gone when the table is opened again, as in a CSV file of one

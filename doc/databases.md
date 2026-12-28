@@ -54,8 +54,8 @@ Declaring it (`CREATE TABLE people (...)`) writes its metadata beside it, in
 ## A workbook
 
 An Excel workbook is a database, its sheets are its tables ([how a sheet is
-read and written](tables-and-files.md#excel); example/excel/). `INSERT` and `UPDATE` change it;
-`DELETE`, and making, dropping or renaming a sheet, are not there yet (`UNSUPPORTED`).
+read and written](tables-and-files.md#excel); example/excel/). `INSERT`, `UPDATE` and `DELETE`
+change it; making, dropping or renaming a sheet is not there yet (`UNSUPPORTED`).
 
 ```sql
 SELECT * FROM shop.orders;                -- in the directory shop.xlsx is in: no ATTACH needed

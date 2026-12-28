@@ -62,7 +62,6 @@ return {
   new_field = rows.new_field,
   new_record = rows.new_record,
   guard = rows.guard,
-  delete = function(doc)
-    E.raise("UNSUPPORTED", "DELETE from a sheet (%s) is not there yet", doc.sheet.name)
-  end,
+  delete = rows.delete,
+  guard_delete = rows.guard_delete,
 }

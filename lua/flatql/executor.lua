@@ -2118,6 +2118,7 @@ local function delete_loop(session, def, st, removed, before, after, ret, out, f
 end
 
 local function delete_rows(session, def, st, removed, before, after, ret, out, fk, gone)
+  storage.guard_delete(st, removed)
   local lazy = not before and not after and not (ret and ret.per_row) and not st.foreign
   if not lazy or session.pending then
     return delete_loop(session, def, st, removed, before, after, ret, out, fk, lazy, gone)
@@ -2367,6 +2368,7 @@ local function delete_statement(session, s, param)
     return delete_rows(session, def, st, removed, before, after, ret, out, fk)
   end
   pinned({ session = session, st = st }) -- a DELETE without triggers
+  storage.guard_delete(st, removed)
   if session.trig_depth then
     for _, row in ipairs(removed) do
       trigger.moved(session, row, nil)

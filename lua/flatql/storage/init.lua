@@ -47,7 +47,8 @@ local MAXINT = T.MAXINT
 --   cst: parse, serialize, encode_value(doc, kind, data, old, col, value), new_record, new_field,
 --        prepare_append, new_document(columns, ctx) (codec/cst.lua says what each does);
 --        delete(doc, i) instead of cst.delete; blank: a record's value it lacks is NULL, not the
---        column's DEFAULT; guard(doc, value, column's name) raises when a value may not change
+--        column's DEFAULT; guard(doc, value, column's name) raises when a value may not change,
+--        guard_delete(doc, records) when records may not go
 --   rewrite: encode(columns, rows, ctx) -> text  (rows of SQL values by column number)
 -- The classes of a token: "value" (payload: the SQL value), "string" (payload: the text),
 -- "number" (payload: the literal), "null", "true", "false", "json" (payload: JSON text), "tree"
@@ -868,6 +869,20 @@ function M.guard(store, old, new)
     if f and not same(old[cid], new[cid]) then
       check(store.doc, f.value, col.name)
     end
+  end
+end
+
+---Raises when rows may not be deleted from the file; before anything is changed.
+---@param store table
+---@param gone table[]
+function M.guard_delete(store, gone)
+  local check = store.fmt and store.fmt.guard_delete
+  if check and store.recof and gone[1] then
+    local recs = {}
+    for _, row in ipairs(gone) do
+      recs[#recs + 1] = store.recof[row]
+    end
+    check(store.doc, recs)
   end
 end
 
