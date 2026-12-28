@@ -85,8 +85,10 @@ Three tables of 10k rows in `:memory:` (the `#join` benchmarks), on LuaJIT:
   it is, where two or more are made into a text for each row.
 - Inner joins are ordered by the tables' numbers of rows when the query runs: the
   smallest first, then each next the smallest that an `=` ties to those joined. A FROM
-  with an outer join keeps its order. Intermediate results have no size limit: a join
-  that multiplies rows keeps them all in memory.
+  with an outer join keeps its order. The joined rows are made one at a time: memory holds
+  the tables, their hashes and what the query keeps (its groups, its sorted or returned
+  rows), not what is between two joins, and a `LIMIT` without an `ORDER BY` stops the join.
+  When rows of a query would raise different errors, it is the first row's.
 - An uncorrelated subquery runs once; a correlated one runs per row, through an index
   when its `WHERE` allows. A join run again in the same statement (in a correlated
   subquery, or each step of a recursive CTE) hashes a table once, while nothing writes

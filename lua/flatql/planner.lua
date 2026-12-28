@@ -7513,16 +7513,42 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     if not scope then
       return { {} }
     elseif joined then
-      return joined()
+      return nil -- (each_row runs it)
     end
     return minmax and minmax() or lookup and lookup() or scope.store.rows
+  end
+
+  -- take(row) for each row of FROM: a list's, an iterator's (an index's order, a subquery's
+  -- that gives them so) or, rows nil, the join's, which come one at a time; until take says
+  -- that it has enough.
+  local function each_row(rows, take)
+    if rows == nil then
+      joined(take)
+    elseif type(rows) == "function" then
+      for row in rows do
+        if take(row) then
+          return
+        end
+      end
+    else
+      for _, row in ipairs(rows) do
+        if take(row) then
+          return
+        end
+      end
+    end
   end
 
   -- max: the rows the caller needs at most (EXISTS and a scalar subquery need one).
   local function run(max)
     local limit, offset = limits()
     local out = {}
-    local rows = not streamed and source() or {}
+    local rows
+    if streamed then
+      rows = streamed()
+    else
+      rows = source()
+    end
     -- With window functions, the rows are kept (each a copy: its own window values) and
     -- given their result columns once window.compute has the values.
     local put, held = emit, nil
@@ -7543,34 +7569,12 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     if not is_agg then
       -- Stop early when nothing reorders or removes rows.
       local stop = (#terms == 0 and not s.distinct and lim) and (lim + offset) or nil
-      if streamed then
-        for row in streamed() do
-          if not where or truth(where.f(row)) then
-            put(out, row)
-            if stop and #out >= stop then
-              break
-            end
-          end
+      each_row(rows, function(row)
+        if not where or truth(where.f(row)) then
+          put(out, row)
+          return stop and #out >= stop
         end
-      elseif type(rows) == "function" then -- an index's order
-        for row in rows do
-          if not where or truth(where.f(row)) then
-            put(out, row)
-            if stop and #out >= stop then
-              break
-            end
-          end
-        end
-      else
-        for _, row in ipairs(rows) do
-          if not where or truth(where.f(row)) then
-            put(out, row)
-            if stop and #out >= stop then
-              break
-            end
-          end
-        end
-      end
+      end)
     else
       local slots = cx.agg.slots
       -- Bare columns (select.c updateAccumulator): the row is copied when its "hit" is 0.
@@ -7602,6 +7606,13 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       -- the groups of a set after those of the set before; each group knows its set's terms
       -- (member), for the GROUP BY terms' values and grouping().
       local all = {}
+      if rows == nil and s.grouping_sets and #s.grouping_sets > 1 then
+        local list = {} -- (joined once, read for each set)
+        joined(function(row)
+          list[#list + 1] = row
+        end)
+        rows = list
+      end
       for _, set in ipairs(s.grouping_sets or { false }) do
         local by, list = {}, {}
         local function new_group(gvals, row)
@@ -7612,9 +7623,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           list[#list + 1] = g
           return g
         end
-        for _, row in
-          ipairs(rows --[[@as table[] ]])
-        do -- not an index's order: a list
+        each_row(rows, function(row)
           if not where or truth(where.f(row)) then
             local gkey, gvals = "", nil
             if set then
@@ -7684,7 +7693,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
               g.rep = row
             end
           end
-        end
+        end)
         if (not groups or set and #set == 0) and #list == 0 then
           local nulls = {}
           for i = 1, ncols do

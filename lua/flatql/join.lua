@@ -16,6 +16,10 @@
 -- FULL JOIN; a WHERE term is moved before a join only when no RIGHT or FULL JOIN follows
 -- (it would decide which rows of the right table have no match).
 --
+-- The rows come one at a time, given to a function (planner each_row): a row of the first
+-- table goes through every step before the next is taken, so that only the tables, their
+-- hashes and the row itself are in memory, and a LIMIT stops the join.
+--
 -- A table with PARTITION BY (9075-2 7.7 GR 4; the standard's F403) is joined partition by
 -- partition: a row of the other table without a match in one comes with its columns' values.
 local M = {}
@@ -414,11 +418,12 @@ local function join_order(scopes, terms, outer)
   return order
 end
 
----Plan the joins: a function giving the joined rows that pass WHERE.
+---Plan the joins: a function giving the joined rows that pass WHERE, each to put, until it says
+---that it has enough.
 ---@param cx table the SELECT's context (scopes with offsets, aliases)
 ---@param where table? WHERE's expression
 ---@param using table[][] from M.prepare
----@return fun(): table[] run
+---@return fun(put: fun(row: table): boolean?) run
 ---@return fun(): table[] describe how each table is read, in the order joined (EXPLAIN)
 function M.plan(cx, where, using)
   local scopes, session = cx.scopes, cx.session
@@ -649,32 +654,32 @@ function M.plan(cx, where, using)
       info[p] = d
     end
 
-    return function()
-      local rows = {}
-      do
-        local j = order[1]
-        local off, ncol = scopes[j].offset, #scopes[j].def.columns
-        for _, r in ipairs(table_rows(1, j)) do
-          if off > 0 then
-            local w = {}
-            for i = 1, ncol do
-              w[off + i] = r[i]
-            end
-            r = w
+    -- The joined rows, one at a time: a row of the first table goes through every step before
+    -- the next is taken, in one scratch row that each step puts its table's columns in. put gets
+    -- a copy, its own, and says whether it has enough.
+    return function(put)
+      local scratch, stopped = {}, false
+      local first_rows = table_rows(1, order[1])
+      local feed = function() -- the last step's: WHERE's terms after a RIGHT or FULL JOIN
+        if #final == 0 or all_true(final, scratch) then
+          local row = {}
+          for i = 1, width do
+            row[i] = scratch[i]
           end
-          rows[#rows + 1] = r
+          stopped = put(row) or false
         end
       end
-      for p = 2, n do
+      local finish = function() end -- the rows of a RIGHT or FULL JOIN that met none
+      for p = n, 2, -1 do
+        local after, after_finish = feed, finish
         local st, j = steps[p], order[p]
         local sc = scopes[j]
         local off, ncol = sc.offset, #sc.def.columns
         local rest, post, keys = st.rest, st.post, st.keys
         local nkeys = #keys
-        local out = {}
-        local function emit(row)
-          if all_true(post, row) then
-            out[#out + 1] = row
+        local function emit()
+          if all_true(post, scratch) then
+            after()
           end
         end
         -- The probe key of a row: nil when a value is NULL, or an array with a NULL element.
@@ -822,7 +827,7 @@ function M.plan(cx, where, using)
         local lsc = p == 2 and first.partition and first or nil
         local lof, lparts = nil, nil
         if lsc then
-          lof, lparts = partitions_of(lsc, rows, lsc.offset)
+          lof, lparts = partitions_of(lsc, first_rows, 0)
         end
         local rof, rparts = nil, nil
         if sc.partition then
@@ -834,15 +839,6 @@ function M.plan(cx, where, using)
             all[ri] = ri
           end
         end
-        -- Candidates are checked in one scratch row; a row is made for each match only.
-        local scratch = {}
-        local function copy()
-          local row = {}
-          for i = 1, width do
-            row[i] = scratch[i]
-          end
-          return row
-        end
         local function try(r)
           for i = 1, ncol do
             scratch[off + i] = r[i]
@@ -850,26 +846,30 @@ function M.plan(cx, where, using)
           if not all_true(rest, scratch) then
             return false
           end
-          emit(copy())
+          emit()
           return true
         end
-        for li, l in ipairs(rows) do
+        -- (li: the number of the first table's row, to its partition)
+        feed = function(li)
           local found = false
           local met = rof and {} -- the partitions with a match
-          for i = 1, width do
-            scratch[i] = l[i]
-          end
           if lateral then
             for _, r in ipairs(lateral.rows(scratch)) do
               found = try(r) or found
+              if stopped then
+                return
+              end
             end
           elseif ix then
-            local v = (apply(keys[1].aff, keys[1].l(l), NULL))
+            local v = (apply(keys[1].aff, keys[1].l(scratch), NULL))
             if T.equals_none(v) then
               found = false -- nothing equals NULL
             elseif index.misses(ix, 1, v) then
-              for _, ri in ipairs(compared(l, sc.store.rows)) do
+              for _, ri in ipairs(compared(scratch, sc.store.rows)) do
                 found = try(sc.store.rows[ri]) or found
+                if stopped then
+                  return
+                end
               end
             elseif ix.map and #ix.cols == 1 then
               local r = ix.map[T.tuple_key({ v }, 1, ix.keyfns)]
@@ -879,6 +879,9 @@ function M.plan(cx, where, using)
             elseif not ix.ordered then
               for _, r in ipairs(index.find(sc.store, ix, { v })) do
                 found = try(r) or found
+                if stopped then
+                  return
+                end
               end
             else
               -- An ordered index's rows of one first value: in the table's order when
@@ -893,13 +896,16 @@ function M.plan(cx, where, using)
               end
               for _, r in ipairs(rs) do
                 found = try(r) or found
+                if stopped then
+                  return
+                end
               end
             end
           else
             local cands
             if buckets then
-              local k = key_of(l, "l")
-              cands = k and (mixed(kinds) and compared(l, rrows) or buckets[k])
+              local k = key_of(scratch, "l")
+              cands = k and (mixed(kinds) and compared(scratch, rrows) or buckets[k])
             else
               cands = all
             end
@@ -919,6 +925,9 @@ function M.plan(cx, where, using)
                   matched[ri] = true
                 end
               end
+              if stopped then
+                return
+              end
             end
           end
           if met and rparts and sc.left then
@@ -930,7 +939,10 @@ function M.plan(cx, where, using)
                     scratch[off + i] = some[i] -- (which may be false)
                   end
                 end
-                emit(copy())
+                emit()
+                if stopped then
+                  return
+                end
               end
             end
           end
@@ -938,43 +950,49 @@ function M.plan(cx, where, using)
             for i = 1, ncol do
               scratch[off + i] = NULL
             end
-            emit(copy())
+            emit()
           end
         end
-        if matched then
-          local loff = lsc and lsc.offset or 0
-          for g, some in ipairs(lparts or { {} }) do
-            for ri, r in ipairs(rrows) do
-              local m = matched[ri]
-              if not m or lof and not m[g] then
-                -- The tables before are NULL (those after are filled in later), but a
-                -- partition's columns.
-                for i = 1, width do
-                  scratch[i] = NULL
+        finish = function()
+          if matched then
+            local loff = lsc and lsc.offset or 0
+            for g, some in ipairs(lparts or { {} }) do
+              for ri, r in ipairs(rrows) do
+                local m = matched[ri]
+                if not m or lof and not m[g] then
+                  -- The tables before are NULL (those after are filled in later), but a
+                  -- partition's columns.
+                  for i = 1, width do
+                    scratch[i] = NULL
+                  end
+                  for _, cid in ipairs(lsc and lsc.partition or {}) do
+                    scratch[loff + cid] = some[cid]
+                  end
+                  for i = 1, ncol do
+                    scratch[off + i] = r[i]
+                  end
+                  emit()
+                  if stopped then
+                    return
+                  end
                 end
-                for _, cid in ipairs(lsc and lsc.partition or {}) do
-                  scratch[loff + cid] = some[loff + cid]
-                end
-                for i = 1, ncol do
-                  scratch[off + i] = r[i]
-                end
-                emit(copy())
               end
             end
           end
+          after_finish()
         end
-        rows = out
       end
-      if #final > 0 then
-        local kept = {}
-        for _, row in ipairs(rows) do
-          if all_true(final, row) then
-            kept[#kept + 1] = row
-          end
+      local off, ncol = scopes[order[1]].offset, #scopes[order[1]].def.columns
+      for li, r in ipairs(first_rows) do
+        for i = 1, ncol do
+          scratch[off + i] = r[i]
         end
-        rows = kept
+        feed(li)
+        if stopped then
+          return
+        end
       end
-      return rows
+      finish()
     end,
       info
   end
@@ -990,8 +1008,8 @@ function M.plan(cx, where, using)
     end
     return run, infos[key]
   end
-  return function()
-    return (planned())()
+  return function(put)
+    planned()(put)
   end, function()
     return select(2, planned())
   end

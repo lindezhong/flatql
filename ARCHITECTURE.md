@@ -452,6 +452,11 @@ each kind; `parser.dump` prints them as S-expressions, which `spec/golden/parser
   ends or fails (`session.hashed`), for the plan it hangs on is kept. A single key is hashed
   by `types.key` itself, several by `types.tuple_key`; a bucket is the row's number until a
   second row has the key, then a list (`spec/join_keys_spec.lua`: each two types of keys).
+  The joined rows are not kept: the hashes made, a row of the first table goes through all
+  steps in one scratch row before the next is taken, and a copy of what comes out goes to
+  the query (planner `each_row`), which may say that it has enough (`LIMIT`, `EXISTS`). A
+  RIGHT or FULL JOIN's rows without a match come after the others of its step, as each
+  step's `finish` runs once the first table is read.
 - Subqueries: a plan (`M.select`) compiled inside its outer query's context
   (`cx.outer`). A name not found in the query's tables is looked up in the outer ones; it
   reads the outer row from `env.row`, which the subquery's expression sets before it runs
