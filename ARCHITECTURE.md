@@ -1046,6 +1046,9 @@ value     text (the literal), kind, data           replaced whole by set_value
   objects, a key appears once in a record; other JSON parses but is no table; nesting
   stops at 512; a nested value is a JSON value, written spaced (`{"a": [1, 2]}`) when
   SQL changes it.
+- A JSON object or YAML mapping with `$schema` and `rows` is a table too: what is around the
+  records is the document's head and tail, so the edits are the same; the other keys are
+  given as a tree (`schema`, of the document and of `decode`), which nothing reads yet.
 - CSV: RFC 4180 with any one-character delimiter (`WITH (delimiter = ';')`); an unquoted
   empty field is NULL, `""` empty text; a quote inside an unquoted field is an error;
   blank lines at the end are kept as they are.

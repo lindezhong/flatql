@@ -88,6 +88,39 @@ flatql reads a subset of YAML that covers tables:
 - A nested value SQL changes stays a block if it was one (indented as it was), else is
   written as one-line flow; a nested value in a new row is a block.
 
+## A table in an object
+
+The records may also be the `rows` of a JSON object or of a YAML mapping that has a `$schema`:
+
+```json
+{
+  "$schema": "./notes.json",
+  "rows": [
+    {"id": 1, "title": "hello"}
+  ]
+}
+```
+
+```yaml
+$schema: ./notes.yaml
+rows:
+  - id: 1
+    title: hello
+```
+
+- Both keys must be there, once each; they and any others may come in any order. Another
+  object or mapping is no table: `a table is an array of objects, or an object with $schema
+  and rows`.
+- SQL changes the records as in the other form. What is around `rows`, comments too, keeps
+  its bytes, after `VACUUM` too.
+- A YAML table whose rows are all deleted has `rows: []`; nothing after `rows:` is an empty
+  table too.
+- YAML's mapping is written in block style; its other values may be anything flatql reads as JSON
+  in a record.
+- The other keys, `$schema` too, say nothing to flatql yet: types come from `CREATE TABLE` or are
+  inferred.
+- flatql 0.13.0 and earlier do not read this form (`a table is an array of objects`).
+
 ## Formats of extensions
 
 A file whose extension a declared extension's format has (`CREATE EXTENSION textkit`

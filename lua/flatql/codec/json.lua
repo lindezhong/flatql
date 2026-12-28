@@ -1,8 +1,10 @@
 -- JSON with comments (ARCHITECTURE.md#storage-and-cst, design 8.2): RFC 8259, plus //
 -- and /* */ comments and trailing commas (JSONC), read from .json and .jsonc alike. One
 -- scanner serves two outputs: the CST (codec/cst.lua; parse) and the values only
--- (decode). A table is an array of objects: a record per object, a field per member. Any
--- other JSON parses (its document has no records) but does not decode as a table.
+-- (decode). A table is an array of objects: a record per object, a field per member; or an
+-- object whose member rows is such an array and whose $schema says that the others describe it
+-- (JSON Schema): what is around the records is then the document's head and tail. Any other
+-- JSON parses (its document has no records) but does not decode as a table.
 --
 -- Values of fields: strings decoded; numbers as their literal (ctx.number makes them
 -- values, design 13.8); true, false, null; a nested array or object as its text
@@ -14,12 +16,14 @@ local T = require("flatql.types")
 local U8 = require("flatql.utf8util")
 local txt = require("flatql.codec.text")
 local cst = require("flatql.codec.cst")
+local jsonvalue = require("flatql.jsonvalue")
 
 local byte, sub, find, char = string.byte, string.sub, string.find, string.char
 local concat = table.concat
 local NULL = T.NULL
 
 local MAX_DEPTH = 512
+local NO_TABLE = "a table is an array of objects, or an object with $schema and rows"
 
 local ESCAPES = { [34] = '"', [92] = "\\", [47] = "/", [98] = "\b", [102] = "\f", [110] = "\n" }
 ESCAPES[114], ESCAPES[116] = "\r", "\t"
@@ -330,7 +334,8 @@ local function scan(text, ctx, want_cst)
     return j + 1, parts, row
   end
 
-  -- The document: an array of objects is a table; anything else is JSON but no table.
+  -- The document: an array of objects is a table, alone or as an object's rows; anything else
+  -- is JSON but no table.
   local start = 1
   if sub(text, 1, 3) == "\239\187\191" then
     start = 4
@@ -355,79 +360,145 @@ local function scan(text, ctx, want_cst)
     end
     fail(at, "%s", why)
   end
-  if byte(text, i) ~= 91 then
-    return not_table("a table is an array of objects (a [ was expected)", i)
-  end
-  local head_end = i
   local records, rows = {}, {}
-  local j = i + 1
-  local lead_from = j
-  local trailing = false
-  while true do
-    local k = skip(j)
-    local c = byte(text, k)
-    if c == 93 then -- ]
-      local after = skip(k + 1)
-      if after <= n then
-        fail(after, "text after the JSON value")
+
+  -- The array of records at i: the index after it; or nil, why it is none and where.
+  local function array(i0)
+    local j = i0 + 1
+    local lead_from = j
+    local trailing = false
+    while true do
+      local k = skip(j)
+      local c = byte(text, k)
+      if c == 93 then -- ]
+        if want_cst then
+          doc.head = sub(text, 1, i0)
+          doc.tail = sub(text, lead_from)
+          doc.records = records
+          doc.trailing_comma = trailing
+        end
+        return k + 1
+      elseif c ~= 123 then
+        if c == nil then
+          fail(k, "']' expected, the text ended")
+        end
+        return nil, "a table is an array of objects (this element is no object)", k
+      end
+      local e, parts, row = record(k, columns, seen)
+      local m = skip_inline(e)
+      local rec
+      if want_cst then
+        rec = { lead = sub(text, lead_from, k - 1), parts = parts, pos = k }
+      else
+        rows[#rows + 1] = row
+      end
+      if byte(text, m) == 44 then -- ,
+        local t = skip_inline(m + 1)
+        if want_cst then
+          rec.sep, rec.trail = sub(text, e, m), sub(text, m + 1, t - 1)
+        end
+        lead_from, j = t, t
+        trailing = true
+      elseif byte(text, skip(m)) == 44 then
+        -- the comma after a line break (or a comment): the separator holds them
+        local k2 = skip(m)
+        local t = skip_inline(k2 + 1)
+        if want_cst then
+          rec.sep, rec.trail = sub(text, e, k2), sub(text, k2 + 1, t - 1)
+        end
+        lead_from, j = t, t
+        trailing = true
+      else
+        local k2 = skip(m)
+        if byte(text, k2) ~= 93 then
+          fail(k2, "',' or ']' expected")
+        end
+        if want_cst then
+          rec.sep, rec.trail = "", sub(text, e, m - 1)
+        end
+        lead_from, j = m, m
+        trailing = false
       end
       if want_cst then
-        doc.head = sub(text, 1, head_end)
-        doc.tail = sub(text, lead_from)
-        doc.records = records
-        doc.trailing_comma = trailing
+        records[#records + 1] = cst.index(rec)
       end
-      break
-    elseif c ~= 123 then
-      if c == nil then
-        fail(k, "']' expected, the text ended")
-      end
-      return not_table("a table is an array of objects (this element is no object)", k)
     end
-    local e, parts, row = record(k, columns, seen)
-    local m = skip_inline(e)
-    local rec
-    if want_cst then
-      rec = { lead = sub(text, lead_from, k - 1), parts = parts, pos = k }
-    else
-      rows[#rows + 1] = row
+  end
+
+  -- The object at i0 whose member rows is the array: the index after it; or nil, why it is
+  -- none and where. The other members are doc.schema, a tree (jsonvalue.lua).
+  local function object(i0)
+    local schema = { t = "o", keys = {}, map = {} }
+    local found = false
+    local j = skip(i0 + 1)
+    while byte(text, j) ~= 125 do
+      if byte(text, j) ~= 34 then
+        fail(j, "a key must be a string")
+      end
+      local ks = j
+      local key
+      j, key = str(j, true)
+      j = skip(j)
+      if byte(text, j) ~= 58 then
+        fail(j, "':' expected")
+      end
+      j = skip(j + 1)
+      if schema.map[key] or key == "rows" and found then
+        return nil, ("a table's object has the key %q once"):format(key), ks
+      elseif key == "rows" then
+        if byte(text, j) ~= 91 then
+          return nil, "a table's rows are an array of objects (a [ was expected)", j
+        end
+        found = true
+        local e, why, at = array(j)
+        if not e then
+          return nil, why, at
+        end
+        j = e
+        doc.indent = sub(text, 1, ks - 1):match("[^\n]*$"):match("^[ \t]*")
+      else
+        local e = value(j, 2)
+        schema.keys[#schema.keys + 1] = key
+        schema.map[key] = assert(jsonvalue.parse(sub(text, j, e - 1)))
+        j = e
+      end
+      j = skip(j)
+      local c = byte(text, j)
+      if c == 44 then
+        j = skip(j + 1)
+      elseif c ~= 125 then
+        fail(j, "',' or '}' expected")
+      end
     end
-    if byte(text, m) == 44 then -- ,
-      local t = skip_inline(m + 1)
-      if want_cst then
-        rec.sep, rec.trail = sub(text, e, m), sub(text, m + 1, t - 1)
-      end
-      lead_from, j = t, t
-      trailing = true
-    elseif byte(text, skip(m)) == 44 then
-      -- the comma after a line break (or a comment): the separator holds them
-      local k2 = skip(m)
-      local t = skip_inline(k2 + 1)
-      if want_cst then
-        rec.sep, rec.trail = sub(text, e, k2), sub(text, k2 + 1, t - 1)
-      end
-      lead_from, j = t, t
-      trailing = true
-    else
-      local k2 = skip(m)
-      if byte(text, k2) ~= 93 then
-        fail(k2, "',' or ']' expected")
-      end
-      if want_cst then
-        rec.sep, rec.trail = "", sub(text, e, m - 1)
-      end
-      lead_from, j = m, m
-      trailing = false
+    local named = schema.map["$schema"]
+    if not found or not named or named.t ~= "s" then
+      return nil, NO_TABLE, i0
     end
-    if want_cst then
-      records[#records + 1] = cst.index(rec)
-    end
+    doc.schema = schema
+    return j + 1
+  end
+
+  local c0 = byte(text, i)
+  local after, why, at
+  if c0 == 91 then
+    after, why, at = array(i)
+  elseif c0 == 123 then
+    after, why, at = object(i)
+  else
+    why, at = NO_TABLE, i
+  end
+  if not after then
+    return not_table(why, at)
+  end
+  after = skip(after)
+  if after <= n then
+    fail(after, "text after the JSON value")
   end
   if want_cst then
     doc.columns = columns
     return doc
   end
-  return { columns = columns, rows = rows }
+  return { columns = columns, rows = rows, schema = doc.schema }
 end
 
 ---The CST of a JSON(C) text (codec/cst.lua). doc.records is nil when it is valid JSON
@@ -440,7 +511,8 @@ function M.parse(text, ctx)
 end
 
 ---The values of a JSON(C) table: { columns (keys in first-seen order), rows = { { [key]
----= value } } } (a missing key is nil, null is NULL). Raises CORRUPT.
+---= value } }, schema (an object's members but rows, a tree) } (a missing key is nil, null is
+---NULL). Raises CORRUPT.
 ---@param text string
 ---@param ctx { file: string?, number: function?, nested: function? }?
 ---@return table
@@ -474,7 +546,7 @@ function M.encode_value(kind, data)
   elseif kind == "tree" then -- a jsonvalue tree
     local KINDS = { o = "object", a = "array", s = "string", n = "number", z = "null" }
     local k = data.t == "b" and (data.v and "true" or "false") or KINDS[data.t]
-    return require("flatql.jsonvalue").encode(data, true), k
+    return jsonvalue.encode(data, true), k
   elseif kind == "string" then
     return M.quote(data), "string"
   end
@@ -493,7 +565,7 @@ end
 ---@param literals table[] { text, kind, data } per column
 function M.new_record(doc, columns, literals)
   local prev = doc.records[#doc.records]
-  local indent = "  "
+  local indent = (doc.indent or "") .. "  "
   if prev and prev.lead:find("\n") then
     indent = last_indent(prev.lead)
   end
@@ -518,7 +590,7 @@ function M.prepare_append(doc)
       last.sep = ","
     end
   elseif not doc.tail:find("^%s*\n") then
-    doc.tail = doc.eol .. doc.tail
+    doc.tail = doc.eol .. (doc.indent or "") .. doc.tail
   end
 end
 
@@ -674,6 +746,11 @@ function M.vacuum(old)
     eol = eol,
     trailing_comma = false,
   }
+  if old.schema then -- the members around its rows stay as they are
+    local indent = old.indent
+    doc.schema, doc.indent, doc.head = old.schema, indent, head
+    doc.tail = eol .. comment_lines(before, indent .. "  ", eol) .. indent .. sub(tail, close)
+  end
   return doc,
     function(olds)
       for i, rec in ipairs(doc.records) do

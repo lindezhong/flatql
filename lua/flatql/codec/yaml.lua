@@ -1,6 +1,8 @@
 -- A YAML subset (ARCHITECTURE.md#storage-and-cst, design 8.4): a table is a sequence of
 -- mappings, a record per item, written in block style (- key: value, one field a line) or
--- as one flow mapping (- {key: value, ...}); an empty table is [] or nothing. Values are
+-- as one flow mapping (- {key: value, ...}); an empty table is [] or nothing. Or it is a
+-- mapping whose key rows has such a sequence and whose $schema says that the other keys
+-- describe it (JSON Schema): what is around the records is the document's head and tail. Values are
 -- plain, 'single' or "double" quoted scalars on one line, | block scalars, or flow
 -- collections on one line (kept as their text). Types follow the YAML 1.2 core schema:
 -- only true / false are booleans. Comments are kept. Anything else (anchors, aliases,
@@ -16,6 +18,8 @@ local cst = require("flatql.codec.cst")
 local sub, find, byte = string.sub, string.find, string.byte
 local concat = table.concat
 local NULL = T.NULL
+local NO_TABLE =
+  "a YAML table is a sequence of mappings (- key: value), or a mapping with $schema and rows"
 
 -- Core schema (YAML 1.2, 10.3.2) ---------------------------------------------------
 
@@ -725,21 +729,102 @@ local function scan(text, ctx, want_cst)
     end
   end
   local records, rows, columns, seen = {}, {}, {}, {}
-  local function finish(tail_from, tail)
+  local function finish(tail)
     doc.head = concat(head)
     doc.tail = tail or ""
     doc.records = records
     doc.columns = columns
-    local _ = tail_from
-  end
-  if k > #L then
-    finish()
     if want_cst then
       return doc
     end
-    return { columns = columns, rows = rows }
+    return { columns = columns, rows = rows, schema = doc.schema }
+  end
+  if k > #L then
+    return finish()
   end
   local first = L[k].s
+
+  -- The keys of the mapping at indentation top from line j on, but rows: into doc.schema (a
+  -- tree, jsonvalue.lua). The line of rows and the column after its colon, or nil at the end.
+  local top
+  local opening = k
+  local function members(j)
+    local schema = doc.schema
+    j = content(j)
+    while j <= #L do
+      local s = L[j].s
+      if s:find("^%-%-%-") or s:find("^%.%.%.") then
+        fail(j, 1, "several documents in one file are not supported")
+      elseif indent(j) ~= top then
+        fail(j, indent(j) + 1, "bad indentation (or a value over several lines: not supported)")
+      end
+      local _, key, cpos = key_at(j, top + 1)
+      if schema.map[key] or key == "rows" and doc.rows_at then
+        fail(j, top + 1, "a table's mapping has the key %q once", key)
+      elseif key == "rows" then
+        return j, cpos + 1
+      end
+      schema.keys[#schema.keys + 1] = key
+      local vcol = cpos + 1 + #s:match("^[ \t]*", cpos + 1)
+      schema.map[key], j = nested_value(j, vcol, top)
+      j = content(j)
+    end
+  end
+  -- The mapping's end: its other keys from line j on, which are the tail with the text before.
+  local function close(j, before)
+    members(j)
+    local named = doc.schema.map["$schema"]
+    if not named or named.t ~= "s" then
+      fail(opening, top + 1, "%s", NO_TABLE)
+    end
+    for x = j, #L do
+      before[#before + 1] = raw(x)
+    end
+    return finish(concat(before))
+  end
+
+  local start = k
+  if first:find("^ *[^-%s%[{#]") and (first:find(":%s") or first:find(":$")) then
+    top, doc.schema = indent(k), { t = "o", keys = {}, map = {} }
+    local at, col = members(k)
+    if not at then
+      fail(k, top + 1, "%s", NO_TABLE)
+    end
+    ---@cast at integer
+    ---@cast col integer
+    for j = k, at - 1 do
+      head[#head + 1] = raw(j)
+    end
+    local s = L[at].s
+    local rest = sub(s, col)
+    local value = rest:match("^%s*([^%s#][^#]*)")
+    local j = content(at + 1)
+    doc.dash = (" "):rep(top + 2)
+    if value or j > #L or not is_dash(j, indent(j)) or indent(j) < top then
+      -- No records: [], or nothing.
+      if value and not rest:find("^%s*%[%s*%]%s*$") and not rest:find("^%s*%[%s*%]%s+#") then
+        fail(
+          at,
+          col + #rest:match("^%s*"),
+          "a table's rows are a sequence of mappings (- key: value)"
+        )
+      end
+      head[#head + 1] = sub(s, 1, col - 1)
+      doc.rows_at = #concat(head)
+      local tail = rest .. L[at].eol
+      doc.flow_empty, doc.no_rows = value and tail or nil, not value
+      if not value then
+        head[#head + 1], tail = tail, ""
+      end
+      return close(at + 1, { tail })
+    end
+    head[#head + 1] = sub(s, 1, col - 1)
+    doc.rows_at = #concat(head)
+    head[#head + 1] = rest .. L[at].eol
+    start = at + 1
+    k = j
+    first = L[k].s
+  end
   if first:find("^%s*%[%s*%]%s*$") or first:find("^%s*%[%s*%]%s+#") then
     local tail = { raw(k) }
     doc.flow_empty = raw(k)
@@ -749,11 +834,7 @@ local function scan(text, ctx, want_cst)
       end
       tail[#tail + 1] = raw(j)
     end
-    finish(nil, concat(tail))
-    if want_cst then
-      return doc
-    end
-    return { columns = columns, rows = rows }
+    return finish(concat(tail))
   end
   local c0 = indent(k)
   local function is_item(s)
@@ -761,10 +842,11 @@ local function scan(text, ctx, want_cst)
     return r == "-" or r:find("^%- ") ~= nil
   end
   if not is_item(first) then
-    fail(k, c0 + 1, "a YAML table is a sequence of mappings (- key: value)")
+    fail(k, c0 + 1, "%s", NO_TABLE)
   end
 
   local pending = {}
+  k = start -- (the comments after rows: are the first record's)
   while k <= #L do
     local s = L[k].s
     if trivia(s) then
@@ -775,7 +857,9 @@ local function scan(text, ctx, want_cst)
         fail(k, 1, "several documents in one file are not supported")
       end
       local ind = indent(k)
-      if ind ~= c0 or not is_item(s) then
+      if top == ind and not is_item(s) then
+        return close(k, pending)
+      elseif ind ~= c0 or not is_item(s) then
         fail(k, ind + 1, "a sequence item (- ...) expected at column %d", c0 + 1)
       end
       local after_dash = sub(s, c0 + 2)
@@ -879,11 +963,10 @@ local function scan(text, ctx, want_cst)
       end
     end
   end
-  finish(nil, concat(pending))
-  if want_cst then
-    return doc
+  if top then
+    return close(k, pending)
   end
-  return { columns = columns, rows = rows }
+  return finish(concat(pending))
 end
 
 ---The CST of a YAML text (codec/cst.lua). Raises CORRUPT, with the line, for malformed or
@@ -896,7 +979,8 @@ function M.parse(text, ctx)
 end
 
 ---The values: { columns, rows = { { [key] = value } } }; numbers through
----ctx.number(literal, "int" | "float"), flow collections through ctx.nested(text).
+---ctx.number(literal, "int" | "float"), flow collections through ctx.nested(text); schema: a
+---mapping's keys but rows, a tree.
 function M.decode(text, ctx)
   return scan(text, ctx, false)
 end
@@ -1101,7 +1185,7 @@ end
 ---it (else not at all, keys under the dash + 2).
 function M.new_record(doc, columns, literals)
   local prev = doc.records[#doc.records]
-  local dash = prev and (prev.lead:match("([ ]*)$") or "") or ""
+  local dash = prev and (prev.lead:match("([ ]*)$") or "") or doc.dash or ""
   local key_indent = dash .. "  "
   local parts = { "- " } ---@type (string|table)[]
   for i, name in ipairs(columns) do
@@ -1224,6 +1308,10 @@ function M.vacuum(old)
     tail = comment_lines(layout_comments(old.tail or "", {}), "", eol),
     eol = eol,
   }
+  if old.schema then -- the keys around its rows stay as they are
+    doc.schema, doc.dash, doc.rows_at, doc.no_rows = old.schema, old.dash, old.rows_at, old.no_rows
+    doc.head, doc.tail, doc.flow_empty = old.head, old.tail, old.flow_empty
+  end
   return doc,
     function(olds)
       for i, rec in ipairs(doc.records) do
@@ -1279,6 +1367,14 @@ function M.alter(doc, op)
   end
 end
 
-M.serialize = cst.serialize
+---The text of a document. A mapping's rows that are all gone are [].
+---@param doc table
+---@return string
+function M.serialize(doc)
+  if doc.schema and not (doc.records[1] or doc.flow_empty or doc.no_rows) then
+    return sub(doc.head, 1, doc.rows_at) .. " []" .. sub(doc.head, doc.rows_at + 1) .. doc.tail
+  end
+  return cst.serialize(doc)
+end
 
 return M

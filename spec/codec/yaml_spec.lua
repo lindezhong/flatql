@@ -70,7 +70,10 @@ describe("yaml codec", function()
         "CORRUPT 4:4 bad indentation (or a value over several lines: not supported)",
       },
       { "- a: [.inf]\n", "CORRUPT 1:7 inf is not a JSON number" },
-      { "a: 1\n", "CORRUPT 1:1 a YAML table is a sequence of mappings (- key: value)" },
+      {
+        "a: 1\n",
+        "CORRUPT 1:1 a YAML table is a sequence of mappings (- key: value), or a mapping with $schema and rows",
+      },
       { "- 1\n", "CORRUPT 1:3 a 'key: value' line expected" },
       { '- a: "open\n', "CORRUPT 1:6 a quoted value over several lines is not supported" },
       { "- a: 1\n  a: 2\n", 'CORRUPT 2:1 the key "a" appears twice in a record' },
