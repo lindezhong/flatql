@@ -763,12 +763,14 @@ describe("extensions #ext", function()
       "lua/textkit/text.lua",
       "lua/flatql/formats/txt/init.lua",
       "lua/flatql/functions/slugify.lua",
-      "lua/flatql/aggregates/median.lua",
+      "lua/flatql/aggregates/geomean.lua",
       "lua/flatql/collations/natural.lua",
       "lua/flatql/cli/modes/markdown.lua",
       "lua/flatql/types/semver/init.lua",
       "lua/flatql/index_types/trigram/init.lua",
       "lua/flatql/table_functions/words.lua",
+      "lua/flatql/fdw/lines_fdw_handler.lua",
+      "lua/flatql/fdw/lines_fdw_validator.lua",
     }) do
       local h = assert(io.open(src .. f, "rb"))
       files[f] = h:read("*a")

@@ -198,7 +198,7 @@ The `#ext` benchmarks, on LuaJIT (Lua 5.4):
 | `sum(abs(v))` over 10k rows: `abs` built-in / from an extension | 1.7 ms / 3.0 ms (6.2 ms / 7.3 ms) |
 | textkit's `txt` (a `cst` format), 1k lines: open and count / UPDATE one line and commit | 1.5 ms / 1.4 ms (2.3 ms / 3.3 ms) |
 | the same, 10k lines | 9.7 ms / 8.9 ms (18 ms / 30 ms) |
-| opening a 10k-line `txt` table with a newer textkit: the upgrade of every line, its backup, the commit | 65 ms (110 ms) |
+| opening a 10k-line `txt` table with a newer textkit: the upgrade of every line, its backup, the commit | 65 ms (90 ms) |
 | `ORDER BY` of 10k values: textkit's `semver` (its `compare`) / `TEXT` | 88 ms / 38 ms (154 ms / 79 ms) |
 | `WHERE v = 'v3.4.5'` over 10k `semver` values (each compared by the type) | 5.6 ms (11 ms) |
 | `LIKE '%item 4242 %'` over 10k lines: textkit's `trigram` index / `NOT INDEXED` | 0.012 ms / 2 ms (0.03 ms / 54 ms) |
