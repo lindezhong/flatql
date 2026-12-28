@@ -8,6 +8,7 @@
 local M = {}
 
 local lockfile = require("flatql.fs.lockfile")
+local stdlib = require("flatql.fs.stdlib")
 
 M.name = "ffi"
 M.windows = true
@@ -60,6 +61,7 @@ int flatql_UnlockFileEx(void *h, uint32_t reserved, uint32_t low, uint32_t high,
   flatql_overlapped *ov) __asm__("UnlockFileEx");
 int flatql_GetFileInformationByHandle(void *h, flatql_file_info *info)
   __asm__("GetFileInformationByHandle");
+uint32_t flatql_GetTempPathW(uint32_t n, uint16_t *buf) __asm__("GetTempPathW");
 uint32_t flatql_GetFullPathNameW(const uint16_t *name, uint32_t n, uint16_t *buf,
   uint16_t **file) __asm__("GetFullPathNameW");
 int flatql_MultiByteToWideChar(uint32_t cp, uint32_t flags, const char *s, int n, uint16_t *w,
@@ -71,9 +73,10 @@ int flatql_WideCharToMultiByte(uint32_t cp, uint32_t flags, const uint16_t *w, i
 local CP_UTF8, MB_ERR_INVALID_CHARS = 65001, 8
 local GENERIC_READ, GENERIC_WRITE = 0x80000000, 0x40000000
 local SHARE_ALL = 7 -- FILE_SHARE_READ | WRITE | DELETE
-local CREATE_ALWAYS, OPEN_EXISTING, OPEN_ALWAYS = 2, 3, 4
+local CREATE_NEW, CREATE_ALWAYS, OPEN_EXISTING, OPEN_ALWAYS = 1, 2, 3, 4
 local FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL = 2, 16, 128
 local FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+local FILE_ATTRIBUTE_TEMPORARY, FILE_FLAG_DELETE_ON_CLOSE = 0x100, 0x04000000
 local MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH = 1, 8
 local LOCKFILE_FAIL_IMMEDIATELY, LOCKFILE_EXCLUSIVE_LOCK = 1, 2
 local INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
@@ -229,6 +232,63 @@ function M.read(path)
   end
   C.flatql_CloseHandle(h)
   return ffi.string(buf, done)
+end
+
+-- A handle as a temporary file (stdlib.temporary): read and written at an offset.
+local function temporary(h, path)
+  h = ffi.gc(h, C.flatql_CloseHandle)
+  local size, done = 0, ffi.new("uint32_t[1]")
+  local function at(from)
+    local ov = ffi.new("flatql_overlapped")
+    ov.offset, ov.offset_high = from % 2 ^ 32, math.floor(from / 2 ^ 32)
+    return ov
+  end
+  return {
+    append = function(s)
+      if C.flatql_WriteFile(h, s, #s, done, at(size)) == 0 or done[0] ~= #s then
+        return failure(path)
+      end
+      size = size + #s
+      return true
+    end,
+    read = function(from, n)
+      local buf = ffi.new("uint8_t[?]", n)
+      if C.flatql_ReadFile(h, buf, n, done, at(from)) == 0 then
+        return failure(path)
+      end
+      return ffi.string(buf, done[0])
+    end,
+    close = function()
+      return C.flatql_CloseHandle(ffi.gc(h, nil)) ~= 0
+    end,
+  }
+end
+
+local made = 0 -- (temporary files, for their names)
+
+---A new temporary file, which Windows deletes when it is closed, also at the process's end.
+function M.tempfile()
+  local n = C.flatql_GetTempPathW(0, nil)
+  local w = ffi.new("uint16_t[?]", n + 1)
+  C.flatql_GetTempPathW(n + 1, w)
+  local why
+  for _, dir in ipairs(stdlib.temp_dirs({ "TMP", "TEMP" }, narrow(w))) do
+    for _ = 1, 100 do
+      made = made + 1
+      local tag = tostring({}):gsub("^.*0x", "")
+      local path = ("%s\\flatql-%s-%d-%d"):format(dir:gsub("[\\/]$", ""), tag, os.time(), made)
+      local flags = FILE_ATTRIBUTE_TEMPORARY + FILE_FLAG_DELETE_ON_CLOSE
+      local h, err, kind = open(path, GENERIC_READ + GENERIC_WRITE, 0, CREATE_NEW, flags)
+      if h then
+        return temporary(h, path)
+      end
+      why = err
+      if kind ~= "exists" then
+        break
+      end
+    end
+  end
+  return nil, why
 end
 
 function M.write(path, data)

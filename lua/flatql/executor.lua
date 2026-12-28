@@ -15,6 +15,7 @@ local collation = require("flatql.collation")
 local ordering = require("flatql.ordering")
 local constraint = require("flatql.constraint")
 local storage = require("flatql.storage")
+local spill = require("flatql.spill")
 local sysversion = require("flatql.sysversion")
 local index = require("flatql.index")
 local trigger = require("flatql.trigger")
@@ -4845,6 +4846,7 @@ local PRAGMAS = {
   busy_timeout = { cols = { "timeout" } },
   cache_size = { schema = true },
   stream_size = { schema = true },
+  work_mem = {},
   collation_list = { cols = { "seq", "name" } },
   compile_options = {},
   database_list = {}, -- flatql's columns (meta.lua)
@@ -5174,6 +5176,12 @@ local function run_pragma(session, s)
       d:set_stream_size(s.value)
     end
     return { names = { "stream_size" }, rows = { { d.stream_size } } }
+  elseif name == "work_mem" then
+    -- KiB of rows a statement keeps in memory (design 14.8): the session's.
+    if s.value ~= nil then
+      dbs:set_work_mem(s.value)
+    end
+    return { names = { "work_mem" }, rows = { { dbs.work_mem_kib } } }
   elseif name == "busy_timeout" then
     if s.value ~= nil then
       local n = tonumber(s.value)
@@ -5745,6 +5753,13 @@ function dispatch(session, s, param, cache, autocommit)
         cache.plan, cache.gen = plan, dbs:generation()
       end
     end
+    if session.reading == param and plan.feed then
+      -- What reads them one at a time (reading): a large result waits in a temporary file.
+      local list = spill.list(spill.account(session), #plan.names)
+      plan.feed(list.add)
+      local rows, more = list.done()
+      return { names = plan.names, rows = rows, more = more, last = plan.last }
+    end
     return { names = plan.names, rows = plan.run(), last = plan.last }
   elseif k == "declare_cursor" then
     return cursor.declare(session, s, param)
@@ -6118,21 +6133,41 @@ end
 
 -- A result's rows as the caller sees them: their TIMESTAMPTZ values with the text of the zone the
 -- statement ran in (the rows may be a table's own: copied).
-local function show(res)
-  for i, row in ipairs(type(res) == "table" and res.rows or {}) do
-    local copy
-    for j = 1, #row do
-      if T.zone_kind(row[j]) == "point" then
-        if not copy then
-          copy = {}
-          for k = 1, #row do
-            copy[k] = row[k]
-          end
+local function shown(row)
+  local copy
+  for j = 1, #row do
+    if T.zone_kind(row[j]) == "point" then
+      if not copy then
+        copy = {}
+        for k = 1, #row do
+          copy[k] = row[k]
         end
-        copy[j] = require("flatql.datetime").shown(row[j])
       end
+      copy[j] = require("flatql.datetime").shown(row[j])
     end
-    res.rows[i] = copy or row
+  end
+  return copy or row
+end
+
+local function show(res)
+  if type(res) ~= "table" then
+    return res
+  end
+  for i, row in ipairs(res.rows or {}) do
+    res.rows[i] = shown(row)
+  end
+  local more, east = res.more, T.east
+  if more then -- (read after the statement)
+    res.more = function()
+      local row = more()
+      if row then
+        local now = T.east
+        T.east = east
+        row = shown(row)
+        T.east = now
+      end
+      return row
+    end
   end
   return res
 end
@@ -6155,6 +6190,11 @@ function M.run(session, s, param, cache, into)
   -- What a program runs (host): the transform groups its values and its rows pass by, or true.
   local host = session.host
   session.host = nil
+  -- Whether the caller takes the rows one at a time (M.program): of this statement only, known by
+  -- its param (what it runs in turn needs lists).
+  local reading = session.reading
+  local mine = reading == true and s.kind == "select"
+  session.reading = nil
   local transforms = type(host) == "table" and host or nil
   if transforms and s.kind ~= "execute" and s.kind ~= "execute_immediate" then
     local transform = require("flatql.transform")
@@ -6199,9 +6239,11 @@ function M.run(session, s, param, cache, into)
   local values = require("flatql.rowvalue")
   local orderings = values.orderings
   -- (one run in another, by a program or an extension's function, lets go of its own only)
-  local outside = session.hashed
-  session.hashed = nil
+  local outside, mem = session.hashed, session.mem
+  session.hashed, session.mem = nil, nil
+  session.reading = mine and not into and param or nil
   local ok, res = pcall(run_statement, session, s, param, cache, into)
+  session.reading = reading ~= true and reading or nil
   values.orderings = orderings
   if session.hashed then -- (the plan is kept, its joins' hashes and subqueries' rows are not)
     for st in pairs(session.hashed) do
@@ -6211,7 +6253,10 @@ function M.run(session, s, param, cache, into)
       end
     end
   end
-  session.hashed = outside
+  if session.mem then
+    spill.close(session.mem)
+  end
+  session.hashed, session.mem = outside, mem
   if ok and (T.east ~= 0 or before ~= 0) then
     show(res)
   end
@@ -6229,9 +6274,12 @@ end
 ---@param param fun(e: table): flatql.Value
 ---@param cache table?
 ---@param transforms table|true|nil a prepared statement's, true for none; nil: those there are
+---@param reading boolean? the caller takes a SELECT's rows one at a time: those of a large result
+---  are then given by the result's `more`, not a list in `rows`
 ---@return table
-function M.program(session, s, param, cache, transforms)
+function M.program(session, s, param, cache, transforms, reading)
   session.host = transforms or session.transforms or true
+  session.reading = reading
   return M.run(session, s, param, cache)
 end
 

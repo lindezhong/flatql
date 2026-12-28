@@ -326,6 +326,7 @@ build = {
     ["flatql.rowvalue"] = "lua/flatql/rowvalue.lua",
     ["flatql.sequence"] = "lua/flatql/sequence.lua",
     ["flatql.sort"] = "lua/flatql/sort.lua",
+    ["flatql.spill"] = "lua/flatql/spill.lua",
     ["flatql.sqlfeatures"] = "lua/flatql/sqlfeatures.lua",
     ["flatql.sqljson"] = "lua/flatql/sqljson.lua",
     ["flatql.sqlmultiset"] = "lua/flatql/sqlmultiset.lua",

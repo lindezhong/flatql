@@ -7,7 +7,8 @@
 --                                                                  sync, stat
 -- Every function returns its result, or nil, a message and a kind: "notfound", "exists",
 -- "denied", "busy", "unsupported" or "io". The layers above look at capabilities(), not
--- at the backend's name. A caller may add single capabilities (opts.mkdir, opts.listdir),
+-- at the backend's name. tempfile() is an open file without a name: { append(bytes), read(from, n),
+-- close() } (stdlib.temporary). A caller may add single capabilities (opts.mkdir, opts.listdir),
 -- e.g. a Neovim plugin passing vim.uv functions from its own code.
 local M = {}
 
@@ -79,6 +80,7 @@ local OPS = {
   "downgrade",
   "abspath",
   "isatty",
+  "tempfile",
 }
 
 ---A file system: the chosen backend's functions, with opts' additions.

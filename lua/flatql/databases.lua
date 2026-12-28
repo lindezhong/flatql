@@ -101,6 +101,7 @@ function M.new(realm, opts)
   self.busy_timeout = tonumber(self.attach_opts.busy_timeout) or 0
   self:set_cache_size(self.attach_opts.cache_size or 0)
   self:set_stream_size(self.attach_opts.stream_size)
+  self:set_work_mem(self.attach_opts.work_mem)
   return self
 end
 
@@ -1060,7 +1061,8 @@ end
 ---@param path string
 ---@param opts { fs: table, readonly: boolean?, format: string?, meta: string?,
 ---  busy_timeout: number?, isolation_level: string?, three_phase: boolean?,
----  extension_upgrade: string?, cache_size: number?, stream_size: number? }
+---  extension_upgrade: string?, cache_size: number?, stream_size: number?,
+---  work_mem: number? }
 function M.open(realm, path, opts)
   local fs = opts.fs
   local self = base({ realm = realm })
@@ -1068,6 +1070,7 @@ function M.open(realm, path, opts)
   self.busy_timeout = tonumber(opts.busy_timeout) or 0
   self:set_cache_size(opts.cache_size or 0)
   self:set_stream_size(opts.stream_size)
+  self:set_work_mem(opts.work_mem)
   self.three_phase = opts.three_phase == true
   self.extension_upgrade = opts.extension_upgrade -- "manual": no automatic upgrade
   -- The open option's level, over the unit's (.flatql/settings.json; Dbs:default_isolation).
@@ -1699,6 +1702,23 @@ function Dbs:set_cache_size(kib)
   self.cache_kib = n
   self.cache_limit = n > 0 and n * 1024 or nil
   self.cache_tick = self.cache_tick or 0
+end
+
+-- What the rows a statement keeps may take in memory before they go to temporary files: 64 MB.
+M.WORK_MEM = 64 * 1024
+
+---Set the memory for the rows a statement keeps (design 14.8): KiB, a negative number its absolute
+---value (as cache_size), 0 no limit, nil the default. Raises on what is not a number.
+---@param kib any
+function Dbs:set_work_mem(kib)
+  local n = kib == nil and M.WORK_MEM or tonumber(kib)
+  if not n or n ~= n or n == math.huge or n == -math.huge then
+    E.raise("ERROR", "work_mem takes a number of KiB (0: no limit)")
+  end
+  ---@cast n number
+  n = math.floor(math.abs(n))
+  self.work_mem_kib = n
+  self.work_mem = n * 1024
 end
 
 -- The size of a file from which it is read as a stream: 8 MB.

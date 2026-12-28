@@ -331,16 +331,45 @@ and since 0.14.0:
 | `SELECT * FROM l ORDER BY qty LIMIT 10` | 727 MB | 43 MB |
 | `SELECT count(*) FROM (SELECT DISTINCT id FROM l)` | 858 MB | 165 MB |
 | `SELECT count(*) FROM l WHERE id IN (SELECT id FROM o)` | 1096 MB | 206 MB |
-| `SELECT * FROM l` | 1086 MB | 313 MB |
-| `SELECT * FROM l ORDER BY qty` | 1080 MB | 700 MB |
+| `SELECT * FROM l` | 1086 MB | 179 MB |
+| `SELECT * FROM l ORDER BY qty` | 1080 MB | 229 MB |
 | `SELECT id, count(*) FROM l GROUP BY id` (a million groups) | 1346 MB | 912 MB |
 
 - **Passed on, not kept**: the rows of the only subquery, view, CTE or table function in a `FROM`;
   those of a `UNION ALL` in one; those an `ORDER BY` with a `LIMIT` leaves out.
-- **Kept until the statement ends**: the result, the rows an `ORDER BY` without a `LIMIT` or a
-  window function takes, a row for each group and each `DISTINCT` one, the values of an `IN
-  (SELECT ...)`, the rows of a subquery that is joined, of a CTE named twice, and of `UNION`,
-  `INTERSECT`, `EXCEPT`.
+- **In a [temporary file](#temporary-files-work_mem) when they are many**: the rows an `ORDER BY`
+  sorts, and the result that `db:rows`, `stmt:rows` and the command line give row by row.
+- **Kept in memory until the statement ends**: the rows a window function takes, a row for each
+  group and each `DISTINCT` one, the values of an `IN (SELECT ...)`, the rows of a subquery that is
+  joined, of a CTE named twice, and of `UNION`, `INTERSECT`, `EXCEPT`.
+
+## Temporary files: `work_mem`
+
+`work_mem` is how much a statement may keep in memory of the rows named above, in KiB: 65536 (64
+MB) unless `flatql.open(path, { work_mem = 16384 })` or `PRAGMA work_mem = 16384`, for the session,
+says otherwise. It is one limit for the whole statement (PostgreSQL's is for each sort), of an
+estimate of the rows' bytes: Lua lets go of memory late, so the process takes two to four times as
+much. Beyond it the rows go to a temporary file, a sort's in sorted parts that are merged at the
+end, as in SQLite and PostgreSQL. 0 is no limit: nothing is written. Results, their order and
+messages are the same with any value. The queries of the table above, on LuaJIT:
+
+| `work_mem` | 0 | 65536 | 16384 |
+|---|---|---|---|
+| `SELECT * FROM l` | 312 MB, 2.5 s | 179 MB, 3.2 s | 60 MB, 3.0 s |
+| `SELECT * FROM l ORDER BY qty` | 330 MB, 3.8 s | 229 MB, 6.7 s | 73 MB, 5.9 s |
+
+- **Where**: the first directory that can be written of `FLATQL_TMPDIR`, the system's own variable
+  (`TMPDIR`; on Windows `TMP`, then `TEMP`) and the system's temporary directory (`/tmp`; on
+  Windows what `GetTempPath` gives). The `lfs` and `stdlib` backends leave the choice to the C
+  library, which reads none of the variables.
+- **`/tmp` may be memory** (a tmpfs, as in many Linux distributions: `df /tmp`). The files then
+  take the system's memory, not the process's; `FLATQL_TMPDIR=/var/tmp`, say, puts them on a disk.
+- The files hold rows of the database, outside its directory. Only the user can read them, and they
+  are removed while open (Windows: when closed), so nothing is left, also after a crash.
+- If none can be made the rows stay in memory. If one cannot be written, a full disk say, the
+  statement fails with `IOERR`.
+- An array, a row, XML or a structured value is not written: from the first on, a sort or a result
+  with such values keeps its rows in memory.
 
 ## Limits
 

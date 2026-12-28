@@ -91,7 +91,7 @@ describe("rows passed on", function()
     made("SELECT i FROM (SELECT seen(id) AS i FROM t) LIMIT 2 OFFSET 1", "2 3", 3)
     made("SELECT DISTINCT seen(k) FROM t LIMIT 3", "1 2 3", 3)
     made("SELECT DISTINCT k FROM (SELECT seen(k) AS k FROM t) LIMIT 7", "1 2 3 4 5 6 0", 7)
-    made("SELECT seen(id) FROM t UNION ALL SELECT id FROM t LIMIT 2", "1 2", 20000)
+    made("SELECT seen(id) FROM t UNION ALL SELECT id FROM t LIMIT 2", "1 2", 2)
     made("SELECT * FROM (SELECT seen(id) FROM t UNION ALL SELECT 1) LIMIT 2", "1 2", 2)
     made("SELECT EXISTS (SELECT 1 FROM (SELECT seen(id) FROM t))", "1", 1)
     -- An error in a row that is not needed is none, as in SQLite and PostgreSQL.

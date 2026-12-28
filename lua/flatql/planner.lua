@@ -15,7 +15,7 @@ local T = require("flatql.types")
 local U8 = require("flatql.utf8util")
 local pattern = require("flatql.pattern")
 local realm = require("flatql.realm")
-local sort = require("flatql.sort")
+local spill = require("flatql.spill")
 local window = require("flatql.window")
 local lower = require("flatql.catalog").lower
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
@@ -5391,10 +5391,12 @@ end
 
 -- Order of values for ORDER BY: NULLs first ascending, last descending, unless NULLS
 -- FIRST / LAST says otherwise.
-local function order_compare(terms)
+-- at: the place of each term's value in a and b, its own number without it.
+local function order_compare(terms, at)
   return function(a, b)
     for i, t in ipairs(terms) do
-      local x, y = a[i], b[i]
+      local k = at and at[i] or i
+      local x, y = a[k], b[k]
       local c
       if x == NULL or y == NULL then
         if x == y then
@@ -5418,6 +5420,81 @@ local function order_compare(terms)
     end
     return 0
   end
+end
+
+---What takes a query's result rows in the order they are made and gives them to take(row), in
+---turn: DISTINCT, ORDER BY, OFFSET and LIMIT. Returns put(row), which says when it has enough, and
+---finish(), which gives what waited for the last.
+---@param session table
+---@param o table { limits, terms, at (order_compare), n = columns, width = with the terms' values
+---  after them, ties, distinct = key functions, whole = the rows' own tables are wanted }
+---@param take fun(row: table): boolean?
+---@param max integer?
+---@return fun(row: table): boolean?
+---@return fun()
+function M.chain(session, o, take, max)
+  local limit, offset = o.limits()
+  local lim = limit
+  if max and (not lim or max < lim) then
+    lim = max
+  end
+  local last = lim and offset + lim or nil
+  local n = 0
+  local function give(row)
+    n = n + 1
+    if n > offset and not (last and n > last) and take(row) then
+      return true
+    end
+    return last and n >= last
+  end
+  local put, finish = give, function() end
+  if #o.terms > 0 then
+    local ncol, width = o.n, o.width
+    local cmp = order_compare(o.terms, o.at)
+    local ties = o.ties and lim == limit and last and last > offset
+    -- (with a LIMIT the first rows only)
+    local best = not ties and last or nil --[[@as integer?]]
+    local mem = not o.whole and spill.account(session) or nil
+    local sorter = spill.sorter(mem, width, cmp, best)
+    put = sorter.add
+    finish = function()
+      local final -- the last row's ORDER BY values
+      for row in sorter.rows() do
+        local over = ties and n >= last
+        if over and cmp(row, final) ~= 0 then
+          return
+        elseif ties and n + 1 == last then
+          final = {}
+          for i = 1, width do
+            final[i] = row[i]
+          end
+        end
+        for i = ncol + 1, width do
+          row[i] = nil
+        end
+        if over then
+          -- FETCH ... WITH TIES: the rows equal to the last in ORDER BY's terms too
+          -- (PostgreSQL nodeLimit.c LIMIT_WINDOWEND_TIES).
+          if take(row) then
+            return
+          end
+        elseif give(row) and not (ties and n == last) then
+          return
+        end
+      end
+    end
+  end
+  if o.distinct then
+    local seen, next_put = {}, put
+    put = function(row)
+      local key = T.tuple_key(row, o.n, o.distinct)
+      if not seen[key] then
+        seen[key] = true
+        return next_put(row)
+      end
+    end
+  end
+  return put, finish
 end
 
 -- LIMIT and OFFSET must be integers (vdbe.c OP_MustBeInt): text that is a number counts,
@@ -7352,7 +7429,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   distinct.condition(s.having, cx, "HAVING")
 
   -- ORDER BY: result column numbers, aliases (first), expressions.
-  local terms, keys, order_by = {}, {}, {}
+  local terms, order_by = {}, {}
   cx.clause = "order"
   for i, o in ipairs(whole and s.order_by or {}) do
     local e = o.expr
@@ -7394,7 +7471,6 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     groupable(by.ast, by.x, cx, "ORDER BY")
     by.desc, by.nulls = t.desc, o.nulls
     terms[i] = t
-    keys[i] = t
     order_by[i] = by
   end
 
@@ -7535,21 +7611,37 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     distinct_keyfns[i] = c.x.coll and c.x.coll.key or false
   end
 
-  -- A result row, and its ORDER BY terms' values.
+  -- What the result rows go through (M.chain). A term that is no result column has its value after
+  -- them in the row.
+  local output = {
+    limits = limits,
+    terms = terms,
+    n = ncol,
+    at = {},
+    ties = ties,
+    distinct = s.distinct and distinct_keyfns or nil,
+    whole = s.cursor, -- (its rows are noted by their tables: bases)
+  }
+  output.width = ncol
+  for i, t in ipairs(terms) do
+    if not t.col then
+      output.width = output.width + 1
+    end
+    output.at[i] = t.col or output.width
+  end
+
   local function emit_row(row)
     local vals = {}
     for i = 1, ncol do
       vals[i] = fs[i](row)
     end
-    local k = {}
-    for i, t in ipairs(terms) do
-      if t.col then
-        k[i] = vals[t.col]
-      else
-        k[i] = t.x.f(row)
+    for i = 1, #terms do
+      local t = terms[i]
+      if not t.col then
+        vals[output.at[i]] = t.x.f(row)
       end
     end
-    return vals, k
+    return vals
   end
   local emit = emit_row
   -- A cursor's query reading one table (cursor.lua): each result row's table row, for
@@ -7577,13 +7669,16 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     cursor.alias = scope.alias and scope.alias:lower()
     cursor.values = function(row) -- a table row's result row
       local vals = emit_row(row)
+      for i = ncol + 1, output.width do
+        vals[i] = nil
+      end
       bases[vals] = row
       return vals
     end
     emit = function(row)
-      local vals, k = emit_row(row)
+      local vals = emit_row(row)
       bases[vals] = row
-      return vals, k
+      return vals
     end
   end
 
@@ -7659,85 +7754,10 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     end
   end
 
-  -- What takes the result rows (vals, their ORDER BY values) in the order they are made and gives
-  -- them to take(vals), in turn: DISTINCT, ORDER BY, OFFSET and LIMIT. put says when it has enough;
-  -- finish gives what waited for the last.
-  local function chain(take, max)
-    local limit, offset = limits()
-    local lim = limit
-    if max and (not lim or max < lim) then
-      lim = max
-    end
-    local last ---@type number?
-    last = lim and offset + lim or nil
-    local n = 0
-    local function give(vals)
-      n = n + 1
-      if n > offset and not (last and n > last) and take(vals) then
-        return true
-      end
-      return last and n >= last
-    end
-    local put, finish = give, function() end
-    if #terms > 0 then
-      local cmp = order_compare(keys)
-      local out = {}
-      local m = 0
-      local function by_keys(a, b)
-        return cmp(a.keys, b.keys)
-      end
-      -- With a LIMIT the first rows only, as SQLite (select.c pushOntoSorter): rows that are
-      -- not before the last of them are dropped, the others sorted in when there are as many.
-      local best = not (ties and lim == limit) and last or nil --[[@as integer?]]
-      local room = best and math.max(2 * best, best + 100)
-      local bound
-      put = function(vals, k)
-        if best == 0 or bound and cmp(k, bound) >= 0 then
-          return
-        end
-        m = m + 1
-        out[m] = { vals = vals, keys = k }
-        if best and m == room then
-          sort.sort(out, by_keys)
-          for i = m, best + 1, -1 do
-            out[i] = nil
-          end
-          m, bound = best, out[best].keys
-        end
-      end
-      finish = function()
-        sort.sort(out, by_keys)
-        if ties and lim == limit and last and last >= offset + 1 and last < m then
-          -- FETCH ... WITH TIES: the rows equal to the last in ORDER BY's terms too
-          -- (PostgreSQL nodeLimit.c LIMIT_WINDOWEND_TIES).
-          while last < m and cmp(out[last].keys, out[last + 1].keys) == 0 do
-            last = last + 1
-          end
-        end
-        for i = 1, m do
-          if give(out[i].vals) then
-            return
-          end
-        end
-      end
-    end
-    if s.distinct then
-      local seen, next_put = {}, put
-      put = function(vals, k)
-        local key = T.tuple_key(vals, ncol, distinct_keyfns)
-        if not seen[key] then
-          seen[key] = true
-          return next_put(vals, k)
-        end
-      end
-    end
-    return put, finish
-  end
-
   -- The result rows, given to take one at a time until it says that it has enough. max: the rows
   -- the caller needs at most (EXISTS and a scalar subquery need one).
   local function feed(take, max)
-    local give, finish = chain(take, max)
+    local give, finish = M.chain(session, output, take, max)
     local rows, from = source()
     -- With window functions, the rows are kept (each a copy: its own window values) and
     -- given their result columns once window.compute has the values.
@@ -7893,7 +7913,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           new_group(gvals, nulls)
         end
         if groups then
-          sort.sort(list, function(a, b)
+          spill.sort(list, function(a, b)
             return gcmp(a.vals, b.vals)
           end)
         end
@@ -7918,7 +7938,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           local pending = g.pending[k]
           if pending then
             local cmp = order_compare(slot.order)
-            sort.sort(pending, function(a, b)
+            spill.sort(pending, function(a, b)
               return cmp(a.keys, b.keys)
             end)
             for _, p in ipairs(pending) do
@@ -8496,7 +8516,7 @@ local function compound(session, s, param, outer, rec)
             end
           end
         end
-        sort.sort(out, by_all)
+        spill.sort(out, by_all)
         acc = out
       end
     end
@@ -8653,81 +8673,50 @@ local function compound(session, s, param, outer, rec)
     }
   end
 
-  local function run(max)
-    local limit, offset = limits()
-    local acc = combine(1, #cores)
-    if #terms > 0 then
-      local keyed = {}
-      for i, r in ipairs(acc) do
-        local kv = {}
-        for t, term in ipairs(terms) do
-          kv[t] = r[term.col]
-        end
-        keyed[i] = { r = r, k = kv }
-      end
-      sort.sort(keyed, function(a, b)
-        return by_terms(a.k, b.k)
-      end)
-      for i, x in ipairs(keyed) do
-        acc[i] = x.r
-      end
-    end
-    local lim = limit
-    if max and (not lim or max < lim) then
-      lim = max
-    end
-    local result = {}
-    local last = lim and (offset + lim) or #acc
-    if s.with_ties and lim == limit and last >= offset + 1 and last < #acc then
-      -- FETCH ... WITH TIES (as select_core's run).
-      local function k(r)
-        local kv = {}
-        for t, term in ipairs(terms) do
-          kv[t] = r[term.col]
-        end
-        return kv
-      end
-      while last < #acc and by_terms(k(acc[last]), k(acc[last + 1])) == 0 do
-        last = last + 1
-      end
-    end
-    for i = offset + 1, last < #acc and last or #acc do
-      result[#result + 1] = acc[i]
-    end
-    return result
+  local output = { limits = limits, terms = terms, at = {}, n = n, width = n, ties = s.with_ties }
+  for i, t in ipairs(terms) do
+    output.at[i] = t.col
   end
-
-  -- UNION ALL without an ORDER BY: each SELECT's rows as it makes them.
-  local feed
-  if not compared and #terms == 0 then
-    feed = function(take, max)
-      local limit, offset = limits()
-      if max and (not limit or max < limit) then
-        limit = max
-      end
-      local last, k = limit and offset + limit or nil, 0
-      local function each(vals)
-        k = k + 1
-        if k > offset and not (last and k > last) and take(vals) then
-          last = k
+  -- UNION ALL alone: each SELECT's rows as it makes them.
+  local function feed(take, max)
+    local put, finish = M.chain(session, output, take, max)
+    local enough = false ---@type boolean?
+    local function each(row)
+      enough = put(row)
+      return enough
+    end
+    if compared then
+      for _, row in ipairs(combine(1, #cores)) do
+        if each(row) then
+          break
         end
-        return last and k >= last
       end
+    else
       for _, c in ipairs(cores) do
         if c.feed then
           c.feed(each)
         else
-          for _, r in ipairs(c.run()) do
-            if each(r) then
+          for _, row in ipairs(c.run()) do
+            if each(row) then
               break
             end
           end
         end
-        if last and k >= last then
-          return
+        if enough then
+          break
         end
       end
     end
+    finish()
+  end
+
+  local function run(max)
+    local result, k = {}, 0
+    feed(function(row)
+      k = k + 1
+      result[k] = row
+    end, max)
+    return result
   end
 
   return {

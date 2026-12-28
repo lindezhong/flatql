@@ -97,7 +97,8 @@ local function realm_of(S)
   return S.db and S.db.dbs.realm or S.realm
 end
 
-local function show(S, names, rows)
+-- more: what gives the rows one at a time, when they are no list (spill.lua).
+local function show(S, names, rows, more)
   local mode = assert(realm_of(S):mode(S.mode))
   local opts = {
     names = names,
@@ -109,8 +110,14 @@ local function show(S, names, rows)
   if mode.header and (S.headers or mode.always_header) then
     write(S, mode.header(names, opts))
   end
-  for _, row in ipairs(rows) do
-    write(S, mode.row(row, opts))
+  if more then
+    for row in more do
+      write(S, mode.row(row, opts))
+    end
+  else
+    for _, row in ipairs(rows) do
+      write(S, mode.row(row, opts))
+    end
   end
   if mode.footer then
     write(S, mode.footer(opts))
@@ -163,11 +170,11 @@ local function run_sql(S, sql, line)
         draw_plan(S, executor.run(db, { kind = "explain", stmt = s }, no_params).rows)
       end
       local t0 = os.clock()
-      local res = executor.program(db, s, no_params)
+      local res = executor.program(db, s, no_params, nil, nil, s.kind == "select")
       if s.kind == "explain" then
         draw_plan(S, res.rows)
       elseif res.names then
-        show(S, res.names, res.rows)
+        show(S, res.names, res.rows, res.more)
       end
       if S.timer then
         write(S, ("Run Time: cpu %.6f\n"):format(os.clock() - t0))

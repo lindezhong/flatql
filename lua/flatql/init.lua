@@ -137,7 +137,7 @@ end
 ---@param path string
 ---@param opts table? { fs, mkdir, listdir, readonly, format, meta, busy_timeout,
 ---  isolation_level, three_phase, clock, extension_path, on_event, extension_upgrade,
----  cache_size, stream_size, foreign_keys, flagging }
+---  cache_size, stream_size, work_mem, foreign_keys, flagging }
 ---  (doc/lua-api.md)
 ---@return flatql.Database|nil db, flatql.Error? err
 function M.open(path, opts)
@@ -173,6 +173,7 @@ function M.open(path, opts)
         three_phase = opts.three_phase,
         cache_size = opts.cache_size,
         stream_size = opts.stream_size,
+        work_mem = opts.work_mem,
       })
     end
     if type(path) ~= "string" or path == "" then
@@ -189,6 +190,7 @@ function M.open(path, opts)
       extension_upgrade = opts.extension_upgrade,
       cache_size = opts.cache_size,
       stream_size = opts.stream_size,
+      work_mem = opts.work_mem,
     })
   end)
   if not ok then
@@ -343,11 +345,12 @@ local function compiled(self, sql)
 end
 
 -- Run a cached or prepared statement with these parameters.
-local function run_with(self, e, i, params)
+local function run_with(self, e, i, params, reading)
   local box = e.box
   local saved, saved_vals = box.params, box.vals
   box.params, box.vals = params, {}
-  local ok, res = pcall(executor.program, self, e.stmts[i], e.bind, e.caches[i], e.transforms)
+  local stmt, cache = e.stmts[i], e.caches[i]
+  local ok, res = pcall(executor.program, self, stmt, e.bind, cache, e.transforms, reading)
   box.params, box.vals = saved, saved_vals
   if not ok then
     error(res, 0)
@@ -384,11 +387,16 @@ end
 local Row = {}
 
 local function iterate(res)
-  local names, rows = res.names or {}, res.rows or {}
+  local names, rows, more = res.names or {}, res.rows or {}, res.more
   local i = 0
   return function()
     i = i + 1
-    local vals = rows[i]
+    local vals
+    if more then
+      vals = more() -- (from a temporary file: spill.lua)
+    else
+      vals = rows[i]
+    end
     if not vals then
       return nil
     end
@@ -418,7 +426,7 @@ function DB:rows(sql, params)
   if #e.stmts ~= 1 then
     E.raise("MISUSE", "rows() takes one statement, not %d", #e.stmts)
   end
-  return iterate(run_with(self, e, 1, params))
+  return iterate(run_with(self, e, 1, params, true))
 end
 
 ---@class flatql.Statement
@@ -454,12 +462,12 @@ function DB:prepare(sql)
   return res
 end
 
-local function run_stmt(self, params)
+local function run_stmt(self, params, reading)
   if self.closed then
     E.raise("MISUSE", "the statement is closed")
   end
   check_open(self.db)
-  return run_with(self.db, self.e, 1, params)
+  return run_with(self.db, self.e, 1, params, reading)
 end
 
 ---The statement's rows with these parameters, as db:rows gives them. Raises a
@@ -467,7 +475,7 @@ end
 ---@param params table?
 ---@return fun(): table?
 function Stmt:rows(params)
-  return iterate(run_stmt(self, params))
+  return iterate(run_stmt(self, params, true))
 end
 
 ---Run the statement with these parameters. Returns true, or nil and a flatql.Error.

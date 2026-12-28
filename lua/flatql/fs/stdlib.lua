@@ -4,6 +4,8 @@
 -- an empty directory; on Windows neither (the CRT), and a sharing violation is retried.
 local M = {}
 
+local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
+
 M.name = "stdlib"
 M.windows = package.config:sub(1, 1) == "\\"
 
@@ -36,6 +38,67 @@ local function retry(f, ...)
   end
 end
 M.retry = retry
+
+-- Temporary files (spill.lua) ----------------------------------------------------------------
+
+---A Lua file as a temporary one: { append(bytes), read(from, n), close() }, the first two nil
+---and a message on a failure.
+function M.temporary(f)
+  local size = 0
+  return {
+    append = function(s)
+      local ok, err = f:seek("set", size)
+      if ok then
+        ok, err = f:write(s)
+      end
+      if ok then
+        ok, err = f:flush() -- (a full disk is found here, not at a read)
+      end
+      if not ok then
+        return nil, err
+      end
+      size = size + #s
+      return true
+    end,
+    read = function(from, n)
+      local ok, err = f:seek("set", from)
+      if not ok then
+        return nil, err
+      end
+      return f:read(n)
+    end,
+    close = function()
+      return f:close()
+    end,
+  }
+end
+
+---The directories for temporary files, the first that works to be taken: FLATQL_TMPDIR, the
+---system's variables, the system's directory.
+---@param vars string[]
+---@param system string
+---@return string[]
+function M.temp_dirs(vars, system)
+  local dirs = {}
+  for _, name in ipairs({ "FLATQL_TMPDIR", unpack(vars) }) do
+    local dir = os.getenv(name)
+    if dir and dir ~= "" then
+      dirs[#dirs + 1] = dir
+    end
+  end
+  dirs[#dirs + 1] = system
+  return dirs
+end
+
+---A new temporary file, which goes when it is closed or collected: here the C library's, in a
+---directory of its choice (the variables are not read). Nil and a message when there is none.
+function M.tempfile()
+  local ok, f, err = pcall(io.tmpfile)
+  if not ok or not f then
+    return nil, tostring(ok and err or f)
+  end
+  return M.temporary(f)
+end
 
 local function unsupported()
   return nil, "unsupported", "unsupported"

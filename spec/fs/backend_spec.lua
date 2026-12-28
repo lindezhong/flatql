@@ -86,6 +86,25 @@ for _, name in ipairs(backends) do
       assert.are.equal("notfound", kind)
     end)
 
+    it("makes a temporary file, read and written anywhere, of which nothing is left", function()
+      local f, err = fs.tempfile()
+      if not f and helpers.windows and name ~= "ffi" then
+        return -- (C's tmpfile() may want to write to the root directory there)
+      end
+      f = assert(f, err)
+      local g = assert(fs.tempfile())
+      local data = "line 1\r\nline 2\n\0\255\26 end"
+      assert.is_true(f.append(data))
+      assert.is_true(g.append("other"))
+      assert.are.equal("line 2", f.read(8, 6))
+      assert.is_true(f.append(("x"):rep(100000)))
+      assert.are.equal(data .. "xx", f.read(0, #data + 2))
+      assert.are.equal("xxx", f.read(#data + 99997, 10))
+      assert.are.equal("other", g.read(0, 5))
+      f.close()
+      g.close()
+    end)
+
     it("knows files from directories", function()
       fs.write(p("f"), "x")
       assert.are.equal("file", fs.exists(p("f")))

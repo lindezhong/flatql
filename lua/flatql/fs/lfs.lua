@@ -12,7 +12,17 @@ local lfs
 M.name = "lfs"
 M.windows = stdlib.windows
 
-for _, k in ipairs({ "read", "open", "write", "remove", "rename", "replace", "sleep", "sync" }) do
+for _, k in ipairs({
+  "read",
+  "open",
+  "write",
+  "remove",
+  "rename",
+  "replace",
+  "sleep",
+  "sync",
+  "tempfile",
+}) do
   M[k] = stdlib[k]
 end
 

@@ -5295,7 +5295,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   `defer_foreign_keys`, `optimize`, and flatql's `isolation_level`
   ([Transactions and concurrency](transactions-and-concurrency.md#choosing-the-level)),
   `backup_keep` ([Extensions](extensions.md#backups)), `stream_size` (bytes,
-  [Performance](performance-and-limits.md#large-files-stream_size)) and `flagging`
+  [Performance](performance-and-limits.md#large-files-stream_size)), `work_mem` (KiB,
+  [Performance](performance-and-limits.md#temporary-files-work_mem)) and `flagging`
   ([Flagging](#flagging)). Any other `PRAGMA` fails with `UNSUPPORTED`, where SQLite ignores
   one it does not know; those of SQLite's pages, journal and b-trees (`page_size`,
   `journal_mode`, `synchronous`, ...) have nothing to set.

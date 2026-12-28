@@ -140,6 +140,7 @@ function M.available()
     O_RDONLY = 0,
     O_RDWR = 2,
     O_CREAT = linux and 0x40 or 0x200,
+    O_EXCL = linux and 0x80 or 0x800,
     F_SETLK = linux and 6 or 8,
     F_RDLCK = linux and 0 or 1,
     F_WRLCK = linux and 1 or 3,
@@ -147,6 +148,7 @@ function M.available()
     EAGAIN = linux and 11 or 35,
     EACCES = 13,
     EINTR = 4,
+    EEXIST = 17,
   }
   -- glibc before 2.33 exports __xstat only (version 1 on x64, 0 on arm64).
   if linux and not pcall(function()
@@ -310,6 +312,38 @@ function M.abspath(path)
     return failure(path)
   end
   return (cwd:gsub("/$", "") .. "/" .. path:gsub("^%./", ""))
+end
+
+local made = 0 -- (temporary files, for their names)
+
+---A new temporary file, readable by the user only and removed from its directory at once: nothing
+---is left of it when it is closed, however the process ends.
+function M.tempfile()
+  local why
+  for _, dir in ipairs(stdlib.temp_dirs({ "TMPDIR" }, "/tmp")) do
+    for _ = 1, 100 do
+      made = made + 1
+      local tag = tostring({}):gsub("^.*0x", "")
+      local path = ("%s/flatql-%s-%d-%d"):format(dir, tag, os.time(), made)
+      local fd = C.flatql_open(path, P.O_RDWR + P.O_CREAT + P.O_EXCL, ffi.cast("int", 384)) -- 0600
+      if fd >= 0 then
+        C.flatql_close(fd)
+        local f, err = io.open(path, "r+b")
+        os.remove(path)
+        if f then
+          return stdlib.temporary(f)
+        end
+        why = err
+        break
+      end
+      local again = ffi.errno() == P.EEXIST
+      why = select(2, failure(path))
+      if not again then
+        break
+      end
+    end
+  end
+  return nil, why
 end
 
 local locks = lockfile.new({

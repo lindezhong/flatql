@@ -490,12 +490,12 @@ each kind; `parser.dump` prints them as S-expressions, which `spec/golden/parser
   reading only such a plan (`lazy`), with nothing that sorts, groups, joins or removes rows,
   is one too, so an outer LIMIT ends a recursion without end (SQLite's co-routine).
 - A plan gives its rows by `feed(take, max)`, one at a time until `take` returns true; `run(max)`
-  is the list of them. `chain` is what they go through: DISTINCT, ORDER BY (with a LIMIT the best
-  rows only, sorted in when as many more have come), OFFSET and LIMIT. A query whose FROM is one
-  subquery, view or CTE takes its rows from its `feed`, the list of `x IN (SELECT ...)` keeps the
-  values only (`first_column`), and a `UNION ALL` without an ORDER BY feeds each SELECT's. Rows
-  wanted twice are kept as before (`rows_of`): a CTE's with two references (`cte.uses`), and a
-  subquery's in a query run for each row of another (`cx.correlated`) (`spec/feed_spec.lua`).
+  is the list of them. `chain` is what they go through: DISTINCT, ORDER BY (`spill.sorter`; with a
+  LIMIT the best rows only, sorted in when as many more have come), OFFSET and LIMIT. A query
+  whose FROM is one subquery, view or CTE takes its rows from its `feed`, the list of `x IN
+  (SELECT ...)` keeps the values only (`first_column`), and a `UNION ALL` feeds each SELECT's.
+  Rows wanted twice are kept as before (`rows_of`): a CTE's with two references (`cte.uses`), and
+  a subquery's in a query run for each row of another (`cx.correlated`) (`spec/feed_spec.lua`).
 - Window functions: a call with OVER compiles to a read of the row's value in
   `cx.win.vals`, its arguments, PARTITION BY and ORDER BY to functions of the row
   (`window_call`, `compile_window`; windows equal as ASTs are one, as
@@ -1032,6 +1032,30 @@ transaction read stays, so a REPEATABLE READ snapshot never changes): first thei
 goes (`doc`, `recof`, `orig` dropped, the store `lazy` again, so `materialize` parses the
 source at the next write), then the stores themselves (read again at the next lookup).
 
+<a id="temporary-files"></a>
+**Temporary files** (`spill.lua`, design 14.8). `work_mem` (an open option, a `PRAGMA`, KiB, of
+the handle; 64 MB, 0: no limit) bounds the rows a statement keeps:
+
+- `session.mem` is the statement's account (`spill.account`): the limit, the bytes its operations
+  keep by an estimate (`spill.size`), its open files. `executor` `M.run` begins each statement
+  without one, gives an outer statement its own back and closes the files, also after an error.
+- The operation that passes the limit writes, unless it holds less than an eighth of it (many
+  small files would be slower and free little). `spill.sorter` (ORDER BY) writes what it has as a
+  sorted run and goes on; the runs are merged 16 at a time, equal rows in the order they came, as
+  SQLite's `vdbesort.c`. `spill.list` (a SELECT's result) writes its rows as they come.
+- A result is written only for who takes its rows one at a time: `db:rows`, `stmt:rows` and the
+  command line pass `reading` to `executor.program` and may get the result's `more`, an iterator,
+  instead of `rows`. The statement has ended by then; the file is closed after the last row, or
+  when collected.
+- A value is written as a letter and its text, exactly (`spill.put`); a boxed value (REAL, BLOB,
+  JSON, DECIMAL, DECFLOAT, date and time) as its fields. An array, a row, XML or a structured
+  value cannot be: the operation keeps in memory what it has from there on. So it does when no
+  file can be made.
+- `fs.tempfile` takes the first directory that works of `FLATQL_TMPDIR`, `TMPDIR` (Windows: `TMP`,
+  `TEMP`) and the system's own (`/tmp`, `GetTempPath`). The file is made for the user only (0600)
+  and removed at once; Windows deletes it when it is closed. lfs and stdlib have C's `tmpfile()`,
+  which reads no variable. A write that fails is an `IOERR` (`spec/spill_spec.lua`).
+
 A file of `stream_size` bytes or more (design 14.7; an open option, a `PRAGMA`, per unit; 8 MB) is
 not loaded for a query that only scans it (`storage/stream.lua`):
 
@@ -1343,6 +1367,7 @@ fs/init.lua picks the first that works (or opts.fs):
 |---|---|
 | `read`, `write`, `remove`, `rename`, `replace` | `replace` is atomic or `nil, "unsupported"` |
 | `open` | a file to read in parts (`seek`, `read`, `close`); a backend without it streams nothing (Windows) |
+| `tempfile` | an open file that nothing is left of: `append`, `read(from, n)`, `close` ([Temporary files](#temporary-files)) |
 | `exists`, `stat`, `listdir`, `mkdir`, `rmdir` | `stat`: `size`, `mtime`, `mtime_nsec`, `inode` (text) |
 | `lock`, `unlock`, `downgrade`, `sync`, `sleep`, `abspath` | `downgrade`: EXCLUSIVE back to a level held before |
 | `capabilities()` | what the upper layers look at, never the backend's name |
@@ -1668,6 +1693,7 @@ lua/flatql/
   init.lua            the public API (P1); the version (P0)
   cli.lua             the command line (P1); complete.lua (sqlite3_complete); dbcopy.lua (.save)
   lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
+  spill.lua                                   rows in temporary files (work_mem)
   window.lua          window functions: partitions, peers, frames (P3a)
   index.lua           a table's indexes in memory: keys, places, UNIQUE maps (P3b, P3c)
   index_types/        ordered/, hash/: the built-in index types (P3c)
