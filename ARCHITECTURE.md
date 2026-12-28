@@ -348,11 +348,15 @@ open(path, opts)
   ▼ rows        to db:rows / the CLI
 ```
 
-The parser is recursive descent, its functions closures of `M.parse` over the token
-list, made again at each call: a parse's fixed cost grows with them, so the functions of
-statements that are rare (SQL/MED's) are made at a parse's first such statement only
-(`med_parsers`). Its output is plain tables (`parser.lua` documents each kind;
-`parser.dump` prints them as S-expressions, which `spec/golden/parser/` holds):
+The parser is recursive descent, its functions closures over the token list and the cursor
+(`new_parser`). They are made once: `M.parse` keeps an idle parser, whose state is reset
+for each text, so a variable that a text changes must be added to that reset, or to the
+`reset` of parsexml.lua and parsepattern.lua (`spec/parser_reuse_spec.lua` compares every
+record's trees with a new parser's). A text read while another is (a routine's body) gets
+a parser of its own, and one that raised is thrown away. The functions of rare statements
+are made when first needed (`later_parsers`, `med_parsers`). Its output is plain tables
+(`parser.lua` documents each kind; `parser.dump` prints them as S-expressions, which
+`spec/golden/parser/` holds):
 
 ```
 "SELECT a, count(*) FROM t WHERE a > ? GROUP BY a"

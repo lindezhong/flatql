@@ -56,8 +56,10 @@ takes about twice as long:
   text, 32 ms (34 ms); `'[0-9]+$'` 77 ms (370 ms); with a back-reference, which is matched by
   backtracking, `'(\w)\1'` 450 ms (1.1 s). `LIKE '%AB-7%'` takes 5 ms (120 ms).
 - **Parsing**: `db:exec` and `db:rows` keep the last 32 SQL texts parsed and planned, and
-  `db:prepare` keeps one: 1000 lookups by primary key take 4.5 ms either way, 32 ms with a
-  new SQL text each time.
+  `db:prepare` keeps one: 1000 lookups by primary key take 5.3 ms either way, 45 ms with a
+  new SQL text each time. A new text costs its parse, some 4 µs for `SELECT 1` and 35 µs for
+  a join of two tables on LuaJIT (9 and 125 µs on Lua 5.4), and as much again or more for
+  its plan.
 
 ### Joins and subqueries
 

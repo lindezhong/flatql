@@ -155,7 +155,7 @@ function M.new(p)
     x.qualifier, x.target = p.qualified()
     local b = peek()
     if b.quoted == "[" then
-      local q = require("flatql.parser").parse("SELECT (" .. b.value .. ")", p.file)
+      local q = require("flatql.parser").parse("SELECT (" .. b.value .. ")", p.file())
       x.index, b.accessor = q[1].columns[1].expr, true
       advance(1)
     end

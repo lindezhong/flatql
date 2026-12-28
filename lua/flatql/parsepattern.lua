@@ -90,6 +90,11 @@ function M.new(p)
   local alternatives
   local excluding -- the first {- of the pattern read
 
+  -- For another text: what failed may have left its own.
+  function P.reset()
+    excluding = nil
+  end
+
   local function whole()
     local t = peek()
     if t.type ~= "integer" then

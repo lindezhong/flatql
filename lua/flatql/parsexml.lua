@@ -228,12 +228,18 @@ function M.new(p)
   end
 
   -- The namespaces in scope where the parser is (10.12): prefix, or "" for the default one, to URI.
-  local scope = {
+  local GLOBAL = {
     xml = names.XML_NS,
     xs = map.XSD_NS,
     xsi = map.XSI_NS,
     sqlxml = map.SQLXML_NS,
   }
+  local scope = GLOBAL -- (never changed in place)
+
+  -- For another text: what failed may have left its own.
+  function P.reset()
+    scope = GLOBAL
+  end
 
   -- XMLNAMESPACES('uri' AS prefix | DEFAULT 'uri' | NO DEFAULT, ...) (11.3), the cursor at it: in
   -- scope from now on.

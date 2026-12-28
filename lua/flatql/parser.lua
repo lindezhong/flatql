@@ -403,14 +403,12 @@ local function positioned(s, syntax)
   return s
 end
 
----Parse SQL text into statements (empty statements between semicolons are skipped).
----@param sql string
----@param file string? the name used in errors (default "<sql>")
----@param dynamic boolean? a prepared text (dynamic.lua): $n is its nth parameter
----@return table[]
-function M.parse(sql, file, dynamic)
-  file = file or "<sql>"
-  local toks = lexer.tokenize(sql, file)
+-- A parser: its functions, made once for many texts, and the state they share, which the
+-- function it returns resets for each text. A variable that a text changes is reset there; one
+-- of a later parser's (parsexml.lua, parsepattern.lua) in that one's reset().
+local function new_parser()
+  local sql, file, dynamic ---@type string, string, boolean?
+  local toks ---@type table[]
   local i = 1
   local nvar, varnames = 0, {}
   -- parsing a trigger's body: true SQLite's (parse.y trigger_cmd), "standard" the standard's
@@ -4906,7 +4904,9 @@ function M.parse(sql, file, dynamic)
           parse_select = parse_select,
           query_start = query_start,
           expr_list = expr_list,
-          file = file,
+          file = function()
+            return file
+          end,
           signature = function()
             return later_parsers("routine").signature()
           end,
@@ -8254,43 +8254,79 @@ function M.parse(sql, file, dynamic)
     syntax(t)
   end
 
-  local statements = {}
-  while peek().type ~= "eof" do
-    if not accept_op(";") then
-      local first, from = peek(), i
-      nvar, varnames, flags = 0, {}, {}
-      local s = parse_statement()
-      if dynamic and s and s.kind == "select" and is_kw("FOR") then
-        later_parsers("dynamic").updatability(s) -- (a cursor's: a <cursor specification>)
-      end
-      local t = peek()
-      if t.type ~= "eof" and not is_op(";") then
-        syntax(t)
-      end
-      for k = from, i - 1 do
-        local u = toks[k]
-        local after = u.value == "->" and toks[k + 1] or nil -- (a name: a reference's, perhaps)
-        local label = u.type == "op"
-            and not (after and (after.type == "id" or after.type == "keyword"))
-            and NONSTANDARD_OPS[u.value]
-          or u.type == "keyword" and not u.named and NONSTANDARD_KEYWORDS[u.value]
-          or u.type == "id" and not u.accessor and NONSTANDARD_QUOTES[u.quoted]
-          or u.type == "variable" and u.value ~= "?" and "parameters other than ?"
-        if label then
-          nonstd(label)
+  -- The statements of the text the state is set to.
+  local function parse_statements()
+    local statements = {}
+    while peek().type ~= "eof" do
+      if not accept_op(";") then
+        local first, from = peek(), i
+        nvar, varnames, flags = 0, {}, {}
+        local s = parse_statement()
+        if dynamic and s and s.kind == "select" and is_kw("FOR") then
+          later_parsers("dynamic").updatability(s) -- (a cursor's: a <cursor specification>)
         end
+        local t = peek()
+        if t.type ~= "eof" and not is_op(";") then
+          syntax(t)
+        end
+        for k = from, i - 1 do
+          local u = toks[k]
+          local after = u.value == "->" and toks[k + 1] or nil -- (a name: a reference's, perhaps)
+          local label = u.type == "op"
+              and not (after and (after.type == "id" or after.type == "keyword"))
+              and NONSTANDARD_OPS[u.value]
+            or u.type == "keyword" and not u.named and NONSTANDARD_KEYWORDS[u.value]
+            or u.type == "id" and not u.accessor and NONSTANDARD_QUOTES[u.quoted]
+            or u.type == "variable" and u.value ~= "?" and "parameters other than ?"
+          if label then
+            nonstd(label)
+          end
+        end
+        s.nonstandard = #flags > 0 and flags or nil
+        flags = nil
+        s.pos, s.line = first.pos, first.line
+        s.sql = sql:sub(first.pos, toks[i - 1].stop)
+        s.nparams = nvar
+        if nvar > 0 and dynamic then
+          require("flatql.parsedynamic").numbered(s --[[@as table]])
+        end
+        statements[#statements + 1] = s
       end
-      s.nonstandard = #flags > 0 and flags or nil
-      flags = nil
-      s.pos, s.line = first.pos, first.line
-      s.sql = sql:sub(first.pos, toks[i - 1].stop)
-      s.nparams = nvar
-      if nvar > 0 and dynamic then
-        require("flatql.parsedynamic").numbered(s --[[@as table]])
-      end
-      statements[#statements + 1] = s
     end
+    return statements
   end
+
+  return function(text, name_in_errors, prepared)
+    sql, file, dynamic = text, name_in_errors, prepared
+    toks, i = lexer.tokenize(sql, file), 1
+    nvar, varnames, flags = 0, {}, nil
+    in_trigger, in_portion = false, false
+    not_query, built.tables = {}, nil
+    for _, kind in ipairs({ "xml", "pattern" }) do
+      if built[kind] then
+        built[kind].reset()
+      end
+    end
+    local statements = parse_statements()
+    sql, toks, varnames, not_query = "", {}, {}, {} -- (a large text is not kept)
+    return statements
+  end
+end
+
+local idle -- a parser that no text is being read by, or nil
+
+---Parse SQL text into statements (empty statements between semicolons are skipped).
+---@param sql string
+---@param file string? the name used in errors (default "<sql>")
+---@param dynamic boolean? a prepared text (dynamic.lua): $n is its nth parameter
+---@return table[]
+function M.parse(sql, file, dynamic)
+  -- Taken while it reads: a text read meanwhile (a routine's body) gets one of its own. One that
+  -- raised is not put back.
+  local parse = idle or new_parser()
+  idle = nil
+  local statements = parse(sql, file or "<sql>", dynamic)
+  idle = parse
   return statements
 end
 
