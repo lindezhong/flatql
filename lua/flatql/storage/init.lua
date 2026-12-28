@@ -288,18 +288,35 @@ end
 local STRUCTURED = { ARRAY = true, MULTISET = true, ROW = true, OBJECT = true }
 
 -- The definition (declared, or inferred from the raw values) and the rows by column
--- number, converted to the columns' types; where(r) reports an error at record r.
-local function convert_rows(columns, raws, fmt, opts, where)
+-- number, converted to the columns' types; where(r) reports an error at record r. schema: the
+-- file's members but its rows (a tree), when it has any.
+local function convert_rows(columns, raws, fmt, opts, where, schema)
   local def = opts.def
+  local function infer(c)
+    local values = {}
+    for r, row in ipairs(raws) do
+      values[r] = row[c] == nil and NULL or row[c]
+    end
+    return (opts.infer or fmt.infer) == "text" and infer_text(values) or infer_typed(values)
+  end
+  if not def and schema and opts.describe then
+    -- What the file's $schema says (tableschema.lua); the columns it leaves out from the values.
+    def = opts.describe(schema)
+    for _, c in ipairs(def and columns or {}) do
+      if not def.by_name[lower(c)] then
+        def.columns[#def.columns + 1] = { name = c, notnull = false, pk = 0, infer = true }
+        def.by_name[lower(c)] = #def.columns
+      end
+    end
+    for _, col in ipairs(def and def.columns or {}) do
+      col.affinity = col.infer and infer(col.name) or col.affinity
+    end
+  end
   check_columns(columns, def, opts.file)
   if not def then
     local types = {}
     for i, c in ipairs(columns) do
-      local values = {}
-      for r, row in ipairs(raws) do
-        values[r] = row[c] == nil and NULL or row[c]
-      end
-      types[i] = (opts.infer or fmt.infer) == "text" and infer_text(values) or infer_typed(values)
+      types[i] = infer(c)
     end
     def = inferred_def(opts.name, columns, types)
     def.text = (opts.infer or fmt.infer) == "text"
@@ -389,8 +406,8 @@ local function fill(opts, def, rows)
 end
 
 -- In UTC: what a file's text is does not depend on the session's zone.
-local function convert(columns, raws, fmt, opts, where)
-  return T.in_utc(convert_rows, columns, raws, fmt, opts, where)
+local function convert(columns, raws, fmt, opts, where, schema)
+  return T.in_utc(convert_rows, columns, raws, fmt, opts, where, schema)
 end
 
 -- A table of a format without a CST (rewrite, readonly): its values, by decode. An error
@@ -418,7 +435,7 @@ local function load_values(text, fmt, opts)
     return function(f, ...)
       E.raise_at("CORRUPT", { file = file }, f, ...)
     end
-  end)
+  end, t.schema)
   fill(opts, def, rows)
   local store = { def = def, rows = rows, fmt = fmt, file = file }
   sysversion.split(store)
@@ -428,7 +445,8 @@ end
 ---Read a table from its text, with its CST (to write it back).
 ---@param text string
 ---@param fmt table the format descriptor
----@param opts table { file, name, def?, options?, default?, infer? }
+---@param opts table { file, name, def?, options?, default?, infer?, describe? }; describe: the
+---definition the file's own schema gives (without def), or nil
 ---@return table store
 function M.load(text, fmt, opts)
   if fmt.level ~= "cst" then
@@ -453,7 +471,7 @@ function M.load(text, fmt, opts)
     end
     raws[r] = row
   end
-  local def, rows = convert(doc.columns or {}, raws, fmt, opts, where)
+  local def, rows = convert(doc.columns or {}, raws, fmt, opts, where, doc.schema)
   local store = {
     def = def,
     rows = rows,
@@ -507,7 +525,7 @@ function M.load_fast(text, fmt, opts)
     })
     local def, rows = convert(t.columns, t.rows, fmt, opts, function()
       return fail
-    end)
+    end, t.schema)
     fill(opts, def, rows)
     local s = {
       def = def,

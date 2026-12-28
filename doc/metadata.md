@@ -245,8 +245,9 @@ cannot be changed`. Refused:
 
 After the statement the rows are checked as hand edits are when the database opens.
 
-A table with no rows in `tables` is not an error: its file is read and its columns'
-types are inferred ([Schema and types](schema-and-types.md)). `CREATE TABLE` over such a
+A table with no rows in `tables` is not an error: its file is read, and its columns are what
+[its `$schema`](schema-and-types.md#a-tables-schema-in-its-file) says, else their types are
+inferred ([Schema and types](schema-and-types.md)). `CREATE TABLE` over such a
 file adopts it, checking its data against the declaration.
 
 ## Computed
@@ -274,7 +275,7 @@ Read-only, made when queried, never stored.
 | `ncol` | the number of columns (a view's: of its query; NULL when it fails now) |
 | `file` | the absolute path; NULL before the table's first write, for a view or a foreign table, and in memory |
 | `format`, `format_level` | `json` / `csv` / `yaml`; `cst` (written back without losing a byte that did not change) |
-| `type_source` | `declared` (in `flatql.tables`) or `inferred` |
+| `type_source` | `declared` (in `flatql.tables`), `schema` (by the file's [`$schema`](schema-and-types.md#a-tables-schema-in-its-file)) or `inferred` |
 
 `flatql.extension_status`: the extensions this handle has enabled, in the order enabled
 (an extension's `requires` before it), then those main declares that it could not.

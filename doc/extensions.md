@@ -522,7 +522,9 @@ says how its files are read and how changes go back, at one of three levels:
 | `readonly` | fails with `READONLY`; the table is read | `decode` |
 
 - `decode(text, ctx)` returns `{ columns = { names }, rows = { { [name] = value } } }`,
-  a missing key a missing value; `ctx.file`, `ctx.options`.
+  a missing key a missing value; `ctx.file`, `ctx.options`. `schema`, when the file has one (as
+  `parse`'s document: a tree as in jsonvalue.lua), gives an undeclared table [its
+  columns](schema-and-types.md#a-tables-schema-in-its-file).
 - `infer`: `"text"` when every value is text and types come from inference or the
   declaration (as CSV), `"typed"` when the file has types of its own (as JSON).
 - `options = { comment = { type = "TEXT", default = "#" } }` declares what `WITH (...)`

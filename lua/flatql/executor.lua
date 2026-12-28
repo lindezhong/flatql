@@ -221,7 +221,7 @@ local function store_value(def, cid, v, session, loose)
   local c = T.store(v, col, loose)
   if c == nil and T.is_decimal(v) and v.e == 0 and col.affinity == "INTEGER" then
     E.raise("MISMATCH", "integer out of range")
-  elseif c == nil and def.inferred then
+  elseif c == nil and (def.inferred or col.infer) then
     -- An inferred type widens instead of refusing (design 7.7): INTEGER to REAL, else to
     -- ANY (TEXT in CSV, which holds any value as text).
     local old = col.affinity

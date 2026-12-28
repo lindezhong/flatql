@@ -173,7 +173,8 @@ opened when a statement first uses it and is in no list of the session's databas
 A table recorded in the metadata (by `CREATE TABLE`) has declared types and constraints:
 reading its file checks every value. A file nobody declared is still a table: its
 columns are the keys of its records (or the CSV header) and their types are inferred from
-the data (see [Schema and types](schema-and-types.md)).
+the data (see [Schema and types](schema-and-types.md)), unless the file has a
+[`$schema`](schema-and-types.md#a-tables-schema-in-its-file) that gives them.
 
 `CREATE TABLE` on a file that exists but is not recorded **adopts** it: the declaration is
 checked against the data, and the statement fails, recording nothing, if a value does

@@ -117,8 +117,8 @@ rows:
   table too.
 - YAML's mapping is written in block style; its other values may be anything flatql reads as JSON
   in a record.
-- The other keys, `$schema` too, say nothing to flatql yet: types come from `CREATE TABLE` or are
-  inferred.
+- Without metadata the schema gives the table its columns: [A table's schema in its
+  file](schema-and-types.md#a-tables-schema-in-its-file). flatql does not write it yet.
 - flatql 0.13.0 and earlier do not read this form (`a table is an array of objects`).
 
 ## Formats of extensions

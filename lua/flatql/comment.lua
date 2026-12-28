@@ -188,8 +188,9 @@ local function relation_comment(session, text, column)
     or def.foreign and "foreign table"
     or def.matview and "materialized view"
     or "table"
+  local own = def.comments -- (an undeclared table's, in its file's $schema)
   if column == nil then
-    return d.catalog:comment(sc, def.name, ot), true
+    return own and own.table or d.catalog:comment(sc, def.name, ot), true
   end
   local cols = columns_of(session, found, def)
   local cid = type(column) == "number" and column or cols.by_name[lower(tostring(column))]
@@ -197,7 +198,8 @@ local function relation_comment(session, text, column)
   if not c then
     return nil, true
   end
-  return d.catalog:comment(sc, def.name, "column", c.name), true
+  local described = own and own.columns[lower(c.name)]
+  return described or d.catalog:comment(sc, def.name, "column", c.name), true
 end
 
 ---obj_description(name [, catalog]): the comment of the object of that name, NULL when it

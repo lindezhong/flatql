@@ -34,7 +34,7 @@ M.COMPUTED = {
     { "file", "TEXT" },
     { "format", "TEXT" },
     { "format_level", "TEXT" }, -- the format's level (design 16.13): cst
-    { "type_source", "TEXT" }, -- declared, inferred
+    { "type_source", "TEXT" }, -- declared, schema (the file's $schema), inferred
   },
   extension_status = {
     { "extname", "TEXT" },
@@ -262,7 +262,7 @@ local function table_list(dbs)
             exists and abspath(dbs, st.file) or NULL,
             fmt and fmt.name or NULL,
             fmt and fmt.level or NULL,
-            declared and "declared" or "inferred",
+            declared and "declared" or def.described and "schema" or "inferred",
           }
         end
       end

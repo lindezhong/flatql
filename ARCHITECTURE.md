@@ -1048,7 +1048,12 @@ value     text (the literal), kind, data           replaced whole by set_value
   SQL changes it.
 - A JSON object or YAML mapping with `$schema` and `rows` is a table too: what is around the
   records is the document's head and tail, so the edits are the same; the other keys are
-  given as a tree (`schema`, of the document and of `decode`), which nothing reads yet.
+  given as a tree (`schema`, of the document and of `decode`). `tableschema.lua` maps it to a
+  definition and back: an undeclared table's comes from it (`databases.lua` `describe`,
+  `storage`'s `opts.describe`), through a catalog of its own so that `Catalog:add_table` and
+  `Catalog:def` make it as any other (`def.described`, `def.comments`); a column with `infer`
+  has its type from the values. A store whose schema is in another file is read again when
+  that file changes (`load_opts.schema_file`).
 - CSV: RFC 4180 with any one-character delimiter (`WITH (delimiter = ';')`); an unquoted
   empty field is NULL, `""` empty text; a quote inside an unquoted field is an error;
   blank lines at the end are kept as they are.
@@ -1609,6 +1614,7 @@ lua/flatql/
   domain.lua          domains: their statements and checks (0.12.0)
   distinct.lua        distinct types: their statements, conversions and checks (0.13.0)
   altertype.lua       ALTER TYPE: attributes, methods, new names for the values there are (0.13.0)
+  tableschema.lua     a table's structure as JSON Schema and back: files with $schema
   typedtable.lua      typed tables: CREATE TABLE t OF type (0.13.0)
   subtable.lua        subtables: CREATE TABLE t OF type UNDER s, the rows of a family (0.13.0)
   inherit.lua         subtables: constraints, keys and triggers of their supertables (0.13.0)

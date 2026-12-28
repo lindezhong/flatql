@@ -338,7 +338,8 @@ function DOT.schema(S, args)
       else
         local _, d, st = db.dbs:find(schema, name)
         local copy = declaration(d, schema, nil, st.fmt and st.fmt.name)
-        write(S, "-- inferred from ", file_name(st.file), "\n", catalog.create_sql(copy), ";\n")
+        local from = d.described and "-- by the $schema of " or "-- inferred from "
+        write(S, from, file_name(st.file), "\n", catalog.create_sql(copy), ";\n")
       end
     end
   end
@@ -532,7 +533,8 @@ function DOT.read(S, args)
   S.interactive = interactive
 end
 
--- A table's rows read from a file (its format by extension, its types inferred).
+-- A table's rows read from a file (its format by extension, its types as its $schema says, or
+-- inferred).
 local function load_file(S, path)
   local r = realm_of(S) -- the formats of the database's extensions
   local ext = path:match("%.([^./\\]+)$")
@@ -552,14 +554,30 @@ local function load_file(S, path)
   return storage.load(text, assert(fmt), {
     file = path,
     name = file_name(path):gsub("%.[^.]*$", ""),
+    describe = function(tree) -- what its $schema says of its columns
+      return require("flatql.tableschema").describe(tree, {
+        schema = "main",
+        name = file_name(path):gsub("%.[^.]*$", ""),
+        file = path,
+        under = {},
+        read = function(other)
+          return S.fs.read(path:sub(1, #path - #file_name(path)) .. other)
+        end,
+        cat = need_db(S).dbs.catalog,
+        realm = r,
+      })
+    end,
   })
 end
 
-local function insert_all(db, schema, name, cols, rows)
-  local qcols, marks = {}, {}
-  for i, c in ipairs(cols) do
-    qcols[i] = catalog.quote_name(c)
-    marks[i] = "?"
+-- The rows of a table of the definition def into another (its generated columns make their own).
+local function insert_all(db, schema, name, def, rows)
+  local qcols, marks, cids = {}, {}, {}
+  for cid, c in ipairs(def.columns) do
+    if not c.generated then
+      cids[#cids + 1] = cid
+      qcols[#cids], marks[#cids] = catalog.quote_name(c.name), "?"
+    end
   end
   local s = parser.parse(
     ("INSERT INTO %s%s (%s) VALUES (%s)"):format(
@@ -571,7 +589,7 @@ local function insert_all(db, schema, name, cols, rows)
   )[1]
   for _, row in ipairs(rows) do
     executor.run(db, s, function(e)
-      local v = row[e.index]
+      local v = row[cids[e.index]]
       if v == nil then
         return NULL
       end
@@ -587,10 +605,6 @@ function DOT.import(S, args)
   end
   local db = need_db(S)
   local st = load_file(S, path)
-  local cols = {}
-  for i, c in ipairs(st.def.columns) do
-    cols[i] = c.name
-  end
   local schema, tname = name:match("^([^.]+)%.(.+)$")
   tname = tname or name
   db:transaction(function()
@@ -599,7 +613,7 @@ function DOT.import(S, args)
       local def = declaration(st.def, schema or db:current(), tname, nil)
       assert(db:exec(catalog.create_sql(def)))
     end
-    insert_all(db, schema, tname, cols, st.rows)
+    insert_all(db, schema, tname, st.def, st.rows)
   end)
 end
 
@@ -607,11 +621,7 @@ end
 -- are read, in its format, and its rows.
 local function save_table(target, def, st)
   assert(target:exec(catalog.create_sql(declaration(def, "main", nil, st.fmt and st.fmt.name))))
-  local cols = {}
-  for i, c in ipairs(def.columns) do
-    cols[i] = c.name
-  end
-  insert_all(target, nil, def.name, cols, st.rows)
+  insert_all(target, nil, def.name, def, st.rows)
 end
 
 function DOT.save(S, args)

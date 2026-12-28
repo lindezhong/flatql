@@ -118,6 +118,10 @@ end
 
 -- Whether a store's file is still what was read.
 local function fresh(self, st)
+  local other = st.load_opts and st.load_opts.schema_file -- the one its $schema names
+  if other and self.fs.read(other.path) ~= other.text then
+    return false
+  end
   if st.stamp ~= nil then
     return stamp(self.fs, st.file) == st.stamp
   end
@@ -1365,6 +1369,34 @@ local function with_indexes(self, st, def, its)
   return st
 end
 
+-- The definition of an undeclared table that its file's $schema gives (tableschema.lua).
+local function describe(self, sc, f, tree, opts)
+  local info = self.dirs[sc]
+  local dir = f.path:sub(1, #f.path - #f.file - 1)
+  local root, under = dir, {}
+  if self.unit.kind == "dir" then
+    root = self.unit.root
+    if sc ~= "main" then
+      under[1] = info.path:match("([^/\\]+)[/\\]?$")
+    end
+  end
+  return require("flatql.tableschema").describe(tree, {
+    schema = sc,
+    name = f.name,
+    format = f.ext,
+    file = f.path,
+    under = under,
+    read = function(path)
+      local at = join(root, path)
+      local text = self.fs.read(at)
+      opts.schema_file = { path = at, text = text }
+      return text
+    end,
+    cat = self.catalog,
+    realm = self.realm,
+  })
+end
+
 local function load(self, sc, name, def)
   for _, col in ipairs(def and def.columns or {}) do
     if col.xtype and col.xtype.missing then
@@ -1419,6 +1451,11 @@ local function load(self, sc, name, def)
         end
       end,
     }
+    if not def then
+      load_opts.describe = function(tree)
+        return describe(self, sc, f, tree, load_opts)
+      end
+    end
     -- Values only, until a write needs the CST (Dbs:materialize).
     local st = storage.load_fast(text, assert(self.realm:format(f.ext)), load_opts)
     st.source, st.ext, st.stamp = text, f.ext, stamp(self.fs, f.path)

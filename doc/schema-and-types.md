@@ -1,7 +1,8 @@
 # Schema and types
 
-A column's type is declared by `CREATE TABLE`, or, for a file nobody declared, inferred
-from its data. Either way it decides what the column holds and how it compares.
+A column's type is declared by `CREATE TABLE`, or, for a file nobody declared, given by the
+file's own [schema](#a-tables-schema-in-its-file), else inferred from its data. Either way it
+decides what the column holds and how it compares.
 
 ## Declared types
 
@@ -28,9 +29,9 @@ are checked the same way; its column holds its base type's values in the file.
 
 ## Inferred types
 
-Without a declaration, the columns are the keys of the records in the order they first
-appear (a CSV file: its header), and each gets the narrowest type that holds all its
-values:
+Without a declaration and without a schema in the file, the columns are the keys of the records
+in the order they first appear (a CSV file: its header), and each gets the narrowest type that
+holds all its values:
 
 | The column's values (NULLs aside) | JSON / YAML | CSV |
 |---|---|---|
@@ -43,6 +44,75 @@ values:
 
 An inferred type widens on a write instead of refusing it: INTEGER to REAL, else to ANY
 (TEXT in CSV). It is inferred again at the next open.
+
+## A table's schema in its file
+
+A JSON or YAML file whose [records are its `rows`](tables-and-files.md#a-table-in-an-object) may
+describe them, as [JSON Schema](https://json-schema.org/) in the same object. When no `CREATE
+TABLE` declared the table, its columns are the ones described there, so that the file alone is
+enough:
+
+```json
+{
+  "$schema": "./notes.json",
+  "type": "object",
+  "description": "What to remember",
+  "properties": {
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "integer"},
+          "title": {"type": "string", "maxLength": 20, "description": "Shown in lists"},
+          "price": {"type": ["number", "null"], "x-sql-type": "decimal(8,2)"},
+          "done": {"type": ["boolean", "null"], "default": false}
+        },
+        "required": ["id", "title"],
+        "x-primary-key": ["id"]
+      }
+    }
+  },
+  "rows": [
+    {"id": 1, "title": "hello", "price": 1.50, "done": false}
+  ]
+}
+```
+
+This is the table `CREATE TABLE notes (id INTEGER PRIMARY KEY, title VARCHAR(20) NOT NULL, price
+decimal(8,2), done BOOLEAN DEFAULT false)`, checked on writes and when the file is read as a
+declared one is.
+
+| JSON Schema | SQL |
+|---|---|
+| `type`: `integer`, `number`, `string`, `boolean` | `INTEGER`, `REAL`, `TEXT`, `BOOLEAN` |
+| `string` with `maxLength` | `VARCHAR(n)` |
+| `string` with `format`: `date`, `date-time` | `DATE`, `TIMESTAMPTZ` |
+| `string` with `contentEncoding`: `base64` | `BLOB` |
+| `array`, `object` | `JSON` |
+| several types (`null` aside); no `type` | `ANY`; no type |
+| `x-sql-type` | the type as SQL writes it, whatever the rest says |
+| `x-base-type` | the type in place of `x-sql-type` where its domain, its type or its extension is not there |
+| a `type` without `null`, for a key that is in `required` or has a default | `NOT NULL` |
+| `default`; `x-default` | `DEFAULT`: a constant; an SQL expression (`"current_date"`) |
+| `description`: at the top, of a column | the table's comment, the column's (`obj_description`, `col_description`) |
+| `x-primary-key`: `["a", "b"]` | `PRIMARY KEY (a, b)` |
+| `x-unique`: `[["a"], ["b", "c"]]` | `UNIQUE (a), UNIQUE (b, c)` |
+| `x-check`: `["price > 0"]` | `CHECK (price > 0)` |
+| `x-collate`: `"nocase"` | `COLLATE nocase`; left out when there is no such collation |
+| `x-generated`: `"(price * 2) STORED"` | `AS (price * 2) STORED` |
+
+- A column described by other means (`$ref`, `anyOf`, `enum` without a `type`...), and a key of the
+  records that the schema does not list, get the type their values have, as above; other words of
+  JSON Schema (`minimum`, `pattern`...) are not checked.
+- An `x-` key that is not what the table says is an error (`column a: x-sql-type foo( is no type`).
+- `$schema` may name another file instead, JSON or YAML, relative to this one: when the file has
+  no `properties.rows` of its own, that file's are used. It must be inside the database's
+  directory; a missing one is an error. An address (`https://...`) is never fetched: the types are
+  inferred.
+- Once the table is declared (`CREATE TABLE` adopts the file), the metadata has the say and the
+  schema is not read. Until then it cannot be altered or indexed.
+- `flatql.comments` lists the comments the metadata has, not these.
 
 ## In the files
 

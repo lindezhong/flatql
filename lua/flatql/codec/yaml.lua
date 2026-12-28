@@ -985,6 +985,24 @@ function M.decode(text, ctx)
   return scan(text, ctx, false)
 end
 
+---A block mapping that is no table, whole, as a tree (a schema in a file of its own).
+---@param text string
+---@param ctx { file: string? }
+---@return table tree
+function M.tree(text, ctx)
+  local tree
+  text = text:gsub("^\239\187\191", ""):gsub("\r\n", "\n")
+  text = ("\n" .. text):gsub("\n%-%-%-[ \t]*\n", "\n\n", 1):gsub("\n", "\n    ")
+  scan("- v:" .. text, {
+    file = ctx.file,
+    nested = function(_, _, t)
+      tree = t
+      return t
+    end,
+  }, false)
+  return tree or { t = "z" }
+end
+
 -- Encoding --------------------------------------------------------------------------
 
 local jsonvalue = require("flatql.jsonvalue")
