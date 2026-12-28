@@ -1,0 +1,142 @@
+-- `make test-xlsx`: whether the workbooks flatql writes are Excel's, as programs that are not
+-- flatql see them. Microsoft's Open XML SDK checks the file format (make deps-xlsx, needs the
+-- .NET SDK), LibreOffice computes the formulas again, openpyxl reads values, number formats and
+-- notes. A tool that is not installed is said to be skipped, and the run then fails.
+--   deps/lua/jit/bin/luajit scripts/test_xlsx.lua [FILE.xlsx]   (FILE: only check that one)
+package.path = "./?.lua;" .. package.path
+local tools = require("scripts.tools")
+
+local WORK = "deps/xlsx-test"
+local CHECK = "deps/xlsxcheck/xlsxcheck.dll"
+local READ = "scripts/xlsxcheck/read.py"
+local q = tools.q
+
+local function output(cmd)
+  local p = assert(io.popen(cmd .. " 2>&1"))
+  local s = p:read("*a")
+  p:close()
+  return s
+end
+
+local function exists(path)
+  local f = io.open(path, "rb")
+  if f then
+    f:close()
+  end
+  return f ~= nil
+end
+
+local failures, skipped = 0, 0
+
+local function report(ok, what, detail)
+  io.stdout:write(ok and "ok    " or "FAIL  ", what, "\n")
+  if not ok then
+    failures = failures + 1
+    io.stdout:write((detail or ""):gsub("([^\n]+)", "      %1"), "\n")
+  end
+end
+
+local function skip(what)
+  skipped = skipped + 1
+  io.stdout:write("SKIP  ", what, "\n")
+end
+
+-- The tools ------------------------------------------------------------------------------
+
+local has = {
+  sdk = exists(CHECK) and tools.run("command -v dotnet >/dev/null 2>&1"),
+  office = tools.run("command -v soffice >/dev/null 2>&1"),
+  openpyxl = tools.run("python3 -I -c 'import openpyxl' >/dev/null 2>&1"),
+}
+
+-- The Open XML SDK's errors in a file, a set of lines; none when it is valid.
+local function errors_of(path)
+  local out = output("DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet " .. q(CHECK) .. " " .. q(path))
+  local errors, n = {}, 0
+  for line in out:gmatch("[^\n]+") do
+    if line:sub(1, 2) == "  " then
+      errors[line], n = true, n + 1
+    elseif not (line:match("^ok ") or line:match("^bad ")) then
+      errors[line], n = true, n + 1 -- (it did not run)
+    end
+  end
+  return errors, n, out
+end
+
+-- A workbook as LibreOffice has it after computing its formulas: a CSV text for each sheet.
+local function computed(path)
+  local dir = WORK .. "/csv"
+  tools.run("rm -rf " .. q(dir) .. " && mkdir -p " .. q(dir))
+  local out = output(
+    ("soffice -env:UserInstallation=file://%s --headless --convert-to %s --outdir %s %s"):format(
+      q(output("pwd"):gsub("\n", "") .. "/" .. WORK .. "/office"),
+      q("csv:Text - txt - csv (StarCalc):44,34,76,1,,0,false,true,false,false,false,-1"),
+      q(dir),
+      q(path)
+    )
+  )
+  local sheets = {}
+  for file in output("ls " .. q(dir)):gmatch("[^\n]+") do
+    local name = file:match("%-([^%-]+)%.csv$")
+    local f = io.open(dir .. "/" .. file, "rb")
+    if name and f then
+      sheets[name] = f:read("*a")
+      f:close()
+    end
+  end
+  return sheets, out
+end
+
+if not has.sdk then
+  skip("the Open XML SDK's validator (make deps-xlsx; it needs the .NET SDK)")
+end
+if not has.office then
+  skip("LibreOffice (soffice)")
+end
+if not has.openpyxl then
+  skip("openpyxl (python3-openpyxl)")
+end
+
+tools.run("mkdir -p " .. q(WORK))
+
+if arg[1] and arg[1] ~= "" then
+  if has.sdk then
+    local _, n, out = errors_of(arg[1])
+    report(n == 0, arg[1] .. ": valid", out)
+  end
+  if has.office then
+    for name, text in pairs((computed(arg[1]))) do
+      io.stdout:write("--- ", name, " (LibreOffice)\n", text)
+    end
+  end
+  if has.openpyxl then
+    io.stdout:write("--- openpyxl\n", output("python3 -I " .. READ .. " " .. q(arg[1])))
+  end
+  os.exit(failures == 0 and skipped == 0 and 0 or 1)
+end
+
+-- The tools themselves: they take a valid workbook, the validator refuses one that is not.
+if has.openpyxl then
+  local good, bad = WORK .. "/good.xlsx", WORK .. "/bad.xlsx"
+  local made = output(("python3 -I %s --sample %s %s"):format(READ, q(good), q(bad)))
+  report(made == "", "openpyxl writes the samples", made)
+  local seen = output("python3 -I " .. READ .. " " .. q(good))
+  report(
+    seen:find("A1 s 'amount' [General] note 'decimal(8,2)'", 1, true) ~= nil,
+    "openpyxl reads values and notes",
+    seen
+  )
+  if has.sdk then
+    local _, n, out = errors_of(good)
+    report(n == 0, "the validator takes a valid workbook", out)
+    _, n, out = errors_of(bad)
+    report(n > 0, "the validator refuses one that is not", out)
+  end
+  if has.office then
+    local sheets, out = computed(good)
+    report(sheets.Sheet == "amount\n12.5\n8\n20.5\n", "LibreOffice computes formulas", out)
+  end
+end
+
+io.stdout:write(("test-xlsx: %d failed, %d tool(s) skipped\n"):format(failures, skipped))
+os.exit(failures == 0 and skipped == 0 and 0 or 1)

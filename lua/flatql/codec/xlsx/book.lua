@@ -1,0 +1,223 @@
+-- A workbook (.xlsx, .xlsm; ECMA-376, Office Open XML): a ZIP archive of XML parts. Its sheets in
+-- their order, what they share (strings, styles), the parts read when they are asked for.
+--
+--   book { archive, file, sheets = { sheet... }, by_name = { [lowercased name] = sheet },
+--          since1904 }
+--   sheet { name, part (nil: a chart sheet), id, hidden }
+local M = {}
+
+local E = require("flatql.error")
+local X = require("flatql.codec.xlsx.xml")
+local S = require("flatql.codec.xlsx.sheet")
+local styles = require("flatql.codec.xlsx.styles")
+local zip = require("flatql.codec.zip")
+
+local Book = {}
+Book.__index = Book
+
+local function fail(file, ...)
+  E.raise_at("CORRUPT", { file = file }, ...)
+end
+
+-- A part's name from a relationship's target, relative to the part that has it.
+local function resolve(from, target)
+  if target:sub(1, 1) == "/" then
+    return target:sub(2)
+  end
+  local dir = from:match("^(.*/)[^/]*$") or ""
+  local path = dir .. target
+  repeat
+    local n
+    path, n = path:gsub("[^/]+/%.%./", "", 1)
+  until n == 0
+  return (path:gsub("%./", ""))
+end
+
+---A part's text, its prefixes gone (xml.lua plain); nil when the workbook has none of the name.
+---@param name string
+---@return string?
+function Book:part(name)
+  local key = name:lower()
+  local text = self.parts[key]
+  if text == nil then
+    local err
+    text, err = zip.data(self.archive, name)
+    if err then
+      fail(self.file, "%s", err)
+    end
+    if text then
+      if text:find("^\254\255") or text:find("^\255\254") then
+        fail(self.file, "%s is UTF-16, which flatql does not read", name)
+      end
+      text = X.plain(text)
+    end
+    self.parts[key] = text or false
+  end
+  return text or nil
+end
+
+---The parts a part names: { [id] = { type (the last word of its URI), target (a part's name),
+---external } }.
+---@param part string
+---@return table
+function Book:rels(part)
+  local dir, file = part:match("^(.-)([^/]*)$")
+  local out = {}
+  local text = self:part(dir .. "_rels/" .. file .. ".rels")
+  for _, _, tag in X.elements(text or "", "Relationship") do
+    local id, target = X.attr(tag, "Id"), X.attr(tag, "Target")
+    if id and target then
+      local external = X.attr(tag, "TargetMode") == "External"
+      out[id] = {
+        type = (X.attr(tag, "Type") or ""):match("[^/]*$"),
+        target = external and target or resolve(part, target),
+        external = external,
+      }
+    end
+  end
+  return out
+end
+
+-- The part a relationship of the workbook's has, by its type.
+local function shared(self, kind)
+  for _, r in pairs(self:rels(self.main)) do
+    if r.type == kind and not r.external then
+      return r.target
+    end
+  end
+end
+
+---The shared strings, in their order.
+---@return string[]
+function Book:strings()
+  if not self.sst then
+    local out = {}
+    local part = shared(self, "sharedStrings")
+    for _, _, _, inner in X.elements(part and self:part(part) or "", "si") do
+      out[#out + 1] = S.text_of(inner)
+    end
+    self.sst = out
+  end
+  return self.sst
+end
+
+---The styles (styles.lua read).
+---@return table
+function Book:styles()
+  if not self.style then
+    local part = shared(self, "styles")
+    self.style = styles.read(part and self:part(part))
+  end
+  return self.style
+end
+
+---The Excel tables of a sheet: { name, part, c1, r1, c2, r2, headers, totals (their rows) }.
+---@param sheet table
+---@return table[]
+function Book:tables(sheet)
+  local out = {}
+  for _, r in pairs(self:rels(sheet.part)) do
+    local text = r.type == "table" and self:part(r.target)
+    local _, _, tag = X.element(text or "", "table")
+    local c1, r1, c2, r2 = S.area(X.attr(tag or "", "ref") or "")
+    if c1 then
+      out[#out + 1] = {
+        name = X.attr(tag, "displayName") or X.attr(tag, "name") or "",
+        part = r.target,
+        c1 = c1,
+        r1 = r1,
+        c2 = c2,
+        r2 = r2,
+        headers = tonumber(X.attr(tag, "headerRowCount")) or 1,
+        totals = tonumber(X.attr(tag, "totalsRowCount")) or 0,
+      }
+    end
+  end
+  table.sort(out, function(a, b)
+    return a.part < b.part
+  end)
+  return out
+end
+
+---The values of a sheet's table (sheet.lua decode), kept until take is asked for; nil and why
+---when the sheet is no table.
+---@param sheet table
+---@param take boolean? the caller's: not kept
+---@return table? t, string? why, boolean? blank
+function Book:decode(sheet, take)
+  if not sheet.part then
+    return nil, "it is a chart"
+  end
+  local got = sheet.read
+  if not got then
+    got = { S.decode(self, sheet, self:part(sheet.part) or "") }
+    self.parts[sheet.part:lower()] = nil -- (far larger than what it says)
+    sheet.read, sheet.is_table = got, got[1] ~= nil
+  end
+  if take and got[1] then
+    sheet.read = nil
+  end
+  return got[1], got[2], got[3]
+end
+
+---Whether a sheet is a table; else why not, and whether it is blank.
+---@param sheet table
+---@return boolean ok, string? why, boolean? blank
+function Book:check(sheet)
+  if sheet.is_table then
+    return true -- (its values may have been taken)
+  end
+  local t, why, blank = self:decode(sheet)
+  return t ~= nil, why, blank
+end
+
+---A workbook from its file's bytes; raises CORRUPT when it is none.
+---@param bytes string
+---@param file string? for the errors
+---@return table
+function M.open(bytes, file)
+  if bytes:sub(1, 8) == "\208\207\17\224\161\177\26\225" then
+    fail(file, "not an .xlsx workbook: one with a password, or of Excel's format before 2007")
+  end
+  local archive, err = zip.read(bytes)
+  if not archive then
+    fail(file, "not a workbook: %s", err)
+  end
+  local self = setmetatable({ archive = archive, file = file, parts = {} }, Book)
+  local main
+  for _, r in pairs(self:rels("")) do
+    if r.type == "officeDocument" then
+      main = r.target
+    end
+  end
+  local text = main and self:part(main)
+  if not text or not text:find("<workbook[%s>]") then
+    fail(file, "not a workbook: it has no xl/workbook.xml")
+  end
+  ---@cast main -nil
+  ---@cast text -nil
+  self.main = main
+  local _, _, pr = X.element(text, "workbookPr")
+  local since = X.attr(pr or "", "date1904")
+  self.since1904 = since == "1" or since == "true"
+  self.sheets, self.by_name = {}, {}
+  local rels = self:rels(main)
+  local _, _, _, list = X.element(text, "sheets")
+  for _, _, tag in X.elements(list or "", "sheet") do
+    local id = tag:match("%s[%w_]+:id%s*=%s*[\"']([^\"']*)")
+    local r = rels[id or ""]
+    local state = X.attr(tag, "state")
+    local sheet = {
+      name = X.attr(tag, "name") or "",
+      id = X.attr(tag, "sheetId"),
+      rid = id,
+      part = r and r.type == "worksheet" and r.target or nil,
+      hidden = state ~= nil and state ~= "visible",
+    }
+    self.sheets[#self.sheets + 1] = sheet
+    self.by_name[sheet.name:lower()] = sheet
+  end
+  return self
+end
+
+return M

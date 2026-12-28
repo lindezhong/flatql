@@ -16,7 +16,7 @@ TOPIC ?=
 SLT ?=
 RUN := deps/lua/jit/bin/luajit
 
-.PHONY: deps deps-golden deps-slt deps-wine deps-test test test-wine lint fmt bench bench-baseline golden example slt clean-deps
+.PHONY: deps deps-golden deps-slt deps-wine deps-xlsx deps-test test test-wine test-xlsx lint fmt bench bench-baseline golden example slt clean-deps
 
 deps:
 	@sh scripts/bootstrap.sh
@@ -36,6 +36,14 @@ deps-wine:
 
 test-wine: deps deps-wine
 	@$(RUN) scripts/test_wine.lua $(FILE)
+
+# Whether the workbooks flatql writes are Excel's: Microsoft's Open XML SDK (built by deps-xlsx
+# with the .NET SDK), LibreOffice and openpyxl, which must be installed. FILE=x.xlsx: check one.
+deps-xlsx:
+	@sh scripts/bootstrap.sh xlsx
+
+test-xlsx: deps deps-xlsx
+	@$(RUN) scripts/test_xlsx.lua $(FILE)
 
 lint: deps
 	@$(RUN) scripts/lint.lua

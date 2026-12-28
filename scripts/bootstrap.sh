@@ -322,6 +322,23 @@ wine_luajit() {
   stamp jit-win "$LUAJIT_COMMIT-$LLVM_MINGW_VERSION"
 }
 
+# The validator of `make test-xlsx`: scripts/xlsxcheck/ built with the .NET SDK, which must be
+# installed, into deps/xlsxcheck/; NuGet's packages go to deps/build/, not to the home directory.
+xlsxcheck() {
+  sum=$(cat "$ROOT"/scripts/xlsxcheck/*.cs* | cksum | cut -d' ' -f1)
+  stamped xlsxcheck "$OPENXML_VERSION-$sum" && return 0
+  command -v dotnet >/dev/null 2>&1 || fail "xlsxcheck: its build needs the .NET 10 SDK (dotnet)"
+  say "build xlsxcheck with the Open XML SDK $OPENXML_VERSION"
+  src=$(builddir xlsxcheck)
+  cp "$ROOT"/scripts/xlsxcheck/*.cs* "$src/"
+  rm -rf "$DEPS/xlsxcheck"
+  (cd "$src" && DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 NUGET_PACKAGES="$src/packages" \
+    dotnet build -c Release -p:OpenXmlVersion="$OPENXML_VERSION" -o "$DEPS/xlsxcheck") \
+    >"$src.log" 2>&1 || fail "xlsxcheck: build failed, see $src.log"
+  rm -rf "$src"
+  stamp xlsxcheck "$OPENXML_VERSION-$sum"
+}
+
 # Test data of the specs: JSONTestSuite's test_parsing/ in deps/test/JSONTestSuite/.
 testdata() {
   stamped jsontestsuite "$JSONTESTSUITE_COMMIT" && return 0
@@ -351,6 +368,7 @@ golden)
   ;;
 slt) slt ;;
 wine) wine_luajit ;;
+xlsx) xlsxcheck ;;
 test) testdata ;;
 *) fail "unknown step $1" ;;
 esac

@@ -113,3 +113,7 @@ LLVM_MINGW_SHA256_MACOS_ARM64=98d340bbb8d46b09ad6886ffba88bd9d5415e131c316de48e6
 JSONTESTSUITE_COMMIT=1ef36fa01286573e846ac449e8683f8833c5b26a
 JSONTESTSUITE_URL=https://github.com/nst/JSONTestSuite/archive/1ef36fa01286573e846ac449e8683f8833c5b26a.tar.gz
 JSONTESTSUITE_SHA256=32ab2fb37cc26679dbd9164dbb7053bcef10134643d53cb0cef45de7680dcdcc
+
+# Microsoft's Open XML SDK (NuGet), for `make deps-xlsx` only: scripts/xlsxcheck/, the validator
+# `make test-xlsx` runs on the workbooks flatql writes. Building it needs the .NET 10 SDK.
+OPENXML_VERSION=3.5.1

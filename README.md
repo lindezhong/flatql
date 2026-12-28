@@ -177,7 +177,8 @@ source, LuaRocks and busted for each of them, luacheck, StyLua and lua-language-
 Nothing is installed on the system; the bootstrap needs a C compiler, `make`, `git`,
 `curl`, `tar` and `unzip`, on Linux or macOS. `make golden` also needs `perl` and
 `xz` (to build PostgreSQL). `make test-wine` also needs Wine; it builds
-a Windows LuaJIT with llvm-mingw (pinned, into `deps/`).
+a Windows LuaJIT with llvm-mingw (pinned, into `deps/`). `make test-xlsx`, about Excel
+files, also needs the .NET 10 SDK, LibreOffice and openpyxl.
 
 ```sh
 make deps                             # build and download into deps/ (once; offline after)
@@ -196,6 +197,7 @@ make example TOPIC=basics              # run an example topic, statement by stat
 make slt                              # sqllogictest on flatql: passed / failed / skipped (~9 min)
 make slt SLT=deps/slt/test/select1.test   # some of its files
 make test-wine                        # the fs specs on a Windows LuaJIT under Wine (needs wine)
+make test-xlsx                        # workbooks checked by the Open XML SDK, LibreOffice, openpyxl
 make clean-deps                       # remove deps/
 ```
 

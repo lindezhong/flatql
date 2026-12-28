@@ -210,6 +210,7 @@ unless the [Status](#status) table says so.
 | Large files read as a stream (`stream_size`, design 14.7): storage/stream.lua; rows passed on one at a time | 0.14.0 | done |
 | Temporary files (`work_mem`, design 14.8): spill.lua for sorts, groups, `DISTINCT`, compounds and results; partjoin.lua, windowparts.lua and semijoin.lua for joins, windows and `IN (SELECT ...)` | 0.14.0 | done |
 | make slt: as at 0.13.0; 0.14.0 tagged | 0.14.0 | done |
+| Workbooks (`.xlsx`): ZIP and DEFLATE, a sheet's values as a table (codec/xlsx/); databases of sheets, writing, the schema in notes | next | in part: read by the codec only |
 
 ## Overview
 
@@ -1019,6 +1020,15 @@ file text ──codec.parse──► CST (document → records → fields; every
                         a record removed with its comments, a record appended
 ```
 
+A workbook (`.xlsx`) is a ZIP archive of XML parts, read by modules of its own; SQL does not
+reach them yet. `codec/zip.lua` reads the directory and writes the archive again with some
+entries changed, the others' compressed bytes as they were; `codec/deflate.lua` is DEFLATE and
+CRC-32 in arithmetic, as Lua 5.1 has no bitwise operators. `codec/xlsx/book.lua` finds the
+sheets, the shared strings and the styles; `sheet.lua` makes the table of a sheet: its first row
+with a value names the columns, or an Excel table on it says where they are. A date is a number
+whose cell has a date's format (`styles.lua`); a formula's value is the one Excel saved. The
+parts are read as text (`xml.lua`), never as trees.
+
 A table that is only read needs no CST: `databases` loads it with `storage.load_fast`
 (the codec's `decode`, values only: a tenth of the memory, half the time) and marks the
 store `lazy`. The executor's first write to it (`writable`) calls `databases:materialize`:
@@ -1617,6 +1627,12 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   of its own (`deps/wine/`), through `spec/wine/runner.lua` (a small busted: describe, it,
   before_each, after_each, pending; luassert for the assertions). Real Windows machines
   later.
+- Workbooks: `make test-xlsx` asks programs that are not flatql: Microsoft's Open XML SDK
+  whether a file is what Excel's format says (`scripts/xlsxcheck/`, built by `make deps-xlsx`
+  into `deps/xlsxcheck/` with the .NET 10 SDK), LibreOffice what its formulas give, openpyxl
+  what its values, number formats and notes are. These must be installed; without one the
+  recipe says what it skips, and fails. `make test` needs none of them.
+  `make test-xlsx FILE=x.xlsx` shows what they say of one file.
 - SQLite's own results: `make golden` builds the SQLite release pinned in
   `scripts/pins.sh` into `deps/sqlite/` (from its canonical source: the amalgamation
   generated with `--update-limit`, so that `UPDATE` / `DELETE ... LIMIT` parse, compiled
@@ -1830,6 +1846,8 @@ lua/flatql/
   extension.lua, declare.lua, versions.lua, upgrade.lua, backup.lua   extensions (P2)
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)
   codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)
+             deflate, zip (what a workbook is); xlsx/: book (its parts, sheets), sheet
+             (cells as a table), styles (which numbers are dates), xml (parts as text)
   storage/   rows ⇄ CST, the format interface; large files as streams (P1)
   formats/, functions/, aggregates/, collations/, types/, index_types/, cli/modes/,
   table_functions/, fdw/ (foreign-data wrappers' handlers and validators)
@@ -1849,8 +1867,10 @@ bench/                busted benchmarks; helpers.lua (measure); report.lua; outp
 scripts/              pins.sh (every pinned version and checksum); bootstrap.sh (make
                       deps); tools.lua, lint.lua, test.lua, bench.lua, golden.lua,
                       example.lua, slt.lua, md5.lua, test_wine.lua, standard_report.lua,
-                      sqlfeatures.lua, unicode.lua
+                      sqlfeatures.lua, unicode.lua, test_xlsx.lua; xlsxcheck/ (its
+                      validator in C#, and what openpyxl reads)
                       (run by deps' LuaJIT)
 deps/                 git-ignored: lua/{5.1,5.4,jit}, rocks/<rt>, tools/, cache/, bench/,
-                      sqlite/, postgres/, slt/, test/, example/, lua/jit-win/, wine/
+                      sqlite/, postgres/, slt/, test/, example/, lua/jit-win/, wine/,
+                      xlsxcheck/, xlsx-test/
 ```
