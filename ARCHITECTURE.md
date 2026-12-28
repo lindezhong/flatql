@@ -449,7 +449,10 @@ each kind; `parser.dump` prints them as S-expressions, which `spec/golden/parser
   while the table's rows, their count and its writes (`databases:touch` counts them)
   stay: a correlated subquery or a recursive CTE's step joins again without hashing
   again (SQLite builds an automatic index once). `executor.run` drops it when the statement
-  ends or fails (`session.hashed`), for the plan it hangs on is kept. A single key is hashed
+  ends or fails (`session.hashed`), for the plan it hangs on is kept; so too what else a plan
+  holds of a run (`planner.until_end`): the rows of subqueries, views, CTEs and table functions,
+  the set of an `IN`, window functions' values. A statement run inside another (`EXECUTE`, an
+  extension's function) lets go of its own only. A single key is hashed
   by `types.key` itself, several by `types.tuple_key`; a bucket is the row's number until a
   second row has the key, then a list (`spec/join_keys_spec.lua`: each two types of keys).
   The joined rows are not kept: the hashes made, a row of the first table goes through all

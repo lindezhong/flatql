@@ -6198,17 +6198,20 @@ function M.run(session, s, param, cache, into)
   end
   local values = require("flatql.rowvalue")
   local orderings = values.orderings
+  -- (one run in another, by a program or an extension's function, lets go of its own only)
+  local outside = session.hashed
+  session.hashed = nil
   local ok, res = pcall(run_statement, session, s, param, cache, into)
   values.orderings = orderings
-  if session.hashed then -- (the plan is kept, its joins' hashes are not: join.lua)
+  if session.hashed then -- (the plan is kept, its joins' hashes and subqueries' rows are not)
     for st in pairs(session.hashed) do
       st.hash = nil
       if st.release then
         st.release()
       end
     end
-    session.hashed = nil
   end
+  session.hashed = outside
   if ok and (T.east ~= 0 or before ~= 0) then
     show(res)
   end

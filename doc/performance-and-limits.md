@@ -125,6 +125,9 @@ The `#sql3` benchmarks, 10k rows in `:memory:`, on LuaJIT (Lua 5.4):
 - A recursive CTE reads its queue one row at a time; each step runs the recursive
   `SELECT` again (its joins hashed once, above).
 - `RETURNING` costs about the values it returns: the rows are built anyway.
+- What a query makes while it runs (a join's hash, the rows of a subquery, a view, a CTE or
+  `generate_series`, the set of an `IN`) is let go when the statement ends, though its plan is
+  kept for the next run: over 20,000 rows less than 0.1 MB stays (before 0.14.0, 2 to 6.5 MB).
 
 ### Indexes, ALTER TABLE, VACUUM
 

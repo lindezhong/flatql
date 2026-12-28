@@ -1424,6 +1424,16 @@ end
 
 -- Row values ---------------------------------------------------------------------------
 
+-- What a kept plan holds of a run (a subquery's rows, a hash of them) is let go when the statement
+-- ends: executor M.run calls item.release() then. item: one a plan, however often it is noted.
+---@param session table
+---@param item { release: fun() }
+function M.until_end(session, item)
+  local items = session.hashed or {}
+  session.hashed = items
+  items[item] = true
+end
+
 -- A subquery's rows for the statement being run: computed once when they do not depend on
 -- an outer row (vdbe.c OP_Once), else each time. max: the rows needed (nil: all).
 local function rows_of(cx, plan, max)
@@ -1434,10 +1444,16 @@ local function rows_of(cx, plan, max)
   end
   local session = cx.session
   local at, rows
+  local item = {
+    release = function()
+      at, rows = nil, nil
+    end,
+  }
   return function()
     local r = session.runs
     if rows == nil or at ~= r then
       rows, at = plan.run(max), r
+      M.until_end(session, item)
     end
     return rows
   end
@@ -3282,6 +3298,11 @@ function in_select(e, cx)
   local neg = e.negated
   local yes, no = neg and 0 or 1, neg and 1 or 0
   local last_rows, set, has_null, texts, dated, zones, holes
+  local item = {
+    release = function()
+      last_rows, set = nil, nil
+    end,
+  }
   local lv = {}
   return {
     f = function(row)
@@ -3315,6 +3336,7 @@ function in_select(e, cx)
             end
           end
           last_rows = rows
+          M.until_end(cx.session, item)
         end
         -- (nor are the same keys equal then)
         if not (holes or T.equals_none(v) or dated and T.meets_other(v, zones)) then
@@ -7546,9 +7568,20 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     and not s.distinct
   local streamed ---@type (fun(): fun(): table?)?
 
+  local run_rows = {
+    release = function()
+      for _, sb in ipairs(subs) do
+        sb.store.rows = {}
+      end
+      W.vals = nil
+    end,
+  }
   local function source()
     for _, sb in ipairs(subs) do
       sb.store.rows = sb.get()
+    end
+    if #subs > 0 then
+      M.until_end(session, run_rows)
     end
     for _, family in ipairs(subs.families or {}) do
       family.rows() -- (into its store: subtable.lua)
@@ -7797,6 +7830,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     if held then
       local ordered
       W.vals, ordered = window.compute(held, W.fns, order_compare)
+      M.until_end(session, run_rows)
       for _, row in ipairs(ordered) do
         emit_row(out, row)
       end
