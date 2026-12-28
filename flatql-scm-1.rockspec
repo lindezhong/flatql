@@ -357,6 +357,7 @@ build = {
     ["flatql.txn"] = "lua/flatql/txn.lua",
     ["flatql.typedtable"] = "lua/flatql/typedtable.lua",
     ["flatql.typedview"] = "lua/flatql/typedview.lua",
+    ["flatql.typeflag"] = "lua/flatql/typeflag.lua",
     ["flatql.types"] = "lua/flatql/types.lua",
     ["flatql.upgrade"] = "lua/flatql/upgrade.lua",
     ["flatql.unicode"] = "lua/flatql/unicode.lua",

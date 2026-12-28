@@ -191,6 +191,7 @@ local function elements(e, cx)
   end
   return { overload.type_of(e, cx) }, 1
 end
+M.elements = elements
 
 local function compare_all(op, left, right, cx)
   local a, n = elements(left, cx)
@@ -222,6 +223,9 @@ end
 ---@param cx table
 ---@param what string WHERE...
 function M.condition(e, cx, what)
+  if cx.session and cx.session.flagging then
+    require("flatql.typeflag").condition(e, cx, what)
+  end
   M.refuse(e, cx, "argument of " .. what, "type boolean")
 end
 local condition = M.condition

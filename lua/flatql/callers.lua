@@ -225,16 +225,42 @@ local function has_word(text, word)
   return false
 end
 
--- fn(x, tree, planned, steps) for each object whose text has a routine's name, or a word of a
--- list: x of texts, with its unit and schema (the session's name); its parsed text, planned if a
--- call may be of several routines, or always; steps: which of a routine's statements do. only: the
--- kinds to look at; kept: as parsed has it.
-local function each_object(session, name, fn, always, only, kept)
+-- fn(x) for each text of the session's databases (texts), with its unit and schema (the session's
+-- name; sc: its unit's), but for those being dropped.
+local function each_text(session, fn)
   local dbs = session.dbs
   local units = { dbs }
   for _, a in ipairs(dbs.attached) do
     units[#units + 1] = a.dbs ~= dbs and a.dbs.catalog and a.dbs or nil
   end
+  for _, d in ipairs(units) do
+    for _, x in ipairs(texts(d)) do
+      if not (session.dropping or {})[x.row] then
+        x.unit, x.sc, x.schema = d, x.schema, dbs:name_of(d, x.schema)
+        fn(x)
+      end
+    end
+  end
+end
+M.each_text = each_text
+
+---A text of each_text's parsed and planned (alter.lua plan_object), for what planning it says.
+---@param session table
+---@param x table
+---@param before fun(tree: table) called with its tree first
+function M.plan(session, x, before)
+  local ok, list = pcall(require("flatql.parser").parse, x.whole and x.text or "SELECT " .. x.text)
+  if ok then
+    before(list[1])
+    require("flatql.alter").plan_object(session, x, list[1])
+  end
+end
+
+-- fn(x, tree, planned, steps) for each object whose text has a routine's name, or a word of a
+-- list: x of texts, with its unit and schema (the session's name); its parsed text, planned if a
+-- call may be of several routines, or always; steps: which of a routine's statements do. only: the
+-- kinds to look at; kept: as parsed has it.
+local function each_object(session, name, fn, always, only, kept)
   local words, whole = {}, type(name) == "table"
   for i, w in ipairs(whole and name or { name }) do
     words[i] = word_of(w)
@@ -248,17 +274,14 @@ local function each_object(session, name, fn, always, only, kept)
     end
     return text:find('u&"', 1, true) ~= nil -- (a name in escapes)
   end
-  for _, d in ipairs(units) do
-    for _, x in ipairs(texts(d)) do
-      if (not only or only[x.kind]) and not (session.dropping or {})[x.row] and has(x.text) then
-        x.unit, x.sc, x.schema = d, x.schema, dbs:name_of(d, x.schema)
-        local tree, planned, steps = parsed(session, x, x.schema, always, kept)
-        if tree then
-          fn(x, tree, planned, steps)
-        end
+  each_text(session, function(x)
+    if (not only or only[x.kind]) and has(x.text) then
+      local tree, planned, steps = parsed(session, x, x.schema, always, kept)
+      if tree then
+        fn(x, tree, planned, steps)
       end
     end
-  end
+  end)
 end
 
 M.each_object = each_object

@@ -1,6 +1,7 @@
 -- Flagging (the standard's F812): with PRAGMA flagging on, or open's flagging option, what
 -- of a statement is not the standard's SQL gives a warning event, "non-standard SQL: ...";
--- the standard's SQL gives none (doc/sql.md#flagging).
+-- the standard's SQL gives none (doc/sql.md#flagging). So do types the standard does not let
+-- together (its F813): typeflag.lua.
 local flatql = require("flatql")
 
 local function open(opts)
@@ -249,4 +250,271 @@ describe("flagging", function()
       db:close()
     end
   )
+end)
+
+describe("flagging by the catalog (F813)", function()
+  local function typed(opts)
+    local db = assert(flatql.open(":memory:", opts or { flagging = true }))
+    assert(
+      db:exec(
+        "CREATE TABLE t (id integer PRIMARY KEY, name varchar(20), d date, b boolean,"
+          .. " ts timestamp, r double precision, x varbinary(9), iy interval year, ids interval day, u)"
+      )
+    )
+    assert(db:exec("INSERT INTO t (id, name, d, b) VALUES (5, '5', DATE '2026-01-01', TRUE)"))
+    assert(db:exec("CREATE TABLE s (id integer, name varchar(20))"))
+    assert(db:exec("CREATE FUNCTION f (a integer) RETURNS integer RETURN a"))
+    assert(db:exec("CREATE FUNCTION g (a timestamp) RETURNS integer RETURN 1"))
+    db:events()
+    return db
+  end
+
+  it("flags types that do not go together", function()
+    local db = typed()
+    local cases = {
+      -- comparisons
+      { "SELECT id FROM t WHERE name = 5", { "character varying = integer" } },
+      { "SELECT id FROM t WHERE id = '5'", { "integer = character" } },
+      { "SELECT id FROM t WHERE d < '2026-01-01'", { "date < character" } },
+      { "SELECT id FROM t WHERE d = ts", { "date = timestamp" } },
+      { "SELECT id FROM t WHERE b = 1", { "boolean = integer" } },
+      { "SELECT id FROM t WHERE id IS TRUE", { "integer IS boolean" } },
+      {
+        "SELECT id FROM t WHERE id IS DISTINCT FROM name",
+        { "integer IS DISTINCT FROM character varying" },
+      },
+      { "SELECT id FROM t WHERE id IN (1, 'a')", { "integer IN character" } },
+      { "SELECT id FROM t WHERE id IN (SELECT name FROM s)", { "integer IN character varying" } },
+      { "SELECT id FROM t WHERE id > ALL (SELECT name FROM s)", { "integer > character varying" } },
+      { "SELECT id FROM t WHERE id BETWEEN '1' AND 9", { "integer BETWEEN character" } },
+      { "SELECT id FROM t WHERE (id, name) = (1, 2)", { "character varying = integer" } },
+      { "SELECT id FROM t WHERE id LIKE '5%'", { "integer LIKE character" } },
+      { "SELECT nullif(id, name) FROM t", { "integer = character varying" } },
+      { "SELECT CASE id WHEN '5' THEN 1 END FROM t", { "integer = character" } },
+      { "SELECT ARRAY[1] = ARRAY['a'] FROM t", { "integer[] = text[]" } },
+      { "SELECT t.id FROM t JOIN s ON t.id = s.name", { "integer = character varying" } },
+      -- operators
+      { "SELECT name + 1 FROM t", { "character varying + integer" } },
+      { "SELECT -name FROM t", { "- character varying" } },
+      { "SELECT id || name FROM t", { "integer || character varying" } },
+      { "SELECT d + 1, d - d FROM t", { "date + integer", "date - date" } },
+      { "SELECT iy + ids FROM t", { "interval year + interval day" } },
+      -- conditions
+      { "SELECT id FROM t WHERE id", { "WHERE of type integer" } },
+      { "SELECT t.id FROM t JOIN s ON t.id", { "ON of type integer" } },
+      { "SELECT t.id FROM t JOIN s USING (id) WHERE t.id", { "WHERE of type integer" } },
+      { "SELECT id FROM t GROUP BY id HAVING id", { "HAVING of type integer" } },
+      { "SELECT count(*) FILTER (WHERE id) FROM t", { "FILTER of type integer" } },
+      { "SELECT CASE WHEN id THEN 1 END FROM t", { "WHEN of type integer" } },
+      { "SELECT id FROM t WHERE id AND b", { "an operand of AND of type integer" } },
+      { "SELECT id FROM t WHERE NOT id", { "an operand of NOT of type integer" } },
+      { "DELETE FROM s WHERE id", { "WHERE of type integer" } },
+      -- arguments and casts
+      { "SELECT upper(id) FROM t", { "upper() of integer" } },
+      { "SELECT substring(id FROM 1 FOR 1) FROM t", { "substring() of integer" } },
+      { "SELECT position('5' IN id) FROM t", { "position() of integer" } },
+      { "SELECT sum(name) FROM t", { "sum() of character varying" } },
+      { "SELECT f(name) FROM t", { "character varying for a parameter of type integer" } },
+      { "SELECT CAST(b AS integer) FROM t", { "CAST of boolean to integer" } },
+      { "SELECT CAST(r AS interval day) FROM t", { "CAST of double precision to interval day" } },
+      -- one type of several
+      {
+        "SELECT id FROM t UNION SELECT name FROM t",
+        { "UNION of types integer and character varying" },
+      },
+      { "VALUES (1), ('a')", { "VALUES of types integer and character" } },
+      {
+        "SELECT CASE WHEN b THEN id ELSE name END FROM t",
+        { "CASE of types integer and character varying" },
+      },
+      {
+        "SELECT coalesce(id, name) FROM t",
+        { "coalesce() of types integer and character varying" },
+      },
+      -- values stored
+      {
+        "INSERT INTO s VALUES ('7', 8)",
+        {
+          "character for a column of type integer",
+          "integer for a column of type character varying",
+        },
+      },
+      {
+        "INSERT INTO s (name) SELECT id FROM t",
+        { "integer for a column of type character varying" },
+      },
+      {
+        "UPDATE s SET id = name WHERE id = 99",
+        { "character varying for a column of type integer" },
+      },
+      {
+        "MERGE INTO s USING t ON s.id = t.id WHEN MATCHED THEN UPDATE SET name = t.id",
+        { "integer for a column of type character varying" },
+      },
+      -- each time it runs, what several expressions share once
+      { "SELECT id FROM t WHERE name = 5 AND name = 6", { "character varying = integer" } },
+    }
+    for _, c in ipairs(cases) do
+      assert.same(c[2], flags(db, c[1]), c[1])
+    end
+    db:close()
+  end)
+
+  it("gives no warning for types that do, or that are not known", function()
+    local db = typed()
+    for _, sql in ipairs({
+      "SELECT id FROM t WHERE id = r AND id < 1.5 AND name = 'a' AND b = TRUE AND b IS TRUE",
+      "SELECT id FROM t WHERE d = DATE '2026-01-01' AND ts > CURRENT_TIMESTAMP",
+      "SELECT id FROM t WHERE name = CAST(5 AS varchar(9)) AND CAST(name AS integer) = 5",
+      "SELECT d + INTERVAL '1' DAY, ts - INTERVAL '1' HOUR, ids * 2, 2 * ids, ids / 2 FROM t",
+      "SELECT (ts - ts) DAY TO SECOND, iy + iy, -ids, x || X'00', name || 'a' FROM t",
+      "SELECT CAST(d AS timestamp), CAST(ts AS date), CAST(b AS varchar(5)) FROM t",
+      "SELECT f(id), g(d), g(ts) FROM t",
+      "SELECT id FROM t UNION SELECT r FROM t",
+      "SELECT coalesce(id, 1.5), nullif(name, 'a'), abs(ids), octet_length(x) FROM t",
+      "SELECT ARRAY(SELECT id FROM t) = ARRAY[5] FROM t",
+      "SELECT u + 1, u || 'a', upper(u) FROM t WHERE u = 5 AND u = 'a' AND u",
+      "SELECT id FROM t WHERE id = ? AND name = ? AND name IS NULL AND id = NULL",
+      "INSERT INTO s VALUES (1.0, NULL)",
+      "INSERT INTO s (id) SELECT r FROM t",
+    }) do
+      assert.same({}, flags(db, sql), sql)
+    end
+    db:close()
+  end)
+
+  it("flags a definition when it is made, not when it is used", function()
+    local db = typed()
+    local compared = { "character varying = integer" }
+    local stored = { "integer for a column of type character varying" }
+    for _, c in ipairs({
+      { "CREATE VIEW v AS SELECT id FROM t WHERE name = 5", compared },
+      {
+        "CREATE FUNCTION same (a integer) RETURNS boolean RETURN a = '5'",
+        { "integer = character" },
+      },
+      {
+        "CREATE FUNCTION text_of (a integer) RETURNS varchar(9) RETURN a",
+        { "integer for a result of type character varying" },
+      },
+      { "CREATE PROCEDURE p () BEGIN ATOMIC UPDATE s SET name = id; END", stored },
+      { "CREATE TRIGGER r AFTER INSERT ON s FOR EACH ROW UPDATE t SET name = id", stored },
+      { "CREATE TABLE c (a integer DEFAULT 'x')", { "character for a column of type integer" } },
+      { "CREATE TABLE e (a varchar(9), CHECK (a = 5))", compared },
+      { "CREATE TABLE k (a integer, g varchar(9) GENERATED ALWAYS AS (a + 1))", stored },
+      {
+        "ALTER TABLE k ADD COLUMN h varchar(9) DEFAULT 1",
+        { "integer for a column of type character varying" },
+      },
+      -- of what was there nothing is said again
+      { "ALTER TABLE e ADD COLUMN z integer", {} },
+      { "SELECT id FROM v", {} },
+      { "SELECT same(5), text_of(5) FROM t", {} },
+      { "CALL p()", {} },
+      { "INSERT INTO s VALUES (1, 'a')", {} },
+      { "INSERT INTO e (a) VALUES ('a')", {} },
+      { "INSERT INTO k (a) VALUES (1)", {} },
+      { "DROP VIEW v", {} },
+      -- one that does not plan yet is made as without flagging
+      { "CREATE VIEW w AS SELECT a FROM later WHERE a = 'x'", {} },
+      { "CREATE TABLE later (a integer)", {} },
+      { "SELECT a FROM w", {} },
+    }) do
+      local sql = c[1]
+      assert.same(c[2], flags(db, sql), sql)
+    end
+    assert.equal(0, #db:events())
+    db:close()
+  end)
+
+  it("flags a prepared statement when it is planned, and what dynamic SQL runs", function()
+    local db = typed()
+    local st = assert(db:prepare("SELECT id FROM t WHERE name = 5"))
+    st:rows()()
+    assert.same(
+      { { kind = "warning", message = "non-standard SQL: character varying = integer" } },
+      db:events()
+    )
+    db:exec("PREPARE q FROM ?", { "SELECT id FROM t WHERE name = 5" })
+    assert.same({}, db:events())
+    assert.same({ "character varying = integer" }, flags(db, "EXECUTE q"))
+    db:close()
+  end)
+
+  it("says nothing when it is off", function()
+    local db = typed({})
+    assert.same({}, flags(db, "SELECT id FROM t WHERE name = 5"))
+    assert.same({}, flags(db, "CREATE VIEW v AS SELECT id FROM t WHERE name = 5"))
+    db:close()
+  end)
+
+  -- The records of spec/standard/ that run, and what is flagged of their types: PostgreSQL's
+  -- laxer rules, and none of the standard's SQL.
+  it("flags nothing of the standard's tests but what the standard does not have", function()
+    local check, sqltest = require("spec.standardcheck"), require("spec.sqltest")
+    local TYPES = { "integer", "bigint", "numeric", "character", "text", "date", "time" }
+    TYPES[#TYPES + 1], TYPES[#TYPES + 2] = "timestamp", "boolean"
+    local got = {}
+    for _, path in ipairs(check.files()) do
+      local file = assert(io.open(path, "rb"))
+      local records = sqltest.parse(file:read("*a"))
+      file:close()
+      local db, feature
+      for _, r in ipairs(records) do
+        if not db or r.feature and r.feature ~= feature then
+          if db then
+            db:close()
+          end
+          db, feature = assert(flatql.open(":memory:", { flagging = true })), r.feature
+        end
+        pcall(function()
+          for _ in db:rows(r.sql) do
+          end
+        end)
+        for _, ev in ipairs(db:events()) do
+          local label = ev.message:match("^non%-standard SQL: (.*)")
+          for _, t in ipairs(label and r.kind ~= "error" and TYPES or {}) do
+            if label:find("%f[%w]" .. t .. "%f[%W]") then
+              got[feature] = got[feature] or {}
+              got[feature][label] = true
+            end
+          end
+        end
+      end
+      db:close()
+    end
+    local list = {}
+    for id, labels in pairs(got) do
+      for label in pairs(labels) do
+        list[#list + 1] = id .. " " .. label
+      end
+    end
+    table.sort(list)
+    assert.same({
+      "E011-03 character for a column of type numeric",
+      "F051-06 date + integer",
+      "F052 timestamp - timestamp",
+      "F054 date < timestamp",
+      "F054 date = timestamp",
+      "T211 character varying || integer",
+      "T211 character || integer",
+      "T211 integer || character",
+      "T212 character varying || bigint",
+      "T212 character varying || integer",
+      "T212 character || bigint",
+      "T212 character || integer",
+      "T212 integer || character",
+      "T214 character varying || bigint",
+      "T214 character varying || integer",
+      "T214 character || integer",
+      "T214 integer || character",
+      "T215 character varying || bigint",
+      "T215 character varying || integer",
+      "T215 character || bigint",
+      "T215 character || integer",
+      "T215 integer || character",
+      "T216 character || integer",
+      "T218 character || integer",
+    }, list)
+  end)
 end)

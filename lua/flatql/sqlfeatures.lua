@@ -519,8 +519,8 @@ local M = {
   {
     "F813",
     "Extended flagging",
-    "no",
-    "not done yet: flagging (F812) is of the syntax only, not of what the catalog says (types of columns); no records: what a flagger checks is an option outside SQL",
+    "partial",
+    "the types that do not go together are looked at (comparisons, operators, conditions, arguments, casts, values stored), not every Syntax Rule that depends on the catalog; no records: what a flagger checks is an option outside SQL",
   },
   { "F821", "Local table references", "host", "modules" },
   { "F831", "Full cursor update", "yes" },

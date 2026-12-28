@@ -70,6 +70,9 @@ end
 -- A value a SET or MERGE's INSERT gives a column, compiled.
 local function set_value(session, def, cid, e, cx)
   local x = planner.compile(e, cx)
+  if session.flagging then
+    require("flatql.typeflag").store(session, def.columns[cid], overload.type_of(e, cx), e)
+  end
   if distinct.any(session) then
     local conv, f = distinct.assign(session, def.columns[cid], overload.type_of(e, cx)), x.f
     if conv then
@@ -1216,6 +1219,9 @@ local function insert_sources(session, s, param, name, ntargets, ncols, typed)
       for i, e in ipairs(exprs) do
         vals[i] = e.kind == "default" and DEFAULT or planner.value(e, cx)
         if typed and typed[i] and e.kind ~= "default" then
+          if session.flagging then
+            require("flatql.typeflag").store(session, typed[i], overload.type_of(e, cx), e)
+          end
           local conv = distinct.assign(session, typed[i], overload.type_of(e, cx))
           vals[i] = distinct.put(conv, vals[i])
         end
@@ -1234,6 +1240,10 @@ local function insert_sources(session, s, param, name, ntargets, ncols, typed)
   end
   local convs = {}
   for i, m in ipairs(typed and plan.last or {}) do
+    if session.flagging then
+      local t = overload.of_column(session, m)
+      require("flatql.typeflag").store(session, typed[i], t, s.select)
+    end
     convs[i] = distinct.assign(session, typed[i], overload.of_column(session, m))
   end
   return converted(plan.run(), convs)
@@ -1312,7 +1322,7 @@ function instead_of(session, s, param, schema, vdef, fires)
         targets[i] = i
       end
     end
-    local typed = distinct.any(session) and {} or nil
+    local typed = (distinct.any(session) or session.flagging) and {} or nil
     for i, cid in ipairs(typed and targets or {}) do
       typed[i] = distinct.column(session, cdef.columns[cid])
     end
@@ -1454,7 +1464,7 @@ local function insert_statement(session, s, param)
   if s.default_values then
     targets = {}
   end
-  local typed = distinct.any(session) and {} or nil
+  local typed = (distinct.any(session) or session.flagging) and {} or nil
   for i, cid in ipairs(typed and targets or {}) do
     typed[i] = def.columns[cid]
   end
@@ -1675,8 +1685,13 @@ local function picked_plan(session, s, def, st, schema, param)
   }
   local plan = planner.select(session, q, param)
   local convs = {}
-  for i, a in ipairs(distinct.any(session) and s.from and s.set or {}) do
+  local looked = distinct.any(session) or session.flagging
+  for i, a in ipairs(looked and s.from and s.set or {}) do
     local col = def.columns[def.by_name[a.column:lower()]]
+    if session.flagging then
+      local t = overload.of_column(session, plan.last[i + 1])
+      require("flatql.typeflag").store(session, col, t, a.expr)
+    end
     convs[i + 1] = distinct.assign(session, col, overload.of_column(session, plan.last[i + 1]))
   end
   for _, o in ipairs(not s.from and s.order_by or {}) do
@@ -6036,7 +6051,13 @@ local function run_statement(session, s, param, cache, into)
   end
   assertion.reset(session)
   ordering.enter(session)
+  local defines = session.flagging
+    and (k == "create_schema" or require("flatql.routine").SCHEMA_STATEMENTS[k])
+  local defined = defines and require("flatql.typeflag").defined(session)
   local ok, res = pcall(dispatch, session, s, param, cache, autocommit)
+  if ok and defined then
+    pcall(require("flatql.typeflag").definitions, session, defined)
+  end
   if ok and put_back and k == "prepare" then
     put_back(res)
   end

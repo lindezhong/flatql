@@ -4947,8 +4947,8 @@ DEALLOCATE DESCRIPTOR o;
 ### Flagging
 
 With `PRAGMA flagging = on` (for the session), or `flatql.open(path, { flagging = true })`,
-a statement that uses what is not the standard's SQL (the standard's F812) gives a warning
-event for each such thing, once, before it runs: `{ kind = "warning", message =
+a statement that uses what is not the standard's SQL (the standard's F812, and F813 in part) gives
+a warning event for each such thing, once, before it runs: `{ kind = "warning", message =
 "non-standard SQL: LIMIT" }` (to `on_event`, else `db:events()`). The statement runs as
 it would without. What is flagged:
 
@@ -4979,6 +4979,35 @@ it would without. What is flagged:
   parameter. What is in the text is flagged when it runs.
 - **XML**: `xml '...'`, `XMLPARSE` without `PRESERVE` or `STRIP WHITESPACE`, a text as what
   `XMLSERIALIZE` takes, `PASSING` without `BY REF` or `BY VALUE`.
+
+- **Types** that the standard does not let together, by what the columns are declared (F813; the
+  standard's word is "Catalog Lookup"). flatql converts the values, as SQLite does; PostgreSQL
+  refuses most of these:
+
+```sql
+CREATE TABLE t (id integer, name varchar(20), d date);
+SELECT id FROM t WHERE name = 5;       -- non-standard SQL: character varying = integer
+SELECT id FROM t WHERE d = '2026-01-01';   -- date = character: write DATE '2026-01-01'
+SELECT id || name, d + 1 FROM t;       -- integer || character varying; date + integer
+SELECT upper(id) FROM t WHERE id;      -- upper() of integer; WHERE of type integer
+INSERT INTO t (id) VALUES ('7');       -- character for a column of type integer
+```
+
+  | What | The standard's rule |
+  |---|---|
+  | comparisons, `IN`, `BETWEEN`, `IS DISTINCT FROM`, `= ANY`, `LIKE`, `nullif`, `CASE x WHEN` | numbers with numbers, texts with texts, a `DATE` with a `DATE` and not a `TIMESTAMP`, ... |
+  | `+`, `-`, `*`, `/`, `\|\|` | numbers; a datetime and an interval; texts, binary strings or arrays |
+  | `WHERE`, `ON`, `HAVING`, `WHEN`, `FILTER`, `AND`, `OR`, `NOT` | a boolean |
+  | arguments of the standard's functions and of routines | of the parameter's kind of type |
+  | `CAST` | those of its table (9075-2 6.13): no boolean to a number, no date to one |
+  | `UNION`, `VALUES`, `CASE`, `coalesce`, `ARRAY[...]` | one kind of type for all |
+  | `INSERT`, `UPDATE`, `MERGE`, `DEFAULT`, generated columns, what a routine returns | that of the column |
+
+  They are found when the statement is planned: a prepared query's first run. A view, a routine, a
+  trigger or a table is looked at when it is made, not when it is used; nothing is said of one that
+  names a table there is not yet. Nothing is said either of a parameter, `NULL`, a column without a
+  type, JSON, XML, rows and user-defined types. Other rules that depend on the catalog are not
+  looked at.
 
 Not flagged: type names (SQLite's `TEXT`, a column without a type), and what fails anyway. A
 keyword used as a name is not its keyword.

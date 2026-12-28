@@ -546,6 +546,9 @@ function M.plan(cx, where, using)
     for _, e in ipairs(list) do
       add(e, (sc.left or sc.right or has_right) and j or nil)
     end
+    if sc.on and cx.session and cx.session.flagging then
+      require("flatql.typeflag").condition(sc.on, cx, "ON")
+    end
   end
   cx.in_on = nil
 

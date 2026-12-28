@@ -90,13 +90,34 @@ function M.statement(session, s)
   for _, label in ipairs(s.nonstandard or {}) do
     warn(session, label)
   end
-  local out = {}
-  calls(session, s, out, {})
+  local out, seen = {}, {}
+  calls(session, s, out, seen)
+  M.write(session, seen)
   for _, label in ipairs(out) do
     warn(session, label)
   end
 end
 
 M.warn = warn
+
+---Nodes (a set) that are of a statement as it was written: typeflag.lua looks at them. Kept while
+---the statement is: a prepared one's plan is made once, maybe after others ran.
+---@param session table
+---@param set table
+function M.write(session, set)
+  local nodes = session.flag_nodes or setmetatable({}, { __mode = "k" })
+  session.flag_nodes = nodes
+  for node in pairs(set) do
+    nodes[node] = true
+  end
+end
+
+---Whether a node is of a statement as it was written, not of a view's query or the planner's.
+---@param session table
+---@param node table?
+---@return boolean
+function M.written(session, node)
+  return node ~= nil and session.flag_nodes ~= nil and session.flag_nodes[node] == true
+end
 
 return M

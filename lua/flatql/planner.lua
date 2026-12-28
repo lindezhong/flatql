@@ -3951,6 +3951,9 @@ function compile(e, cx)
   if distinct.any(cx.session) then
     distinct.check(e, cx)
   end
+  if cx.session and cx.session.flagging then
+    require("flatql.typeflag").check(e, cx)
+  end
   if cx.session and cx.session.typing then
     paramtype.note(e, cx)
   end
@@ -4320,7 +4323,7 @@ function M.transform_expr(session, def, e)
     return NULL
   end)
   local x = compile(e, cx)
-  return x, distinct.any(session) and overload.type_of(e, cx) or nil
+  return x, (distinct.any(session) or session.flagging) and overload.type_of(e, cx) or nil
 end
 
 -- The columns a parsed expression names (unqualified or of any table: an expression of a
@@ -7800,6 +7803,9 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   local where, joined, describe_join
   if joins then
     joined, describe_join = joins.plan(cx, swhere, using --[[@as table[][] ]])
+    if session.flagging then
+      require("flatql.typeflag").condition(swhere, cx, "WHERE")
+    end
   else
     cx.semis = swhere and not s.grouping_sets and not s.cursor and M.semi_terms(swhere) or nil
     where = swhere and compile(swhere, cx)
@@ -8637,6 +8643,10 @@ local function values_core(session, s, param, outer)
           }, 2)
         end
       end
+      for i, e in ipairs(session.flagging and r > 1 and not selects[1] and list or {}) do
+        local a, b = overload.type_of(s.values[1][i], cx), overload.type_of(e, cx)
+        require("flatql.typeflag").matched(session, "VALUES", { a or b, b }, 2, e)
+      end
       rows[r][1] = first_of_row(rows[r][1], cx)
     end
   end
@@ -8934,6 +8944,14 @@ local function compound(session, s, param, outer, rec)
         types[k] = overload.of_column(session, cm)
       end
       distinct.matched((ops[2] or "values"):upper(), types, #cores)
+    end
+    if session.flagging then
+      local types = {}
+      for k, cm in ipairs(m.parts) do
+        types[k] = overload.of_column(session, cm)
+      end
+      local what = (ops[2] or "values"):upper()
+      require("flatql.typeflag").matched(session, what, types, #cores, s)
     end
     m.aff, m.mixed = compound_affinity(cores, i, #cores)
     meta[i] = m

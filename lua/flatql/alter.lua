@@ -222,7 +222,7 @@ end
 -- query's, a RETURNING's.
 local plan_step
 function plan_step(session, st)
-  local typed = distinct.any(session) or session.typing ~= nil
+  local typed = distinct.any(session) or session.typing ~= nil or session.flagging
   if st.kind == "select" or st.kind == "insert" and st.select then
     st = require("flatql.delta").described(session, st, function(change)
       plan_step(session, change)
@@ -320,6 +320,9 @@ function plan_step(session, st)
     local col = tdef.columns[cid]
     if session.typing and col then
       paramtype.stored(session, node, col.type, planner.home_of(session, tdef))
+    end
+    if session.flagging and col then
+      require("flatql.typeflag").store(session, col, t, node)
     end
     if typed and col then
       pcall(distinct.assign, session, distinct.column(session, col), t, node)
@@ -566,6 +569,9 @@ local function note_results(session, x, s, k, plan, cursors)
   local st = list[k]
   local final = st == s.body[#s.body]
   local function pass(p, m)
+    if session.flagging and m and (st.kind == "fetch" or not DYNAMIC[st.kind]) then
+      require("flatql.typeflag").result(session, p.type, x.db, overload.of_column(session, m), s)
+    end
     pcall(distinct.pass, session, p, x.db, m, st)
   end
   if st.kind == "declare_cursor" then
@@ -625,7 +631,8 @@ local function plan_routine(session, x, s, done)
     return NULL
   end)
   local failure
-  local typed, cursors = distinct.any(session) and not session.renaming, {}
+  local typed, cursors = distinct.any(session) or session.flagging, {}
+  typed = typed and not session.renaming
   for _, p in ipairs(typed and s.params or {}) do
     if p.default then
       local cx = planner.context(session, nil, null_param)
@@ -693,6 +700,10 @@ local function plan_tree(session, x, def, tree, names)
       local _, t = planner.transform_expr(session, def, tree)
       distinct.assign(session, def.columns[x.row[3] + 1], t, tree)
     end
+    if session.flagging and x.row and not session.renaming then
+      local _, t = planner.transform_expr(session, def, tree)
+      require("flatql.typeflag").store(session, def.columns[x.row[3] + 1], t, tree)
+    end
   else
     planner.index_expr(session, def, tree, x.kind --[[@as "expr"|"where"]])
   end
@@ -754,11 +765,14 @@ function M.plan_object(session, x, tree)
       end
       local cx = planner.context(session, nil, null_param)
       planner.compile(e, cx)
-      if distinct.any(session) then
+      if distinct.any(session) or session.flagging then
         local col = { name = "", type = row[3] } -- a domain's
         if x.drop.kind == "alter_table" then
           local of = assert(x.d.catalog:def(x.sc, row[2]))
           col = of.columns[of.by_name[lower(row[4])]]
+        end
+        if session.flagging then
+          require("flatql.typeflag").store(session, col, overload.type_of(e, cx), e)
         end
         distinct.assign(session, col, overload.type_of(e, cx), e)
       end
