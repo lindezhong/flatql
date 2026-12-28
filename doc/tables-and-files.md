@@ -74,7 +74,7 @@ flatql reads a subset of YAML that covers tables:
 
 | Supported | Refused, with a message |
 |---|---|
-| block mappings (`- key: value`), one-line flow mappings (`- {k: v}`) | anchors `&`, aliases `*`, merges `<<` |
+| block mappings (`- key: value`), one-line flow mappings (`- {k: v, l: [a, b]}`) | anchors `&`, aliases `*`, merges `<<` |
 | plain, `'single'` and `"double"` quoted scalars on one line | tags (`!!str`) |
 | `\|` block scalars (`\|-`, `\|+`, an indentation digit) | several documents (`---` twice) |
 | nested block mappings and sequences, one-line flow collections (`[a, b]`): JSON values | complex keys (`? `), `>` folded scalars |

@@ -384,10 +384,6 @@ local function scan(text, ctx, want_cst, one_line)
       local e, v = squoted(k, col)
       return { text = sub(s, col, e), kind = "single", data = v }, e + 1
     elseif c == "[" or c == "{" then
-      if flow_context then
-        local e = flow(k, col)
-        return { text = sub(s, col, e), kind = "flow", data = sub(s, col, e) }, e + 1
-      end
       local tree, after = flow_tree(k, col)
       return { text = sub(s, col, after - 1), kind = "flow", data = tree }, after
     end

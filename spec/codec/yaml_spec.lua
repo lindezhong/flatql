@@ -258,4 +258,44 @@ describe("yaml codec", function()
     )
     helpers.rmdir(dir)
   end)
+
+  it("reads and keeps collections in a record of one line in braces", function()
+    local flatql = require("flatql")
+    local dir = helpers.tmpdir()
+    local path = dir .. "/t.yaml"
+    local function run(text, ...)
+      local f = assert(io.open(path, "wb"))
+      f:write(text)
+      f:close()
+      local db = assert(flatql.open(dir))
+      local out = {}
+      for _, sql in ipairs({ ... }) do
+        local ok, err = pcall(function()
+          for row in db:rows(sql) do
+            out[#out + 1] = tostring(row[1]) .. " " .. tostring(row[2])
+          end
+        end)
+        out[#out + 1] = not ok and tostring(err):gsub("^.*/", "") or nil
+      end
+      db:close()
+      f = assert(io.open(path, "rb"))
+      local now = f:read("*a")
+      f:close()
+      return table.concat(out, "\n"), now
+    end
+    local text = "- {a: 1, b: [1, x], c: {k: [y, {m: 'q, r'}]}}  # note\n- {a: 2, b: []}\n"
+    local got, now = run(
+      text,
+      "SELECT b, c FROM t",
+      "UPDATE t SET a = 5 WHERE a = 1",
+      "UPDATE t SET b = '[7]' WHERE a = 2",
+      "SELECT a, b FROM t"
+    )
+    assert.equal('[1, "x"] {"k": ["y", {"m": "q, r"}]}\n[] NULL\n5 [1, "x"]\n2 [7]', got)
+    assert.equal((text:gsub("a: 1", "a: 5"):gsub("%[%]", "[7]")), now)
+    -- An error says where, as in a record of more lines.
+    got = run("- {a: 1, b: [1, .nan]}\n", "SELECT a, b FROM t")
+    assert.equal("t.yaml:1:17: nan is not a JSON number (CORRUPT)", got)
+    helpers.rmdir(dir)
+  end)
 end)

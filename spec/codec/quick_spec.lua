@@ -39,8 +39,7 @@ local CTX = {
     return kind .. ":" .. lit
   end,
   nested = function(raw, kind, tree)
-    -- (a flow record's has no tree)
-    return kind .. ":" .. raw .. (type(tree) == "table" and jsonvalue.encode(tree, true) or "")
+    return kind .. ":" .. raw .. "=" .. jsonvalue.encode(tree, true)
   end,
 }
 
