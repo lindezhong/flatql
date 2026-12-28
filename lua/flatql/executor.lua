@@ -4844,6 +4844,7 @@ local PRAGMAS = {
   backup_keep = { schema = true },
   busy_timeout = { cols = { "timeout" } },
   cache_size = { schema = true },
+  stream_size = { schema = true },
   collation_list = { cols = { "seq", "name" } },
   compile_options = {},
   database_list = {}, -- flatql's columns (meta.lua)
@@ -5166,6 +5167,13 @@ local function run_pragma(session, s)
       d:shrink()
     end
     return { names = { "cache_size" }, rows = { { d.cache_kib or 0 } } }
+  elseif name == "stream_size" then
+    -- The bytes from which a table's file is read as a stream (design 14.7), as cache_size.
+    local d = dbs:unit_of(s.schema and dbs:need_database(s.schema) or "main")
+    if s.value ~= nil then
+      d:set_stream_size(s.value)
+    end
+    return { names = { "stream_size" }, rows = { { d.stream_size } } }
   elseif name == "busy_timeout" then
     if s.value ~= nil then
       local n = tonumber(s.value)
@@ -5970,6 +5978,7 @@ local function run_statement(session, s, param, cache, into)
   session.body_cursors = nil
   local runs = session.runs -- a number, unless a statement failed in a run of its own
   session.runs = (type(runs) == "number" and runs or 0) + 1
+  session.statement = (session.statement or 0) + 1 -- (what a routine or a trigger runs is of it)
   local k = s.kind
   local control = CONTROL[k]
   if control then

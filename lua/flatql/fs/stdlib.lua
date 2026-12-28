@@ -60,6 +60,15 @@ function M.read(path)
   return s
 end
 
+---A file open for reading, to be read in parts (storage/stream.lua).
+function M.open(path)
+  local f, err, code = retry(io.open, path, "rb")
+  if not f then
+    return nil, err, kind(code)
+  end
+  return f
+end
+
 ---Write a file whole (created or truncated).
 function M.write(path, data)
   local f, err, code = retry(io.open, path, "wb")

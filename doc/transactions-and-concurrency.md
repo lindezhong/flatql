@@ -193,6 +193,12 @@ Under `repeatable_read` a transaction that read `prices.csv` to compute what it 
 `orders.json` fails when `prices.csv` changed. `read_uncommitted` is `read_committed`: a
 transaction's changes are never on disk before it commits.
 
+A [large file](performance-and-limits.md#large-files-stream_size) is not held in memory: flatql
+keeps it open instead until the transaction ends, so every statement reads the same one, also after
+another process's commit has put a new file in its place. A program that writes into the file itself
+(some editors, `>>` in a shell) changes what is being read: the statement then fails with
+`BUSY_SNAPSHOT`.
+
 ### `serializable`
 
 A `serializable` transaction locks instead of checking: it waits, rather than failing at
@@ -248,7 +254,7 @@ cannot lock: it takes a journal younger than 30 seconds for a commit in progress
 | code | when | what to do |
 |---|---|---|
 | `BUSY` | the lock is taken (a commit, a `serializable` reader or writer), a commit is in progress, or a file is held open by another program (Windows) | wait and try again, or set `busy_timeout` |
-| `BUSY_SNAPSHOT` | a file the transaction read or writes changed since | run the transaction again (`retry`) |
+| `BUSY_SNAPSHOT` | a file the transaction read or writes changed since; a large file was changed in place while a statement read it | run the transaction again (`retry`) |
 | `READONLY` | a write on a read-only handle | open without `readonly` |
 | `READONLY_RECOVERY` | a read-only handle found a crashed commit | open once without `readonly` |
 | `CORRUPT` | a tmp cut short by a power loss; a file that does not parse | check the files named |

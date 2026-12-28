@@ -269,9 +269,47 @@ attached one) has its own.
   or wrote (its snapshot, its changes), a new table not written yet, `temp` or
   `:memory:`'s tables, or the metadata. So a transaction that reads more than the cache
   holds keeps it all until it ends; the cache is brought back under its size then.
+- A table [read as a stream](#large-files-stream_size) is not kept and weighs nothing.
 - **What it costs**: a table read again costs its open (above). Ten 1k-row json tables
   counted in turn take 2 ms with every table held and 95 ms with a `cache_size` of three
   of them (`make bench TAGS=cache`; Lua 5.4: 3 ms and 150 ms).
+
+## Large files: `stream_size`
+
+A query of a table whose file has 8 MB or more reads the file as a stream: record by record,
+keeping what the query needs of each (its groups, its sorted or returned rows) and not the table.
+`stream_size` is that size in bytes (`flatql.open(path, { stream_size = 1048576 })`, or `PRAGMA
+[db.]stream_size = 1048576` for the session); 0 streams no file. Results, types, messages and the
+order of the rows are those of the table held in memory.
+
+Three tables of a million rows (`l` and `o` of 3 columns, `c` of 2: 44, 118 and 96 MB of csv, json
+and yaml), on LuaJIT: the most memory the process had, and the time, the first and the second time
+the query runs on a handle.
+
+| | streamed | `stream_size = 0` |
+|---|---|---|
+| csv: the three joined, a `sum` for each of 1000 groups | 143 MB, 9.5 s / 6.7 s | 1075 MB, 9.7 s / 0.9 s |
+| json | 130 MB, 20 s / 12 s | 1395 MB, 16 s / 1.6 s |
+| yaml | 132 MB, 13 s / 7.7 s | 1119 MB, 9.0 s / 1.0 s |
+| csv, json, yaml: `count(*)` of one table | 43, 23, 24 MB; 2.1, 6.6, 4.3 s / 0.9, 3.1, 2.1 s | |
+
+- **The first time** a handle reads the file it is read twice: once to find the types of an
+  undeclared table's columns and to check every value and key, as opening a small table does. While
+  the file stays as it is that is not done again.
+- **Each query reads the file again.** For many queries of one large table on a machine that has
+  the memory (the multiples above), set `stream_size` to 0, or let an index answer.
+- **An index** (a `PRIMARY KEY`, `UNIQUE`, `CREATE INDEX`) that answers the `WHERE`, the `ORDER BY`
+  or a `min`/`max` has the table read into memory, where it stays, as a small one: the next lookups
+  take microseconds. So does a join that looks up few rows in it (the table joined first has under a
+  hundredth of its rows); a join of many makes a hash of the columns it uses instead (`EXPLAIN
+  QUERY PLAN` calls it an `AUTOMATIC INDEX`, as SQLite does its own).
+- **Also read into memory**: a table that is written, one that a statement reads for each row of
+  another (a correlated subquery), a [cursor](sql.md#cursors)'s, one with generated columns, a
+  `WITHOUT OVERLAPS` key or a system-time period; and a file that has something else than one
+  record after another: a json file without line breaks between its records, members after `rows` in
+  an object with `$schema`, a csv file with quotes in its header, a format of an extension.
+- Files are not streamed on Windows, where an open file could not be replaced by a commit, nor with
+  the `stdlib` backend, which cannot tell that a file changed.
 
 ## Limits
 
@@ -280,7 +318,7 @@ attached one) has its own.
 | integers | exact up to ±(2⁵³−1) on every Lua (Lua 5.1 and LuaJIT have only doubles); arithmetic beyond gives a decimal, which an INTEGER column does not take |
 | decimals | exact; a `DECIMAL(p, s)` has p up to 1000 digits, a `DECIMAL` up to 131072 before the point and 16383 after it (PostgreSQL's limits). One of up to 15 digits costs about as much as a REAL, a longer one twice to four times, a division more |
 | text | UTF-8; convert other encodings (GBK, Latin-1) first |
-| memory | the tables a handle has used, about 4 to 16 times their files' size read only (csv on Lua 5.1 the most), 40 to 155 times once written to, unless [`cache_size`](#memory-and-cache_size) bounds it; LuaJIT's GC64 builds (the default since 2.1 on x86-64) have no 2 GB limit |
+| memory | the tables a handle has used, about 4 to 16 times their files' size read only (csv on Lua 5.1 the most), 40 to 155 times once written to, unless [`cache_size`](#memory-and-cache_size) bounds it; not those of large files that are only [read as a stream](#large-files-stream_size); LuaJIT's GC64 builds (the default since 2.1 on x86-64) have no 2 GB limit |
 | durability | with the `ffi` backend a commit survives a power loss (fsync); with `lfs` and `stdlib` a process crash only |
 | concurrency | optimistic: a commit fails with `BUSY_SNAPSHOT` if a file it read changed ([Transactions](transactions-and-concurrency.md)) |
 | attached databases | 10 per handle |

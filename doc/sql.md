@@ -5281,18 +5281,19 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   they would, with the `CREATE` text in `sql`).
 - **PRAGMA** has SQLite's that list a schema or check it, and those of its settings that
   mean something for files ([Metadata](metadata.md#pragmas)): `table_info`, `table_xinfo`,
-  `table_list` and `database_list` (the last two giving flatql's own columns),
-  `index_list`, `index_info`, `index_xinfo`, `integrity_check`, `quick_check`,
-  `foreign_key_list`, `foreign_key_check` ([Foreign keys](#foreign-keys)),
-  `function_list`, `collation_list`, `pragma_list`, `compile_options`, `user_version`,
-  `application_id`, `recursive_triggers`, `busy_timeout`, `cache_size` (KiB,
+  `table_list` and `database_list` (the last two giving flatql's own columns), `index_list`,
+  `index_info`, `index_xinfo`, `integrity_check`, `quick_check`, `foreign_key_list`,
+  `foreign_key_check` ([Foreign keys](#foreign-keys)), `function_list`, `collation_list`,
+  `pragma_list`, `compile_options`, `user_version`, `application_id`, `recursive_triggers`,
+  `busy_timeout`, `cache_size` (KiB,
   [Performance](performance-and-limits.md#memory-and-cache_size)), `foreign_keys`,
-  `defer_foreign_keys`, `optimize`, and flatql's `isolation_level` ([Transactions and
-  concurrency](transactions-and-concurrency.md#choosing-the-level)), `backup_keep`
-  ([Extensions](extensions.md#backups)) and `flagging` ([Flagging](#flagging)). Any other
-  `PRAGMA` fails with `UNSUPPORTED`, where SQLite ignores one it does not know; those of
-  SQLite's pages, journal and b-trees (`page_size`, `journal_mode`, `synchronous`, ...)
-  have nothing to set.
+  `defer_foreign_keys`, `optimize`, and flatql's `isolation_level`
+  ([Transactions and concurrency](transactions-and-concurrency.md#choosing-the-level)),
+  `backup_keep` ([Extensions](extensions.md#backups)), `stream_size` (bytes,
+  [Performance](performance-and-limits.md#large-files-stream_size)) and `flagging`
+  ([Flagging](#flagging)). Any other `PRAGMA` fails with `UNSUPPORTED`, where SQLite ignores
+  one it does not know; those of SQLite's pages, journal and b-trees (`page_size`,
+  `journal_mode`, `synchronous`, ...) have nothing to set.
   - `index_list` shows the index flatql keeps for an `INTEGER PRIMARY KEY`
     (`flatql_autoindex_t_1`, origin `pk`), which SQLite has none of (its rowid is the
     key); the automatic ones are `flatql_autoindex_*`, not `sqlite_autoindex_*`.

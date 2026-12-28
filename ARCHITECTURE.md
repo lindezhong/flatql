@@ -1022,6 +1022,30 @@ transaction read stays, so a REPEATABLE READ snapshot never changes): first thei
 goes (`doc`, `recof`, `orig` dropped, the store `lazy` again, so `materialize` parses the
 source at the next write), then the stores themselves (read again at the next lookup).
 
+A file of `stream_size` bytes or more (design 14.7; an open option, a `PRAGMA`, per unit; 8 MB) is
+not loaded for a query that only scans it (`storage/stream.lua`):
+
+- `databases` `streamed` gives it a store without rows. Its metatable loads the table whole
+  (`whole`) when anything asks for `rows`, `idx` or the CST, so code that knows nothing of streams
+  works on it as on any store. Who does know asks `planner.scanned(session, scope)` for an iterator
+  (a SELECT of one table, `join.lua`'s first table) and `join.held` for a table that is looked up:
+  an array for each column used, for the statement. `colref` notes the columns used
+  (`scope.columns`); only those are converted.
+- A file is cut into blocks where a record ends (`FORMS`, by format) and each block is given to the
+  format's `decode` as a small file of its own. A cut at a wrong place leaves a text or a bracket
+  open, which `decode` refuses.
+- The first time, `Stream:survey` reads it from end to end: types of an undeclared table, every
+  value, the `UNIQUE` keys, the number of rows (join orders are so the same as in memory). Anything
+  wrong or unusual there and the table is loaded, which raises what there is to raise, with its
+  place. So a stream never has to stop half way for what the file says.
+- `stream.shape` has the table's indexes, compiled and not filled: `access_of` and `join.lua`
+  `indexes` ask them whether an index would answer; then the table is loaded. A scope's second scan
+  in one statement loads it too.
+- The file is open to the transaction's end (`Dbs.files`): a commit puts another in its place and
+  leaves it as it is. Each block read is followed by a `stat`: the same inode with another size or
+  time is a change in place, `BUSY_SNAPSHOT`. When a DDL changes the definition, the new store goes
+  on with the open file.
+
 - `serialize(parse(text)) == text` for every valid input: what SQL did not change keeps
   its bytes (layout, comments, key order, number spelling, quoting, BOM, line endings).
 - A value set to what it was is not touched; a key missing in a record stays missing.
@@ -1201,6 +1225,7 @@ written at each statement (`databases:statement()`).
 - A journal found on open: ffi / lfs take the lock to tell a live writer from a crashed
   one; stdlib trusts the journal's age (30 s). Readers wait rather than read a unit
   mid-commit (up to `busy_timeout`, the delays of SQLite's `sqliteDefaultBusyCallback`).
+- A streamed table (Storage and CST) is a snapshot by its open file, not by its text.
 - Cached tables are revalidated per transaction: stat (size, mtime, inode) with ffi /
   lfs, the raw text otherwise.
 
@@ -1302,6 +1327,7 @@ fs/init.lua picks the first that works (or opts.fs):
 | Interface | |
 |---|---|
 | `read`, `write`, `remove`, `rename`, `replace` | `replace` is atomic or `nil, "unsupported"` |
+| `open` | a file to read in parts (`seek`, `read`, `close`); a backend without it streams nothing (Windows) |
 | `exists`, `stat`, `listdir`, `mkdir`, `rmdir` | `stat`: `size`, `mtime`, `mtime_nsec`, `inode` (text) |
 | `lock`, `unlock`, `downgrade`, `sync`, `sleep`, `abspath` | `downgrade`: EXCLUSIVE back to a level held before |
 | `capabilities()` | what the upper layers look at, never the backend's name |
@@ -1719,7 +1745,7 @@ lua/flatql/
   extension.lua, declare.lua, versions.lua, upgrade.lua, backup.lua   extensions (P2)
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)
   codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)
-  storage/   rows ⇄ CST, the format interface                     (P1)
+  storage/   rows ⇄ CST, the format interface; large files as streams (P1)
   formats/, functions/, aggregates/, collations/, types/, index_types/, cli/modes/,
   table_functions/, fdw/ (foreign-data wrappers' handlers and validators)
              built-in objects, found as extensions' are           (P1+)

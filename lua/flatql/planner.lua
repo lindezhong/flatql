@@ -399,6 +399,9 @@ local function colref(scope, cid, cx, env)
   if cx and cx.used then
     cx.used[scope.index] = true
   end
+  if scope.columns then
+    scope.columns[cid] = true -- (what M.scanned reads)
+  end
   local at = scope.offset + cid
   local f
   if env then
@@ -6727,6 +6730,32 @@ function M.ptf_def(cx, f, d, outer, materialized)
   return require("flatql.ptf").def(cx, f, d, outer, p)
 end
 
+---The rows of a table of FROM one at a time from its file, when it is streamed (storage/stream.lua)
+---and this query can take them so: with the columns it uses, those colref noted in sc.columns. Nil
+---for another table, and the second time in a statement (a correlated subquery, a routine called
+---for each row): then its rows are asked for, which loads it.
+---@param session table
+---@param sc table a scope
+---@return (fun(): table?)?
+function M.scanned(session, sc)
+  local stream = sc.columns and sc.store.stream
+  if not stream then
+    return nil
+  end
+  -- (in a routine's or a trigger's statement, whose run is a table, by the stream: its scopes
+  -- are new ones each time)
+  local run = session.runs
+  local by = type(run) == "number" and sc or stream
+  if by ~= sc then
+    run = session.statement
+  end
+  if by.read_in == run then
+    return nil
+  end
+  by.read_in = run
+  return stream:rows(sc.columns)
+end
+
 local function select_once(session, s, param, outer, whole, oaggs, at)
   local rlm = session.realm
   local cx = M.context(session, nil, param)
@@ -7028,6 +7057,9 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       lateral = lateral,
       origin = origin,
     }
+    if store and store.stream and not (f.given or s.cursor or session.renaming) then
+      scopes[k].columns = {} -- the columns used, by number (M.scanned)
+    end
     ncols = ncols + #def.columns
   end
   local scope = scopes[1]
@@ -7317,10 +7349,21 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   local limits = limits_of(s, M.context(session, nil, param), whole)
   local ties = whole and s.with_ties or false
   local lookup, by_index, minmax, access
+  local function access_of(opts)
+    local st = scope.store
+    if scope.columns and st.stream then
+      -- A streamed table: loaded when an index would answer, so that the next queries find it.
+      local shape = { def = st.def, idx = st.stream.shape, rows = {} }
+      if not M.access_plan(swhere, cx, shape, opts) then
+        return nil
+      end
+    end
+    return M.access_plan(swhere, cx, st, opts)
+  end
   if scope and not joined and #subs == 0 then
     -- WITH TIES compares the rows after the last with it: it keeps its sort keys.
     local sortable = not is_agg and #W.fns == 0 and not s.distinct and not ties
-    lookup, by_index, access = M.access_plan(swhere, cx, scope.store, {
+    lookup, by_index, access = access_of({
       order = sortable and order_by or nil,
       indexed_by = scope.indexed_by,
       not_indexed = scope.not_indexed,
@@ -7343,7 +7386,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       and not slot.order
     then
       local arg = slot.args[1]
-      local first, _, first_access = M.access_plan(swhere, cx, scope.store, {
+      local first, _, first_access = access_of({
         order = { { x = arg, ast = slot.ast, coll = arg.coll, desc = slot.d.name == "max" } },
         indexed_by = scope.indexed_by,
         not_indexed = scope.not_indexed,
@@ -7515,7 +7558,10 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     elseif joined then
       return nil -- (each_row runs it)
     end
-    return minmax and minmax() or lookup and lookup() or scope.store.rows
+    return minmax and minmax()
+      or lookup and lookup()
+      or M.scanned(session, scope)
+      or scope.store.rows
   end
 
   -- take(row) for each row of FROM: a list's, an iterator's (an index's order, a subquery's
@@ -7606,9 +7652,9 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       -- the groups of a set after those of the set before; each group knows its set's terms
       -- (member), for the GROUP BY terms' values and grouping().
       local all = {}
-      if rows == nil and s.grouping_sets and #s.grouping_sets > 1 then
-        local list = {} -- (joined once, read for each set)
-        joined(function(row)
+      if type(rows) ~= "table" and s.grouping_sets and #s.grouping_sets > 1 then
+        local list = {} -- (joined or read from the file once, read here for each set)
+        each_row(rows, function(row)
           list[#list + 1] = row
         end)
         rows = list

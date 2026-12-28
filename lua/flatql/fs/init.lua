@@ -62,6 +62,7 @@ end
 
 local OPS = {
   "read",
+  "open",
   "write",
   "remove",
   "rename",

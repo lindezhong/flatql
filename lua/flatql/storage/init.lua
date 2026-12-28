@@ -188,11 +188,11 @@ local KIND = {
   json = "JSON",
 }
 
--- The narrowest type of a column of typed values (JSON, YAML): one kind, INTEGER with REAL
--- is REAL, any other mix is ANY.
-local function infer_typed(values)
+-- The narrowest type of a column, its values seen one at a time: add(v), and result(). Of typed
+-- values (JSON, YAML): one kind, INTEGER with REAL is REAL, any other mix is ANY.
+local function infer_typed()
   local kind
-  for _, v in ipairs(values) do
+  return function(v)
     if v ~= NULL then
       local k = KIND[T.typeof(v)] or "ANY"
       if kind == nil or kind == k then
@@ -203,44 +203,57 @@ local function infer_typed(values)
         kind = "ANY"
       end
     end
+  end, function()
+    return kind or "ANY"
   end
-  return kind or "ANY"
 end
 
--- The narrowest type of a column of texts (CSV): numbers and booleans only when their text
--- comes back as it was ("007", "1.50", "+5" stay TEXT).
-local function infer_text(values)
-  local ints, reals, bools, others = 0, 0, 0, 0
-  for _, v in ipairs(values) do
-    if v ~= NULL then
+-- Of texts (CSV): numbers and booleans only when their text comes back as it was ("007", "1.50",
+-- "+5" stay TEXT).
+local function infer_text()
+  local ints, reals, bools, others = false, false, false, false
+  return function(v)
+    if v ~= NULL and not others then
       local n = tonumber(v)
       if v:find("^%-?%d+$") and n and math.abs(n) <= MAXINT and T.format_integer(n) == v then
-        ints = ints + 1
+        ints = true
       elseif n and v:find("^%-?%d") and v:find("[.eE]") and T.format_real(n) == v then
-        reals = reals + 1
+        reals = true
       elseif v == "true" or v == "false" then
-        bools = bools + 1
+        bools = true
       else
-        others = others + 1
+        others = true
       end
     end
-  end
-  if others > 0 or (bools > 0 and ints + reals > 0) then
+  end, function()
+    if others or bools and (ints or reals) then
+      return "TEXT"
+    elseif bools then
+      return "BOOLEAN"
+    elseif reals then
+      return "REAL"
+    elseif ints then
+      return "INTEGER"
+    end
     return "TEXT"
-  elseif bools > 0 then
-    return "BOOLEAN"
-  elseif reals > 0 then
-    return "REAL"
-  elseif ints > 0 then
-    return "INTEGER"
   end
-  return "TEXT"
+end
+
+---What infers the type of a column of a format's values: add(value), result().
+---@param fmt table
+---@param opts table as M.load's
+---@return fun(v: any) add, fun(): string result
+function M.inferrer(fmt, opts)
+  if (opts.infer or fmt.infer) == "text" then
+    return infer_text()
+  end
+  return infer_typed()
 end
 
 -- Loading ---------------------------------------------------------------------------
 
 ---A table definition inferred from data: its columns, typed, without constraints.
-local function inferred_def(name, columns, types)
+function M.inferred_def(name, columns, types)
   local cols, by_name = {}, {}
   for i, c in ipairs(columns) do
     cols[i] = { name = c, type = nil, affinity = types[i], notnull = false, pk = 0 }
@@ -249,9 +262,9 @@ local function inferred_def(name, columns, types)
   return { name = name, columns = cols, by_name = by_name, indexes = {}, inferred = true }
 end
 
--- The declared columns must cover the data's keys, exactly (design 7.6, 7.9); without a
+---The declared columns must cover the data's keys, exactly (design 7.6, 7.9); without a
 -- declaration no two keys may differ only in case.
-local function check_columns(columns, def, file)
+function M.check_columns(columns, def, file)
   if def then
     for _, key in ipairs(columns) do
       if not def.by_name[lower(key)] then
@@ -298,44 +311,27 @@ end
 -- The types whose values a file has as JSON (encoding).
 local STRUCTURED = { ARRAY = true, MULTISET = true, ROW = true, OBJECT = true }
 
--- The definition (declared, or inferred from the raw values) and the rows by column
--- number, converted to the columns' types; where(r) reports an error at record r. schema: the
--- file's members but its rows (a tree), when it has any.
-local function convert_rows(columns, raws, fmt, opts, where, schema)
-  local def = opts.def
-  local function infer(c)
-    local values = {}
-    for r, row in ipairs(raws) do
-      values[r] = row[c] == nil and NULL or row[c]
-    end
-    return (opts.infer or fmt.infer) == "text" and infer_text(values) or infer_typed(values)
-  end
-  if not def and schema and opts.describe then
-    -- What the file's $schema says (tableschema.lua); the columns it leaves out from the values.
-    def = opts.describe(schema)
-    for _, c in ipairs(def and columns or {}) do
-      if not def.by_name[lower(c)] then
-        def.columns[#def.columns + 1] = { name = c, notnull = false, pk = 0, infer = true }
-        def.by_name[lower(c)] = #def.columns
-      end
-    end
-    for _, col in ipairs(def and def.columns or {}) do
-      col.affinity = col.infer and infer(col.name) or col.affinity
+---What converts a record's values ({ [key] = value }) to a row of a table, its columns by number,
+---in their types: a function of the record and its number.
+---@param def table
+---@param fmt table
+---@param opts table as M.load's
+---@param where fun(r: integer): fun(fmt: string, ...) reports an error at record r
+---@param cids integer[]? only these columns (nil: every one)
+---@return fun(raw: table, r: integer): table
+function M.converter(def, fmt, opts, where, cids)
+  local columns, texts = def.columns, (opts.infer or fmt.infer) == "text"
+  if not cids then
+    cids = {}
+    for cid = 1, #columns do
+      cids[cid] = cid
     end
   end
-  check_columns(columns, def, opts.file)
-  if not def then
-    local types = {}
-    for i, c in ipairs(columns) do
-      types[i] = infer(c)
-    end
-    def = inferred_def(opts.name, columns, types)
-    def.text = (opts.infer or fmt.infer) == "text"
-  end
-  local rows = {}
-  for r, raw in ipairs(raws) do
+  return function(raw, r)
     local row = {}
-    for cid, col in ipairs(def.columns) do
+    for n = 1, #cids do
+      local cid = cids[n]
+      local col = columns[cid]
       local v = raw[col.name]
       if v == nil then
         v = NULL -- a missing key (design 7.6): the DEFAULT, which may be false
@@ -359,7 +355,7 @@ local function convert_rows(columns, raws, fmt, opts, where, schema)
         if aff == "BLOB" and type(v) == "string" then
           c = base64.decode(v)
           c = c and T.blob(c)
-        elseif aff == "JSON" and type(v) == "string" and (opts.infer or fmt.infer) ~= "text" then
+        elseif aff == "JSON" and type(v) == "string" and not texts then
           c = T.json(jsonvalue.quote(v)) -- (a JSON string; CSV has JSON's text)
         elseif aff == "DECIMAL" or aff == "DECFLOAT" then
           c = T.store(v, col, true)
@@ -371,7 +367,7 @@ local function convert_rows(columns, raws, fmt, opts, where, schema)
           c = x
         elseif STRUCTURED[aff] then
           -- a JSON array, a row's object; in CSV its text
-          if type(v) == "string" and (opts.infer or fmt.infer) == "text" then
+          if type(v) == "string" and texts then
             v = T.coerce(v, "JSON") or v
           end
           c = T.is_json(v) and T.store(v, col, true) or nil
@@ -406,7 +402,48 @@ local function convert_rows(columns, raws, fmt, opts, where, schema)
     if def.sysperiod and def.sysperiod.mark then
       sysversion.read_mark(def, row, raw[sysversion.MARK] ~= nil, where(r))
     end
-    rows[r] = row
+    return row
+  end
+end
+
+-- The definition (declared, or inferred from the raw values) and the rows by column
+-- number, converted to the columns' types; where(r) reports an error at record r. schema: the
+-- file's members but its rows (a tree), when it has any.
+local function convert_rows(columns, raws, fmt, opts, where, schema)
+  local def = opts.def
+  local function infer(c)
+    local add, result = M.inferrer(fmt, opts)
+    for _, row in ipairs(raws) do
+      local v = row[c]
+      add(v == nil and NULL or v)
+    end
+    return result()
+  end
+  if not def and schema and opts.describe then
+    -- What the file's $schema says (tableschema.lua); the columns it leaves out from the values.
+    def = opts.describe(schema)
+    for _, c in ipairs(def and columns or {}) do
+      if not def.by_name[lower(c)] then
+        def.columns[#def.columns + 1] = { name = c, notnull = false, pk = 0, infer = true }
+        def.by_name[lower(c)] = #def.columns
+      end
+    end
+    for _, col in ipairs(def and def.columns or {}) do
+      col.affinity = col.infer and infer(col.name) or col.affinity
+    end
+  end
+  M.check_columns(columns, def, opts.file)
+  if not def then
+    local types = {}
+    for i, c in ipairs(columns) do
+      types[i] = infer(c)
+    end
+    def = M.inferred_def(opts.name, columns, types)
+    def.text = (opts.infer or fmt.infer) == "text"
+  end
+  local rows, one = {}, M.converter(def, fmt, opts, where)
+  for r, raw in ipairs(raws) do
+    rows[r] = one(raw, r)
   end
   return def, rows
 end
@@ -424,21 +461,29 @@ local function convert(columns, raws, fmt, opts, where, schema)
   return T.in_utc(convert_rows, columns, raws, fmt, opts, where, schema)
 end
 
--- A table of a format without a CST (rewrite, readonly): its values, by decode. An error
--- names the file (decode does not say where).
-local function load_values(text, fmt, opts)
-  local file = opts.file
-  local ok, t = pcall(fmt.decode, text, {
-    file = file,
+---The context of a format's decode: its options, and what makes SQL values.
+---@param fmt table
+---@param opts table as M.load's
+---@return table
+function M.decoding(fmt, opts)
+  return {
+    file = opts.file,
     options = M.options(fmt, opts.options, true),
     number = number,
     nested = function(raw, _, tree)
-      if tree then
+      if tree then -- YAML: a tree; its text as JSON
         return T.json(jsonvalue.encode(tree, true), tree)
       end
       return T.json(raw)
     end,
-  })
+  }
+end
+
+-- A table of a format without a CST (rewrite, readonly): its values, by decode. An error
+-- names the file (decode does not say where).
+local function load_values(text, fmt, opts)
+  local file = opts.file
+  local ok, t = pcall(fmt.decode, text, M.decoding(fmt, opts))
   if not ok then
     if type(t) == "table" then
       error(t, 0)
@@ -526,17 +571,7 @@ function M.load_fast(text, fmt, opts)
     local function fail()
       error(FAST, 0)
     end
-    local t = fmt.decode(text, {
-      file = opts.file,
-      options = M.options(fmt, opts.options, true),
-      number = number,
-      nested = function(raw, _, tree)
-        if tree then -- YAML: a tree; its text as JSON
-          return T.json(jsonvalue.encode(tree, true), tree)
-        end
-        return T.json(raw)
-      end,
-    })
+    local t = fmt.decode(text, M.decoding(fmt, opts))
     local def, rows = convert(t.columns, t.rows, fmt, opts, function()
       return fail
     end, t.schema)
@@ -924,7 +959,7 @@ end
 ---@param file string?
 ---@return table store
 function M.altered(store, def, map, value, op, file)
-  local new = {}
+  local new, _ = {}, store.rows -- (a streamed table's are loaded now)
   for k, v in pairs(store) do
     new[k] = v
   end

@@ -238,11 +238,66 @@ local function partitions_of(sc, rows, off)
   return of, some
 end
 
+-- A streamed table is loaded for an index of its when the table joined first has fewer rows than
+-- this part of its own.
+local FEW = 100
+
+local index_rows
+
+local function all_true_pre(pre, row)
+  for i = 1, #pre do
+    if not truth(pre[i].f(row)) then
+      return false
+    end
+  end
+  return true
+end
+
+---The indexes of a table of FROM: a streamed one's are those it would have if it were loaded.
+---@param sc table
+---@return table[]
+function M.indexes(sc)
+  local stream = sc.columns and sc.store.stream
+  return stream and stream.shape or sc.store.idx
+end
+
+-- How many rows a table of FROM has.
+local function count(sc)
+  local stream = sc.columns and sc.store.stream
+  return stream and stream.count or #sc.store.rows
+end
+
+-- The rows of a streamed table that is looked up, while the query runs: the columns it uses, an
+-- array of each (a table a row takes many times the memory). at(i) is row i, in one table that
+-- the next call writes over.
+local function held(rows, pre, used)
+  local cids, cols, n = {}, {}, 0
+  for cid in pairs(used) do
+    cids[#cids + 1], cols[#cols + 1] = cid, {}
+  end
+  for r in rows do
+    if all_true_pre(pre, r) then
+      n = n + 1
+      for i = 1, #cids do
+        cols[i][n] = r[cids[i]]
+      end
+    end
+  end
+  local row = {}
+  return n,
+    function(ri)
+      for i = 1, #cids do
+        row[cids[i]] = cols[i][ri]
+      end
+      return row
+    end
+end
+
 -- The rows of table j that a term `column = constant` finds by a UNIQUE index, or nil
 -- (planner.lookup's rule; none NOT INDEXED, only that one INDEXED BY).
-local function index_rows(sc, terms, only_index)
+function index_rows(sc, terms, only_index)
   local store = sc.store
-  if #store.idx == 0 or sc.not_indexed then
+  if #M.indexes(sc) == 0 or sc.not_indexed then
     return nil
   end
   for _, t in ipairs(terms) do
@@ -254,7 +309,7 @@ local function index_rows(sc, terms, only_index)
       if l.cid and r.const then
         local coll = collation(l, r)
         local keyfn = coll and lower(coll.name) ~= "binary" and coll.key or nil
-        for _, ix in ipairs(store.idx) do
+        for _, ix in ipairs(M.indexes(sc)) do
           if
             ix.map
             and ix.eq
@@ -266,6 +321,9 @@ local function index_rows(sc, terms, only_index)
           then
             if only_index then
               return ix -- which index (EXPLAIN QUERY PLAN)
+            elseif sc.columns and store.stream then
+              local _ = store.idx -- an index answers: loaded, and its own indexes asked
+              return index_rows(sc, terms)
             end
             local _, v = apply(compare_affinity(l.aff, r.aff), NULL, r.value)
             if T.equals_none(v) then
@@ -280,15 +338,6 @@ local function index_rows(sc, terms, only_index)
     end
   end
   return nil
-end
-
-local function all_true_pre(pre, row)
-  for i = 1, #pre do
-    if not truth(pre[i].f(row)) then
-      return false
-    end
-  end
-  return true
 end
 
 local function all_true(terms, row)
@@ -361,7 +410,7 @@ local function join_order(scopes, terms, outer)
   end
   local size = {}
   for t = 1, n do
-    size[t] = #scopes[t].store.rows
+    size[t] = count(scopes[t])
   end
   local joined = {}
   -- A table-valued function reading other tables comes after them (its rows are made for
@@ -584,10 +633,18 @@ function M.plan(cx, where, using)
       end
     end
 
-    -- The rows of table j that its own terms (those of step p) allow.
+    -- The rows of table j that its own terms (those of step p) allow: a list; or of a streamed
+    -- table an iterator of all of its rows, and true.
     local function table_rows(p, j)
-      local st, store = steps[p], scopes[j].store
-      local rows = index_rows(scopes[j], st.pre) or store.rows
+      local st, sc = steps[p], scopes[j]
+      local rows = index_rows(sc, st.pre)
+      if not rows and not sc.partition then
+        rows = planner.scanned(session, sc)
+        if rows then
+          return rows, true
+        end
+      end
+      rows = rows or sc.store.rows
       if #st.pre == 0 then
         return rows
       end
@@ -601,7 +658,8 @@ function M.plan(cx, where, using)
     end
 
     -- A UNIQUE index that gives the matches of the single key, when there is one.
-    local function key_index(st, sc)
+    local key_index
+    function key_index(st, sc)
       if sc.right or sc.partition or sc.not_indexed or #st.keys ~= 1 or #st.pre > 0 then
         return nil
       end
@@ -613,7 +671,7 @@ function M.plan(cx, where, using)
       -- A UNIQUE index on the column alone first, then any whose first term it is (a hash
       -- one: alone).
       local found
-      for _, ix in ipairs(sc.store.idx) do
+      for _, ix in ipairs(M.indexes(sc)) do
         if
           not ix.where
           and (not sc.indexed_by or ix == sc.indexed_by)
@@ -623,9 +681,22 @@ function M.plan(cx, where, using)
           and (#ix.cols == 1 or ix.ordered)
         then
           if ix.map and #ix.cols == 1 then
-            return ix
+            found = ix
+            break
           end
           found = found or ix
+        end
+      end
+      local first = scopes[order[1]]
+      if found and sc.columns and sc.store.stream then
+        -- Of a streamed table: to find a few of its rows it is loaded, for the next queries too;
+        -- for many, a hash of the columns used takes less than its rows. (EXPLAIN QUERY PLAN has
+        -- no rows of a subquery to count.)
+        if (first.schema or not session.eqp) and count(first) * FEW > count(sc) then
+          return nil
+        elseif not session.eqp then
+          local _ = sc.store.idx
+          return key_index(st, sc)
         end
       end
       return found
@@ -659,7 +730,7 @@ function M.plan(cx, where, using)
     -- a copy, its own, and says whether it has enough.
     return function(put)
       local scratch, stopped = {}, false
-      local first_rows = table_rows(1, order[1])
+      local first_rows, first_streamed = table_rows(1, order[1])
       local feed = function() -- the last step's: WHERE's terms after a RIGHT or FULL JOIN
         if #final == 0 or all_true(final, scratch) then
           local row = {}
@@ -745,10 +816,10 @@ function M.plan(cx, where, using)
           return false
         end
         -- Then the rows are compared one by one: the positions of those that match.
-        local function compared(l, rs)
+        local function compared(l, n_rows, at)
           local found = {}
-          for ri, r in ipairs(rs) do
-            local same = true
+          for ri = 1, n_rows do
+            local r, same = at(ri), true
             for _, k in ipairs(keys) do
               local a, b = k.l(l), k.r(r)
               if T.equals_none(a) or T.equals_none(b) then
@@ -771,29 +842,39 @@ function M.plan(cx, where, using)
         local lateral = sc.lateral
         local ix = not lateral and key_index(st, sc)
         local rrows, buckets
+        local nrows = 0 -- how many of the table, and one of them:
+        local function row_at(ri) ---@type fun(ri: integer): table
+          return rrows[ri]
+        end
         if lateral then
           rrows = {}
         elseif not ix then
-          rrows = table_rows(p, j)
+          local streamed
+          rrows, streamed = table_rows(p, j)
+          if streamed then
+            nrows, row_at = held(rrows --[[@as function]], st.pre, sc.columns)
+          else
+            nrows = #rrows
+          end
           -- The hash of the table's rows, kept while the statement runs (executor M.run
           -- drops it at the end: session.hashed) and nothing writes the table, when it
           -- depends on nothing else (no filter of its own, each key a column): a recursive
           -- CTE's step, a correlated subquery, run the join again for each row.
           local store, hc = sc.store, st.hash
-          local cacheable = nkeys > 0 and st.bare_keys and #st.pre == 0
+          local cacheable = nkeys > 0 and st.bare_keys and #st.pre == 0 and not streamed
           if
             cacheable
             and hc
             and hc.run == session.runs
             and hc.rows == rrows
-            and hc.n == #rrows
+            and hc.n == nrows
             and hc.writes == store.writes
           then
             buckets, kinds = hc.buckets, hc.kinds
           elseif nkeys > 0 then
             buckets, kinds = {}, { {}, {}, zones = {} }
-            for ri, r in ipairs(rrows) do
-              local k = key_of(r, "r")
+            for ri = 1, nrows do
+              local k = key_of(row_at(ri), "r")
               if k then
                 see(kinds)
                 -- (a row's number; a list of them from the second on)
@@ -811,7 +892,7 @@ function M.plan(cx, where, using)
               st.hash = {
                 run = session.runs,
                 rows = rrows,
-                n = #rrows,
+                n = nrows,
                 writes = store.writes,
                 buckets = buckets,
                 kinds = kinds,
@@ -835,7 +916,7 @@ function M.plan(cx, where, using)
         end
         local all = {}
         if not ix and not buckets and not lateral then
-          for ri = 1, #rrows do
+          for ri = 1, nrows do
             all[ri] = ri
           end
         end
@@ -865,8 +946,12 @@ function M.plan(cx, where, using)
             if T.equals_none(v) then
               found = false -- nothing equals NULL
             elseif index.misses(ix, 1, v) then
-              for _, ri in ipairs(compared(scratch, sc.store.rows)) do
-                found = try(sc.store.rows[ri]) or found
+              local list = sc.store.rows
+              local function at(ri)
+                return list[ri]
+              end
+              for _, ri in ipairs(compared(scratch, #list, at)) do
+                found = try(list[ri]) or found
                 if stopped then
                   return
                 end
@@ -905,7 +990,7 @@ function M.plan(cx, where, using)
             local cands
             if buckets then
               local k = key_of(scratch, "l")
-              cands = k and (mixed(kinds) and compared(scratch, rrows) or buckets[k])
+              cands = k and (mixed(kinds) and compared(scratch, nrows, row_at) or buckets[k])
             else
               cands = all
             end
@@ -913,7 +998,7 @@ function M.plan(cx, where, using)
             cands = one and ONE or cands or {}
             for i = 1, #cands do
               local ri = one or cands[i]
-              if try(rrows[ri]) then
+              if try(row_at(ri)) then
                 found = true
                 if met and rof then
                   met[rof[ri]] = true
@@ -957,9 +1042,10 @@ function M.plan(cx, where, using)
           if matched then
             local loff = lsc and lsc.offset or 0
             for g, some in ipairs(lparts or { {} }) do
-              for ri, r in ipairs(rrows) do
+              for ri = 1, nrows do
                 local m = matched[ri]
                 if not m or lof and not m[g] then
+                  local r = row_at(ri)
                   -- The tables before are NULL (those after are filled in later), but a
                   -- partition's columns.
                   for i = 1, width do
@@ -983,13 +1069,30 @@ function M.plan(cx, where, using)
         end
       end
       local off, ncol = scopes[order[1]].offset, #scopes[order[1]].def.columns
-      for li, r in ipairs(first_rows) do
-        for i = 1, ncol do
-          scratch[off + i] = r[i]
+      if first_streamed then
+        local pre = steps[1].pre
+        for r in first_rows do
+          if all_true_pre(pre, r) then
+            for i = 1, ncol do
+              scratch[off + i] = r[i]
+            end
+            feed(0) -- (no partition: not streamed)
+            if stopped then
+              return
+            end
+          end
         end
-        feed(li)
-        if stopped then
-          return
+      else
+        for li, r in
+          ipairs(first_rows --[[@as table[] ]])
+        do
+          for i = 1, ncol do
+            scratch[off + i] = r[i]
+          end
+          feed(li)
+          if stopped then
+            return
+          end
         end
       end
       finish()

@@ -137,7 +137,7 @@ end
 ---@param path string
 ---@param opts table? { fs, mkdir, listdir, readonly, format, meta, busy_timeout,
 ---  isolation_level, three_phase, clock, extension_path, on_event, extension_upgrade,
----  cache_size, foreign_keys, flagging }
+---  cache_size, stream_size, foreign_keys, flagging }
 ---  (doc/lua-api.md)
 ---@return flatql.Database|nil db, flatql.Error? err
 function M.open(path, opts)
@@ -172,6 +172,7 @@ function M.open(path, opts)
         busy_timeout = opts.busy_timeout,
         three_phase = opts.three_phase,
         cache_size = opts.cache_size,
+        stream_size = opts.stream_size,
       })
     end
     if type(path) ~= "string" or path == "" then
@@ -187,6 +188,7 @@ function M.open(path, opts)
       three_phase = opts.three_phase,
       extension_upgrade = opts.extension_upgrade,
       cache_size = opts.cache_size,
+      stream_size = opts.stream_size,
     })
   end)
   if not ok then

@@ -339,6 +339,7 @@ build = {
     ["flatql.subtable"] = "lua/flatql/subtable.lua",
     ["flatql.storage"] = "lua/flatql/storage/init.lua",
     ["flatql.storage.base64"] = "lua/flatql/storage/base64.lua",
+    ["flatql.storage.stream"] = "lua/flatql/storage/stream.lua",
     ["flatql.sysversion"] = "lua/flatql/sysversion.lua",
     ["flatql.syswrite"] = "lua/flatql/syswrite.lua",
     ["flatql.table_functions.generate_series"] = "lua/flatql/table_functions/generate_series.lua",

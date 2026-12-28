@@ -64,6 +64,7 @@ local function base(self)
     by_attached = {},
     sys = {},
     reads = {},
+    files = {}, -- what closes each file open for a stream (at the transaction's end)
   }, Dbs)
 end
 
@@ -99,6 +100,7 @@ function M.new(realm, opts)
   self.attach_opts = opts or {}
   self.busy_timeout = tonumber(self.attach_opts.busy_timeout) or 0
   self:set_cache_size(self.attach_opts.cache_size or 0)
+  self:set_stream_size(self.attach_opts.stream_size)
   return self
 end
 
@@ -1058,13 +1060,14 @@ end
 ---@param path string
 ---@param opts { fs: table, readonly: boolean?, format: string?, meta: string?,
 ---  busy_timeout: number?, isolation_level: string?, three_phase: boolean?,
----  extension_upgrade: string?, cache_size: number? }
+---  extension_upgrade: string?, cache_size: number?, stream_size: number? }
 function M.open(realm, path, opts)
   local fs = opts.fs
   local self = base({ realm = realm })
   self.fs, self.readonly = fs, opts.readonly == true
   self.busy_timeout = tonumber(opts.busy_timeout) or 0
   self:set_cache_size(opts.cache_size or 0)
+  self:set_stream_size(opts.stream_size)
   self.three_phase = opts.three_phase == true
   self.extension_upgrade = opts.extension_upgrade -- "manual": no automatic upgrade
   -- The open option's level, over the unit's (.flatql/settings.json; Dbs:default_isolation).
@@ -1397,7 +1400,142 @@ local function describe(self, sc, f, tree, opts)
   })
 end
 
-local function load(self, sc, name, def)
+-- What a streamed table's store has only once its table is loaded whole.
+local WHOLE = {
+  rows = true,
+  idx = true,
+  doc = true,
+  recof = true,
+  orig = true,
+  lazy = true,
+  around = true,
+  history = true,
+  ord = true,
+}
+
+local STREAMED = {}
+
+-- Load a streamed table whole, into its store: what asks for its rows, but the queries that take
+-- them from the stream (planner M.scanned, join.lua), works on it as on any other.
+local function whole(st)
+  local stream, handle, self = st.stream, st.handle, st.owner
+  setmetatable(st, nil)
+  st.stream, st.handle = nil, nil
+  local ok, err = pcall(function()
+    local text = stream:text()
+    local new = storage.load_fast(text, st.fmt, st.load_opts)
+    local def = st.def -- (an inferred one is the same: who planned with it keeps it)
+    for k, v in pairs(new) do
+      st[k] = v
+    end
+    st.source, st.def, st.idx = text, def, stream.shape
+    index.fill(st)
+  end)
+  if not ok then
+    for k in pairs(WHOLE) do
+      st[k] = nil
+    end
+    st.source, st.stream, st.handle = nil, stream, handle
+    setmetatable(st, STREAMED)
+    error(err, 0)
+  end
+  self.gen = (self.gen or 0) + 1
+end
+
+function STREAMED.__index(st, key)
+  if WHOLE[key] then
+    whole(st)
+    return st[key]
+  elseif key == "source" then
+    return st.stream:text() -- (what a REPEATABLE READ transaction expects at its commit)
+  end
+  return nil
+end
+
+-- A file open for a stream: get() gives it (closed at the transaction's end, opened again by the
+-- next), stamp what it was at first, current() what it is now, while the path still names it: a
+-- commit puts another in its place, and leaves this one as it is.
+local function open_file(self, path, st)
+  local fs, file = self.fs, nil
+  local now = stamp(fs, path)
+  return {
+    stamp = now,
+    current = function()
+      local s = fs.stat(path)
+      return s and s.inode == st.inode and stamp(fs, path) or now
+    end,
+    get = function()
+      if not file then
+        local f, err = fs.open(path)
+        if not f then
+          E.raise("IOERR", "%s", tostring(err))
+        end
+        file = f
+        self.files[#self.files + 1] = function()
+          file:close()
+          file = nil
+        end
+        if stamp(fs, path) ~= now then
+          E.raise("BUSY_SNAPSHOT", "%s was changed since it was read", path)
+        end
+      end
+      return file
+    end,
+  }
+end
+
+-- A large file as a stream (storage/stream.lua): a store without rows; nil when it is loaded
+-- whole. old: the store it had with another definition, whose open file it goes on with.
+local function streamed(self, f, fmt, load_opts, old)
+  local handle = old and old.handle
+  if not handle then
+    local limit, fs = self.stream_size, self.fs
+    if limit == 0 or not fs.open or fs.windows or not fs.capabilities().stat then
+      return nil
+    end
+    local st = fs.stat(f.path)
+    if not st or st.size < limit or st.inode == nil then
+      return nil
+    end
+    handle = open_file(self, f.path, st)
+  end
+  local stream = require("flatql.storage.stream")
+  local s = stream.can(fmt)
+    and stream.open({
+      file = handle.get,
+      stamp = handle.current,
+      fmt = fmt,
+      opts = load_opts,
+      indexes = function(def)
+        -- (its indexes made before are kept, as with_indexes does: a function one calls may be
+        -- dropped already, the index next)
+        local was = old and old.stream.shape
+        return (
+          index.build(self.realm, def, was, function(text, what)
+            return require("flatql.planner").index_expr(compiling(self), def, text, what).f
+          end)
+        )
+      end,
+    })
+  if not s then
+    return nil
+  end
+  local store = {
+    def = s.def,
+    file = f.path,
+    ext = f.ext,
+    fmt = fmt,
+    stamp = handle.stamp,
+    load_opts = load_opts,
+    owner = self,
+    stream = s,
+    handle = handle,
+  }
+  return setmetatable(store, STREAMED)
+end
+
+-- old: a streamed table's store with another definition (lookup).
+local function load(self, sc, name, def, old)
   for _, col in ipairs(def and def.columns or {}) do
     if col.xtype and col.xtype.missing then
       E.raise(
@@ -1428,10 +1566,6 @@ local function load(self, sc, name, def)
     return planner.default_value(compiling(self), d, cid)
   end
   if f then
-    local text, err = self.fs.read(f.path)
-    if not text then
-      E.raise("IOERR", "%s", tostring(err))
-    end
     local options = {}
     if def and def.format_options then
       options = def.format_options
@@ -1456,9 +1590,23 @@ local function load(self, sc, name, def)
         return describe(self, sc, f, tree, load_opts)
       end
     end
+    local fmt = assert(self.realm:format(f.ext))
+    local large = streamed(self, f, fmt, load_opts, old)
+    if large then
+      return large
+    end
+    local text, err
+    if old then
+      text = old.stream:text()
+    else
+      text, err = self.fs.read(f.path)
+    end
+    if not text then
+      E.raise("IOERR", "%s", tostring(err))
+    end
     -- Values only, until a write needs the CST (Dbs:materialize).
-    local st = storage.load_fast(text, assert(self.realm:format(f.ext)), load_opts)
-    st.source, st.ext, st.stamp = text, f.ext, stamp(self.fs, f.path)
+    local st = storage.load_fast(text, fmt, load_opts)
+    st.source, st.ext, st.stamp = text, f.ext, old and old.stamp or stamp(self.fs, f.path)
     st.load_opts = load_opts
     st.owner = self
     return with_indexes(self, st, st.def)
@@ -1522,6 +1670,9 @@ M.CACHE_MULTIPLIERS = { values = VALUES, cst = CST }
 
 -- A store's estimated bytes.
 local function cache_bytes(st)
+  if st.stream then
+    return 0 -- (its rows are not kept)
+  end
   local n = st.source and #st.source or 0
   if n == 0 then
     return 0
@@ -1550,10 +1701,32 @@ function Dbs:set_cache_size(kib)
   self.cache_tick = self.cache_tick or 0
 end
 
+-- The size of a file from which it is read as a stream: 8 MB.
+M.STREAM_SIZE = 8 * 1024 * 1024
+
+---Set the size in bytes from which a table's file is read as a stream (design 14.7): 0 never, nil
+---the default. Raises on what is no such number. What this transaction read stays as it is.
+---@param bytes any
+function Dbs:set_stream_size(bytes)
+  local n = bytes == nil and M.STREAM_SIZE or tonumber(bytes)
+  if not n or not (n >= 0 and n < math.huge) then
+    E.raise("ERROR", "stream_size takes a number of bytes, 0 or more (0: no file is streamed)")
+  end
+  ---@cast n number
+  self.stream_size = math.floor(n)
+  for key, st in pairs(self.stores) do
+    if st.stream and not self.reads[st] then
+      self.stores[key] = nil
+      self.gen = (self.gen or 0) + 1
+    end
+  end
+end
+
 -- Whether the cache may let a store go: read from a file, not written and not read by this
 -- transaction (its snapshot), not a new or altered one.
 local function evictable(self, st)
   return st.file ~= nil
+    and not st.stream
     and st.source ~= nil
     and not st.new
     and not st.altered
@@ -1646,7 +1819,11 @@ local function lookup(self, sc, name)
     self.stores[key], st = nil, nil
     self.gen = (self.gen or 0) + 1
   end
-  if st and def and st.def ~= def then
+  if st and st.stream and def and st.def ~= def then
+    st = load(self, sc, name, def, st)
+    self.stores[key] = st
+    self.gen = (self.gen or 0) + 1
+  elseif st and def and st.def ~= def then
     with_indexes(self, st, def) -- the definition was derived again after a DDL
     self.gen = (self.gen or 0) + 1
   elseif not st then
@@ -2400,6 +2577,7 @@ function Dbs:attach(path, name, hidden)
       busy_timeout = self.busy_timeout,
       three_phase = o.three_phase,
       cache_size = self.cache_kib,
+      stream_size = self.stream_size,
     })
     if not ok then
       if E.is(res) and res.code == "CANTOPEN" then
@@ -2589,6 +2767,9 @@ function Dbs:finish()
     a.dbs:finish()
   end
   self.need_access, self.touched = nil, nil
+  while self.files[1] do
+    table.remove(self.files)()
+  end
   -- Committed, or rolled back (the undo put the rows back; what was to be written is not).
   self.dirty, self.catalog.changed = {}, false
   self.pending = { removes = {}, mkdirs = {}, rmdirs = {}, files = {} }

@@ -14,7 +14,7 @@ M.windows = false
 local ffi, C
 local P = {} -- per platform constants
 
-for _, k in ipairs({ "read", "write", "remove", "rename" }) do
+for _, k in ipairs({ "read", "open", "write", "remove", "rename" }) do
   M[k] = stdlib[k]
 end
 

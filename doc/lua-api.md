@@ -18,6 +18,7 @@ directory made at the first write.
 | `meta` | one file's metadata directory (default `.<file>.flatql/` beside it) |
 | `busy_timeout` | milliseconds to wait for another process's commit before `BUSY` (default 0) |
 | `cache_size` | KiB of tables to keep in memory, estimated (0, the default: no limit; [Performance](performance-and-limits.md#memory-and-cache_size)); also `PRAGMA cache_size` |
+| `stream_size` | bytes from which a table's file is read as a stream, not into memory (default 8388608, 8 MB; 0: never; [Performance](performance-and-limits.md#large-files-stream_size)); also `PRAGMA stream_size` |
 | `isolation_level` | `"read_committed"`, `"repeatable_read"` or `"serializable"`, over the database's own default (`repeatable_read` unless `.flatql/settings.json` says otherwise; see [Transactions and concurrency](transactions-and-concurrency.md#choosing-the-level)) |
 | `foreign_keys` | `false`: do not check [foreign keys](sql.md#foreign-keys), `true`: check them, over the database's setting (on unless `.flatql/settings.json` says `foreign_keys` off); also `PRAGMA foreign_keys` |
 | `fs` | force a file system backend: `"ffi"`, `"lfs"` or `"stdlib"` (for tests); or an fs table as `require("flatql.fs").open()` returns, to wrap one |
