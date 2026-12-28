@@ -336,10 +336,15 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
     end
   elseif name == "last_value" then
     for j = 1, m do
+      -- (the frame's last row alone is read: from the end, past those EXCLUDE leaves out)
       local v = NULL
-      each_in_frame(j, function(p)
-        v = args[1](rows[p])
-      end)
+      local s, e = frame_of(w, j, m, peer, gs, ge, ngroups, ov, cmp1, off)
+      while ex and e >= s and excluded(ex, e, j, peer) do
+        e = e - 1
+      end
+      if e >= s then
+        v = args[1](rows[e])
+      end
       out[rows[j]][k] = v
     end
   elseif name == "first_value" or name == "nth_value" then

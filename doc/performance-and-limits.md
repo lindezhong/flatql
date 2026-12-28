@@ -119,6 +119,8 @@ The `#sql3` benchmarks, 10k rows in `:memory:`, on LuaJIT (Lua 5.4):
   without one are computed again for each row from its frame, a cost that grows with the
   frame's width. So does a `sum` or `avg` once a REAL is among the frame's values (its
   rounding would depend on the rows that left: the frame is summed again).
+- `first_value`, `last_value` and `nth_value` read one row of a frame, however long; with
+  `IGNORE NULLS` or `FROM LAST` all of its rows, for each row.
 - `median` and the `percentile` aggregates keep their values: a group's values sorted
   once at its end (N log N), a sliding frame's kept in order, each row entering or
   leaving moving the ones after it (N × the frame's width).
