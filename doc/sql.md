@@ -2201,9 +2201,9 @@ of an array type: its `CHECK`s hold when an element is assigned too. A
 [distinct type](#distinct-types) may be made of an array type (`CREATE TYPE list AS INTEGER
 ARRAY[3]`): `x[i]`, `SET x[i] = v`, `||`, `UNNEST` and the functions above take its values as
 arrays, and `||` gives an array (9075-2 6.36); it is compared with its own type only. An array of a
-distinct type's values is compared, joined and stored as they are: with its own type only. The
-elements may be of a [domain](#domains) (`posint ARRAY`), not of an extension's type
-(`UNSUPPORTED`).
+distinct type's values, an `ARRAY(SELECT ...)` too, is compared, joined and stored as they are: with
+its own type only. The elements may be of a [domain](#domains) (`posint ARRAY`), not of an
+extension's type (`UNSUPPORTED`).
 
 ### Multisets
 

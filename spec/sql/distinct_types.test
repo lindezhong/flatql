@@ -1882,3 +1882,34 @@ statement error
 select id from temps tablesample bernoulli (celsius(100))
 ----
 function tablesample(celsius, boolean, unknown, unknown, unknown) does not exist
+
+# ARRAY(SELECT ...) and MULTISET(SELECT ...) are one value, of the collection's type
+onlyif flatql
+query
+select array(select t from temps) = array[celsius(20.5)], array(select t from temps) <> array[celsius(1)]
+----
+1,1
+
+onlyif flatql
+query
+select multiset(select t from temps) = multiset[celsius(20.5)], array(select t from temps) = array(select t from temps)
+----
+1,1
+
+onlyif flatql
+query
+select array(select t from temps) in (array[celsius(1)], array[celsius(20.5)]), array(select t from temps) is distinct from array[celsius(20.5)], case array(select t from temps) when array[celsius(20.5)] then 'same' end
+----
+1,0,'same'
+
+onlyif flatql
+statement error
+select array(select t from temps) = array[20.5]
+----
+operator does not exist: celsius[] = numeric[]
+
+onlyif flatql
+statement error
+select array(select t from temps) = celsius(20.5)
+----
+operator does not exist: celsius[] = celsius

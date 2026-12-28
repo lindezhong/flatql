@@ -182,7 +182,7 @@ local function elements(e, cx)
     end
     return out, #e.list
   end
-  local cols = overload.columns(e)
+  local cols = not e.array and overload.columns(e) -- (ARRAY(SELECT ...) is one value)
   if cols then
     for i, m in ipairs(cols) do
       out[i] = overload.of_column(cx.session, m)

@@ -70,17 +70,9 @@ local function warn(cx, text, ...)
   flagging.warn(cx.session, text:format(...))
 end
 
--- The types of a comparison's operand: a row's elements, a subquery's columns.
-local function elements(e, cx)
-  if e.array then -- (ARRAY(SELECT ...), MULTISET(SELECT ...): one value)
-    return { overload.type_of(e, cx) }, 1
-  end
-  return distinct.elements(e, cx)
-end
-
 local function compare(op, left, right, cx)
-  local a, n = elements(left, cx)
-  local b, m = elements(right, cx)
+  local a, n = distinct.elements(left, cx)
+  local b, m = distinct.elements(right, cx)
   for i = 1, n == m and n or 0 do
     if apart(a[i], b[i]) then
       warn(cx, "%s %s %s", name(a[i]), op, name(b[i]))
