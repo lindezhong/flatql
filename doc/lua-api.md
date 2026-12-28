@@ -7,9 +7,9 @@ local flatql = require("flatql")
 ## Opening and closing
 
 `flatql.open(path, opts)` returns a database handle, or `nil` and an error. The path is a
-directory, one `.json` / `.jsonc` / `.csv` / `.yaml` / `.yml` file, or `":memory:"` (see
-[Databases](databases.md)). A path that does not exist and has no extension is a
-directory made at the first write.
+directory, one `.json` / `.jsonc` / `.csv` / `.yaml` / `.yml` file, an Excel workbook (`.xlsx` /
+`.xlsm`), or `":memory:"` (see [Databases](databases.md)). A path that does not exist and has no
+extension is a directory made at the first write.
 
 | Option | |
 |---|---|

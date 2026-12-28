@@ -5208,11 +5208,11 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   database's own, an attached one's; `temp`'s: `main`'s; in memory, the working
   directory's). `program` is refused (`UNSUPPORTED`:
   flatql runs no programs).
-- `format` is a flatql format (`json`, `csv`, `yaml`, an enabled extension's: not
-  PostgreSQL's `text` or `binary`); without it, the file's extension's (`the format of
-  "x.log" is not known: the option format names one`). The format's options follow
-  (csv's `delimiter`); PostgreSQL's COPY options (`header`, `quote`, `null`, ...) are not
-  taken: the format reads its files as a table's.
+- `format` is a flatql format (`json`, `csv`, `yaml`, `xlsx`, an enabled extension's: not
+  PostgreSQL's `text` or `binary`); without it, the file's extension's (`the format of "x.log" is
+  not known: the option format names one`). The format's options follow (csv's `delimiter`; xlsx's
+  `sheet`, else the first sheet that is a table); PostgreSQL's COPY options (`header`, `quote`,
+  `null`, ...) are not taken: the format reads its files as a table's.
 - The file's columns are matched with the table's by name, case ignored (not by place, as
   COPY does): a column the file lacks is NULL, a field the table does not declare is left
   out. Values are converted to the columns' types; one that does not convert fails the

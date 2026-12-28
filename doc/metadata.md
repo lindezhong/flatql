@@ -260,10 +260,10 @@ Read-only, made when queried, never stored.
 
 | Column | |
 |---|---|
-| `seq`, `name` | main 0, temp 1, flatql 2, the subdirectories by name, then the attached databases in the order attached (not a [flatql_fdw](sql.md#flatql_fdw) server's: SQL does not name it) |
+| `seq`, `name` | main 0, temp 1, flatql 2, the subdirectories and workbooks by name, then the attached databases in the order attached (not a [flatql_fdw](sql.md#flatql_fdw) server's: SQL does not name it) |
 | `file` | the absolute path; `''` in memory |
-| `kind` | `dir`, `file`, `memory` or `temp` |
-| `origin` | `main`; `subdir` (a subdirectory), `create` (recorded in `flatql.databases`), `attach` (`ATTACH`); `builtin` |
+| `kind` | `dir`, `file` (a table's, or a workbook), `memory` or `temp` |
+| `origin` | `main`; `subdir` (a subdirectory or a workbook in the directory), `create` (recorded in `flatql.databases`), `attach` (`ATTACH`); `builtin` |
 | `is_current` | whether it is the current database (`USE`, `SET SCHEMA`); none is after `SET SCHEMA` with a name no database has |
 | `isolation_level` | `read_committed`, `repeatable_read` or `serializable`, the last transaction's ([Transactions](transactions-and-concurrency.md)); NULL in memory |
 
@@ -275,8 +275,8 @@ Read-only, made when queried, never stored.
 | `schema`, `name` | |
 | `type` | `table`, `view`, `matview` (a [materialized view](sql.md#materialized-views)), `foreign` (a [foreign table](sql.md#foreign-tables)); `virtual` for the computed tables |
 | `ncol` | the number of columns (a view's: of its query; NULL when it fails now) |
-| `file` | the absolute path; NULL before the table's first write, for a view or a foreign table, and in memory |
-| `format`, `format_level` | `json` / `csv` / `yaml`; `cst` (written back without losing a byte that did not change) |
+| `file` | the absolute path (a sheet's: of its workbook); NULL before the table's first write, for a view or a foreign table, and in memory |
+| `format`, `format_level` | `json` / `csv` / `yaml`: `cst` (written back without losing a byte that did not change); `xlsx`: `readonly` |
 | `type_source` | `declared` (in `flatql.tables`), `schema` (by the file's [`$schema`](schema-and-types.md#a-tables-schema-in-its-file)) or `inferred` |
 
 `flatql.extension_status`: the extensions this handle has enabled, in the order enabled

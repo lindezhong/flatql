@@ -412,9 +412,8 @@ return {
     for _, n in ipairs(u.catalog:tables(inner)) do
       add(n)
     end
-    local info = u.dirs and u.dirs[inner]
-    for _, f in pairs(info and info.files or {}) do
-      add(f.name)
+    for _, n in ipairs(u:file_tables(inner)) do
+      add(n)
     end
     table.sort(names, function(a, b)
       return lower(a) < lower(b)

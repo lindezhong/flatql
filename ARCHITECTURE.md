@@ -210,7 +210,7 @@ unless the [Status](#status) table says so.
 | Large files read as a stream (`stream_size`, design 14.7): storage/stream.lua; rows passed on one at a time | 0.14.0 | done |
 | Temporary files (`work_mem`, design 14.8): spill.lua for sorts, groups, `DISTINCT`, compounds and results; partjoin.lua, windowparts.lua and semijoin.lua for joins, windows and `IN (SELECT ...)` | 0.14.0 | done |
 | make slt: as at 0.13.0; 0.14.0 tagged | 0.14.0 | done |
-| Workbooks (`.xlsx`): ZIP and DEFLATE, a sheet's values as a table (codec/xlsx/); databases of sheets, writing, the schema in notes | next | in part: read by the codec only |
+| Workbooks (`.xlsx`) as databases, a sheet a table: ZIP and DEFLATE, codec/xlsx/, workbook.lua; writing, the schema in notes | next | in part: read only |
 
 ## Overview
 
@@ -288,8 +288,9 @@ touches the file system, `txn` the only one that writes to it.
 
 | path | Mode |
 |---|---|
-| a directory | directory: the root is `main`, each first-level subdirectory a database |
+| a directory | directory: the root is `main`, each first-level subdirectory and workbook a database |
 | a `.json` / `.jsonc` / `.csv` / `.yaml` / `.yml` file (or a declared extension format) | one file: a database of one table |
+| an `.xlsx` / `.xlsm` file | one file: a workbook, a table per sheet |
 | `:memory:` | memory: nothing is read or written |
 | missing, no extension | a directory, created on the first write |
 
@@ -307,8 +308,8 @@ open(path, opts)
                 the enabled extensions' formats included
 ```
 
-- A **storage unit** is what can be opened on its own: a directory (with its
-  subdirectory databases) or a single file. Each unit has its own journal, lock file and
+- A **storage unit** is what can be opened on its own: a directory (with its subdirectory
+  databases and workbooks) or a single file. Each unit has its own journal, lock file and
   metadata, all at its root.
 - **Metadata** is the `flatql` database: `.flatql/` at the unit's root (a single file's is
   the sidecar `.<file>.flatql/`; `:memory:`'s is in memory). Its stored system tables are
@@ -1020,8 +1021,11 @@ file text ──codec.parse──► CST (document → records → fields; every
                         a record removed with its comments, a record appended
 ```
 
-A workbook (`.xlsx`) is a ZIP archive of XML parts, read by modules of its own; SQL does not
-reach them yet. `codec/zip.lua` reads the directory and writes the archive again with some
+A workbook (`.xlsx`) is a ZIP archive of XML parts. Its format's descriptor has `container = true`:
+the file is a database, a place in `Dbs.dirs` with `book` instead of files (`workbook.lua`), read at
+its first use. The stores of its sheets share its text and stamp (`Dbs.books`), so a change of the
+file renews them together. A unit of one file has one table when `unit.table` says so; a workbook's
+has none. `codec/zip.lua` reads the directory and writes the archive again with some
 entries changed, the others' compressed bytes as they were; `codec/deflate.lua` is DEFLATE and
 CRC-32 in arithmetic, as Lua 5.1 has no bitwise operators. `codec/xlsx/book.lua` finds the
 sheets, the shared strings and the styles; `sheet.lua` makes the table of a sheet: its first row
@@ -1841,6 +1845,7 @@ lua/flatql/
   collation.lua       which collation compares two operands; SET, CREATE and DROP COLLATION (0.13.0)
   xtype.lua           extensions' data types on columns: input, ordering, params (P3c)
   databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)
+  workbook.lua        a workbook as a database: its sheets found as tables
   infoschema.lua, sqlfeatures.lua   the standard's INFORMATION_SCHEMA (0.13.0)
   nullable.lua        whether a query's column can be NULL (0.13.0)
   extension.lua, declare.lua, versions.lua, upgrade.lua, backup.lua   extensions (P2)

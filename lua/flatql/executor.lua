@@ -3267,7 +3267,7 @@ local function run_create_table(session, s, param)
   local schema = create_schema(session, s, "table")
   local d, sc = dbs:unit_of(schema) -- an attached database is its unit's main
   local unit = d.unit
-  if unit.kind == "file" and sc == "main" and s.name:lower() ~= unit.table:lower() then
+  if unit.table and sc == "main" and s.name:lower() ~= unit.table:lower() then
     E.raise("ERROR", "a database of one file has one table: %s", unit.table)
   end
   local old = d.catalog:def(sc, s.name)
@@ -3320,15 +3320,17 @@ local function run_create_table(session, s, param)
     end
     format = file.ext
   elseif unit.kind ~= "memory" and sc ~= "temp" then
-    format = (s.using or (unit.kind == "file" and d.dirs.main.single.ext) or d.format):lower()
+    format = (s.using or (unit.table and d.dirs.main.single.ext) or d.format):lower()
     local fmt = dbs.realm:format(format)
     if not fmt then
       E.raise(
         "ERROR",
         "unknown format %s (%s)",
         s.using,
-        table.concat(dbs.realm:format_extensions(), ", ")
+        table.concat(dbs.realm:format_extensions(true), ", ")
       )
+    elseif fmt.container then
+      E.raise("ERROR", "a file of the format %s is a database, not a table", format)
     end
     local given = {}
     for _, w in ipairs(s.with) do
@@ -3557,7 +3559,7 @@ local function run_create_view(session, s)
   local schema = create_schema(session, s, "view")
   local d, sc = dbs:unit_of(schema)
   local unit = d.unit
-  if unit.kind == "file" and sc == "main" then
+  if unit.table and sc == "main" then
     E.raise("ERROR", "a database of one file has one table: %s", unit.table)
   end
   if dbs:exists(schema, s.name) then
@@ -3931,7 +3933,7 @@ local function run_drop_table(session, s)
     refuse_pending(session, schema, def.name)
   end
   local d, sc = dbs:unit_of(schema)
-  if d.unit.kind == "file" and sc == "main" then
+  if d.unit.table and sc == "main" then
     E.raise("ERROR", "the one table of a database of one file cannot be dropped")
   end
   with_dependents(

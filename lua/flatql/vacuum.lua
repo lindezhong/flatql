@@ -27,13 +27,7 @@ local function names_of(dbs, schema)
   for _, n in ipairs(u.catalog:tables(inner)) do
     add(n)
   end
-  local info = u.dirs[inner]
-  local files = {}
-  for _, f in pairs(info and info.files or {}) do
-    files[#files + 1] = f.name
-  end
-  table.sort(files)
-  for _, n in ipairs(files) do
+  for _, n in ipairs(u:file_tables(inner)) do
     add(n)
   end
   return names
@@ -204,7 +198,7 @@ local function into(session, s, param)
   if fs.exists(v) then
     E.raise("ERROR", "output file already exists")
   end
-  local single = d.unit.kind == "file" and sc == "main"
+  local single = d.unit.table and sc == "main"
   local writes, root = {}, nil
   local dir, base = v:match("^(.*)[/\\]([^/\\]+)$")
   -- Its metadata: a file's in the sidecar .<file>.flatql/ beside it, a directory's in it.

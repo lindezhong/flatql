@@ -1,15 +1,15 @@
--- The databases of a session (ARCHITECTURE.md#opening-a-database, design 7.1-7.6, 7.9):
--- main, temp, the `flatql` metadata database and, in directory mode, a database per
--- first-level subdirectory; which table a name means (temp first, then the current
--- database, as SQLite); each table's rows (storage/) with the hash indexes of its PRIMARY
--- KEY and UNIQUE constraints (design 14.4); and the commit that writes what changed.
+-- The databases of a session (ARCHITECTURE.md#opening-a-database, design 7.1-7.6, 7.9): main,
+-- temp, the `flatql` metadata database and, in directory mode, a database per first-level
+-- subdirectory or workbook (workbook.lua); which table a name means (temp first, then the
+-- current database, as SQLite); each table's rows (storage/) with the hash indexes of its
+-- PRIMARY KEY and UNIQUE constraints (design 14.4); and the commit that writes what changed.
 --
--- A storage unit is :memory:, a directory (main is its root) or one file (main has that
--- one table). Metadata is the rows of the system tables (catalog.lua): in .flatql/ at the
--- root of a directory, in .<file>.flatql/ beside a file, in memory for :memory:.
--- A commit hands what changed to commit.lua (journal, renames, recovery); a transaction
--- starts by checking that what is cached is still what is on disk (design 7.10.7) and
--- keeps what it read, which the commit checks again (design 7.10.4).
+-- A storage unit is :memory:, a directory (main is its root) or one file (main has that one
+-- table, or a workbook's sheets). Metadata is the rows of the system tables (catalog.lua): in
+-- .flatql/ at the root of a directory, in .<file>.flatql/ beside a file, in memory for
+-- :memory:. A commit hands what changed to commit.lua (journal, renames, recovery); a
+-- transaction starts by checking that what is cached is still what is on disk (design 7.10.7)
+-- and keeps what it read, which the commit checks again (design 7.10.4).
 --
 -- ATTACH (design 7.4) opens another unit as a Dbs of its own, whose main is the attached
 -- database: names route to it (Dbs:unit_of), transactions begin, end and commit on every
@@ -27,6 +27,7 @@ local infoschema = require("flatql.infoschema")
 local meta = require("flatql.meta")
 local storage = require("flatql.storage")
 local txt = require("flatql.codec.text")
+local workbook = require("flatql.workbook")
 local xtype = require("flatql.xtype")
 
 local NULL = T.NULL
@@ -65,6 +66,7 @@ local function base(self)
     sys = {},
     reads = {},
     files = {}, -- what closes each file open for a stream (at the transaction's end)
+    books = {}, -- the workbooks read, by path (workbook.lua)
   }, Dbs)
 end
 
@@ -154,18 +156,24 @@ end
 
 -- Discovery ---------------------------------------------------------------------------
 
--- The table files of a directory (and its subdirectories, when asked): files keyed by the
--- ASCII-lowercased name without extension; two with one key are an error (design 7.9).
+-- A format whose files hold many tables: a workbook is a database (workbook.lua).
+local function container(self, ext)
+  local fmt = ext and self.realm:format(ext)
+  return fmt ~= nil and fmt.container == true
+end
+
+-- The table files of a directory (and its subdirectories and workbooks, when asked): files keyed
+-- by the ASCII-lowercased name without extension; two with one key are an error (design 7.9).
 local function scan(self, path, dbname, want_dirs)
   local fs = self.fs
-  local files, dirs = {}, {}
+  local files, dirs, books = {}, {}, {}
   if not fs.capabilities().listdir then
-    return files, dirs
+    return files, dirs, books
   end
   local names, err, kind = fs.listdir(path)
   if not names then
     if kind == "notfound" then
-      return files, dirs
+      return files, dirs, books
     end
     E.raise("IOERR", "%s", tostring(err))
   end
@@ -179,7 +187,12 @@ local function scan(self, path, dbname, want_dirs)
         end
       else
         local stem, ext = name:match("^(.+)%.([^.]+)$")
-        if stem and self.realm:format(ext) then
+        if container(self, ext) then
+          -- (~$x.xlsx is what Excel keeps beside a workbook it has open)
+          if want_dirs and name:sub(1, 2) ~= "~$" then
+            books[#books + 1] = { name = stem, path = full, ext = ext }
+          end
+        elseif stem and self.realm:format(ext) then
           local key = lower(stem)
           if files[key] then
             E.raise(
@@ -196,7 +209,7 @@ local function scan(self, path, dbname, want_dirs)
       end
     end
   end
-  return files, dirs
+  return files, dirs, books
 end
 
 -- The file of a table that a listing did not show (stdlib, or a spelling the file system
@@ -205,7 +218,7 @@ local function probe(self, info, spellings)
   for _, sp in ipairs(spellings) do
     for _, ext in ipairs(self.realm:format_extensions()) do
       local path = join(info.path, sp .. "." .. ext)
-      if self.fs.exists(path) == "file" then
+      if not container(self, ext) and self.fs.exists(path) == "file" then
         return { name = sp, path = path, ext = ext, file = sp .. "." .. ext }
       end
     end
@@ -213,16 +226,22 @@ local function probe(self, info, spellings)
   return nil
 end
 
-local function check_name(name)
+local function check_name(name, book)
   if name:sub(1, 1) == "." then
     E.raise("ERROR", "a database name may not start with '.': %s", name)
   elseif RESERVED[lower(name)] then
-    E.raise("CORRUPT", "a subdirectory may not be named %s (a reserved database name)", name)
+    E.raise(
+      "CORRUPT",
+      "a %s may not be named %s (a reserved database name)",
+      book and "workbook" or "subdirectory",
+      book and book.path:match("[^/\\]+$") or name
+    )
   end
 end
 
-local function mount(self, name, path, origin)
-  check_name(name)
+-- book: the workbook it is ({ path, ext }), whose directory path is.
+local function mount(self, name, path, origin, book)
+  check_name(name, book)
   local key = lower(name)
   if self.dirs[key] then
     E.raise(
@@ -233,21 +252,39 @@ local function mount(self, name, path, origin)
       key
     )
   end
-  local files = scan(self, path, name, false)
-  self.dirs[key] = { name = name, path = path, files = files, origin = origin or "subdir" }
+  origin = origin or "subdir"
+  if book then
+    self.dirs[key] = workbook.info(name, path, book.path, book.ext, origin)
+  else
+    self.dirs[key] =
+      { name = name, path = path, files = (scan(self, path, name, false)), origin = origin }
+  end
   self.names[#self.names + 1] = key
 end
 
--- A directory unit's databases: main, every first-level subdirectory, and the databases
+-- A directory unit's databases: main, every first-level subdirectory and workbook, and those
 -- CREATE DATABASE recorded (all a backend that cannot list directories knows, design
 -- 12.3); then the attached ones.
 local function discover(self)
   local root = self.unit.root
   self.dirs, self.names = {}, { "main", "temp", "flatql" }
-  local files, subdirs = scan(self, root, "main", true)
+  local files, subdirs, books = scan(self, root, "main", true)
   self.dirs.main = { name = "main", path = root, files = files }
   for _, d in ipairs(subdirs) do
     mount(self, d, join(root, d))
+  end
+  for _, b in ipairs(books) do
+    mount(self, b.name, root, nil, b)
+  end
+end
+
+-- The workbook of a database a listing did not show (stdlib).
+local function probe_book(self, name)
+  for _, ext in ipairs(self.realm:format_extensions()) do
+    local path = join(self.unit.root, name .. "." .. ext)
+    if container(self, ext) and self.fs.exists(path) == "file" then
+      return { path = path, ext = ext }
+    end
   end
 end
 
@@ -1078,6 +1115,8 @@ function M.open(realm, path, opts)
   self.format = (opts.format or "json"):lower()
   if not self.realm:format(self.format) then
     E.raise("MISUSE", "unknown format %s", self.format)
+  elseif container(self, self.format) then
+    E.raise("MISUSE", "%s is no format of one table: its file is a database", self.format)
   end
   local what = fs.exists(path)
   local stem, ext = path:match("([^/\\]+)%.([^./\\]+)$")
@@ -1105,8 +1144,9 @@ function M.open(realm, path, opts)
     local dir = path:match("^(.*)[/\\][^/\\]+$") or "."
     local file = path:match("([^/\\]+)$")
     local metadir = opts.meta or join(dir, "." .. file .. ".flatql")
-    self.unit =
-      { kind = "file", root = dir, file = path, table = stem, meta = metadir, exists = true }
+    self.unit = { kind = "file", root = dir, file = path, meta = metadir, exists = true }
+    -- (the name of its one table; a workbook has as many as it has sheets)
+    self.unit.table = not container(self, ext) and stem or nil
     settle(self)
     what = fs.exists(path)
     self.unit.meta_exists = fs.exists(metadir) == "directory"
@@ -1114,16 +1154,17 @@ function M.open(realm, path, opts)
     if what == "file" then
       files[lower(stem)] = { name = stem, path = path, ext = lower(ext), file = file }
     end
-    self.dirs.main = {
-      name = "main",
-      path = dir,
-      files = files,
-      single = { name = stem, ext = lower(ext), path = path },
-    }
+    self.dirs.main = not self.unit.table and workbook.info("main", dir, path, ext)
+      or {
+        name = "main",
+        path = dir,
+        files = files,
+        single = { name = stem, ext = lower(ext), path = path },
+      }
   else
     E.raise(
       "CANTOPEN",
-      "unable to open %s: not a directory nor a .json, .jsonc, .csv, .yaml or .yml file",
+      "unable to open %s: not a directory nor a .json, .jsonc, .csv, .yaml, .yml, .xlsx or .xlsm file",
       path
     )
   end
@@ -1182,6 +1223,11 @@ function Dbs:database(name)
     local path = join(self.unit.root, name)
     if self.fs.exists(path) == "directory" and not self.pending.rmdirs[path] then
       mount(self, name, path)
+      return l
+    end
+    local book = not self.fs.capabilities().listdir and probe_book(self, name)
+    if book then
+      mount(self, name, self.unit.root, nil, book)
       return l
     end
   end
@@ -1294,11 +1340,13 @@ function Dbs:unit_of(schema)
   return self, schema
 end
 
--- The file of a table, if it has one on disk.
+-- The file of a table, if it has one on disk; a workbook's sheet of the name, a table or not.
 local function file_of(self, sc, name, def)
   local info = self.dirs[sc]
   if not info then
     return nil
+  elseif info.book then
+    return workbook.sheet(workbook.entry(self, info, stamp), info, name)
   end
   if info.single then -- one table, its file or none yet
     if lower(name) == lower(info.single.name) then
@@ -1322,6 +1370,22 @@ local function file_of(self, sc, name, def)
     info.files[lower(name)] = f
   end
   return f
+end
+
+---The names of a database's tables that are there as files or a workbook's sheets, declared or
+---not, sorted.
+---@param sc string its name in this unit
+---@return string[]
+function Dbs:file_tables(sc)
+  local info, out = self.dirs[sc], {}
+  if info and info.book then
+    out = workbook.names(workbook.entry(self, info, stamp))
+  end
+  for _, f in pairs(info and info.files or {}) do
+    out[#out + 1] = f.name
+  end
+  table.sort(out)
+  return out
 end
 
 ---Whether a schema has a table of that name (recorded or a file).
@@ -1574,6 +1638,8 @@ local function load(self, sc, name, def, old)
       options = def.format_options
     end
     local load_opts = {
+      book = f.entry and f.entry.book,
+      sheet = f.sheet,
       file = f.path,
       name = def and def.name or f.name,
       def = def,
@@ -1594,12 +1660,14 @@ local function load(self, sc, name, def, old)
       end
     end
     local fmt = assert(self.realm:format(f.ext))
-    local large = streamed(self, f, fmt, load_opts, old)
+    local large = not f.sheet and streamed(self, f, fmt, load_opts, old)
     if large then
       return large
     end
     local text, err
-    if old then
+    if f.sheet then
+      text = f.entry.source
+    elseif old then
       text = old.stream:text()
     else
       text, err = self.fs.read(f.path)
@@ -1609,7 +1677,12 @@ local function load(self, sc, name, def, old)
     end
     -- Values only, until a write needs the CST (Dbs:materialize).
     local st = storage.load_fast(text, fmt, load_opts)
-    st.source, st.ext, st.stamp = text, f.ext, old and old.stamp or stamp(self.fs, f.path)
+    st.source, st.ext = text, f.ext
+    if f.sheet then
+      st.stamp, st.book = f.entry.stamp, f.entry
+    else
+      st.stamp = old and old.stamp or stamp(self.fs, f.path)
+    end
     st.load_opts = load_opts
     st.owner = self
     return with_indexes(self, st, st.def)
@@ -2249,7 +2322,8 @@ function Dbs:readonly_schema(schema)
   if d ~= self then
     return d:readonly_schema(sc)
   end
-  return self.readonly and schema ~= "temp"
+  local info = self.dirs[schema]
+  return self.readonly and schema ~= "temp" or info ~= nil and info.book ~= nil
 end
 
 local function dir_of(path)
@@ -2358,7 +2432,11 @@ local function strangers(self, path)
   for _, n in ipairs(names) do
     if n:sub(1, 1) ~= "." then
       local ext = n:match("%.([^.]+)$")
-      if self.fs.exists(join(path, n)) == "directory" or not (ext and self.realm:format(ext)) then
+      if
+        self.fs.exists(join(path, n)) == "directory"
+        or not (ext and self.realm:format(ext))
+        or container(self, ext) -- (a database of its own, were it a level up)
+      then
         out[#out + 1] = n
       end
     end
@@ -2388,15 +2466,10 @@ function Dbs:database_objects(name)
   end
   local info = self.dirs[key]
   if info then
-    local files = {}
-    for _, f in pairs(info.files) do
-      if not seen[lower(f.name)] then
-        files[#files + 1] = f.name
+    for _, f in ipairs(self:file_tables(key)) do
+      if not seen[lower(f)] then
+        out[#out + 1] = ("table %s.%s"):format(key, f)
       end
-    end
-    table.sort(files)
-    for _, f in ipairs(files) do
-      out[#out + 1] = ("table %s.%s"):format(key, f)
     end
   end
   for _, row in ipairs(self.catalog.rows.sequences) do
@@ -2466,7 +2539,9 @@ function Dbs:drop_database(name, if_exists)
     E.raise("ERROR", "cannot drop database %s: it is attached (DETACH it)", name)
   end
   local info = self.dirs[key]
-  if info then
+  if info and info.book then
+    E.raise("READONLY", "attempt to write a readonly database")
+  elseif info then
     local odd = strangers(self, info.path)
     if #odd > 0 then
       E.raise(
@@ -2490,12 +2565,7 @@ function Dbs:drop_database(name, if_exists)
     drop(t)
   end
   if info then
-    local files = {}
-    for _, f in pairs(info.files) do
-      files[#files + 1] = f.name
-    end
-    table.sort(files)
-    for _, t in ipairs(files) do
+    for _, t in ipairs(self:file_tables(key)) do
       drop(t)
     end
   end
@@ -2704,6 +2774,27 @@ function take(self, level)
   self.held = level
 end
 
+-- A workbook changed since it was read: it is read again, and all its tables with it, unless
+-- this transaction wrote one.
+local function renew_books(self)
+  for path, entry in pairs(self.books) do
+    local mine, keys = false, {}
+    for key, st in pairs(self.stores) do
+      if st.book == entry then
+        mine = mine or self.dirty[st] ~= nil
+        keys[#keys + 1] = key
+      end
+    end
+    if not mine and not fresh(self, entry) then
+      self.books[path] = nil
+      for _, key in ipairs(keys) do
+        self.stores[key] = nil
+      end
+      self.gen = (self.gen or 0) + 1
+    end
+  end
+end
+
 -- The tables read before this transaction are still what their files hold; else they are
 -- read again.
 local function validate(self)
@@ -2717,8 +2808,9 @@ local function validate(self)
       return
     end
   end
+  renew_books(self)
   for key, st in pairs(self.stores) do
-    if st.file and not fresh(self, st) then
+    if st.file and not st.book and not fresh(self, st) then
       self.stores[key] = nil
       self.gen = (self.gen or 0) + 1
     end
@@ -2829,8 +2921,9 @@ function Dbs:statement()
     end
     return
   end
+  renew_books(self)
   for key, st in pairs(self.stores) do
-    if st.file and not self.dirty[st] and not fresh(self, st) then
+    if st.file and not st.book and not self.dirty[st] and not fresh(self, st) then
       self.stores[key] = nil
       self.gen = (self.gen or 0) + 1
     end
@@ -3173,7 +3266,7 @@ function Dbs:invalidate()
       self.gen = (self.gen or 0) + 1
     end
   end
-  self.dirty, self.reads = {}, {}
+  self.dirty, self.reads, self.books = {}, {}, {}
   self.pending = { removes = {}, mkdirs = {}, rmdirs = {}, files = {} }
   settle(self)
   self.unit.meta_exists = self.fs.exists(self.unit.meta) == "directory"

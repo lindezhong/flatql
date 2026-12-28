@@ -4,8 +4,9 @@
 
 | Path | Database |
 |---|---|
-| a directory | `main` is the directory, each subdirectory another database |
+| a directory | `main` is the directory, each subdirectory and each workbook another database |
 | a `.json`, `.jsonc`, `.csv`, `.yaml` or `.yml` file | `main` has one table, named after the file |
+| an `.xlsx` or `.xlsm` file (an Excel workbook) | `main` has a table per sheet |
 | `":memory:"` | in memory only, as SQLite's; nothing is read or written |
 | missing, without an extension | a directory, made at the first write |
 
@@ -20,19 +21,22 @@ mydb/
 ├── .flatql/          the metadata: tables.json, columns.json, indexes.json, ...
 ├── notes.json        main.notes
 ├── users.csv         main.users
-└── sales/            the database "sales"
-    └── orders.yaml   sales.orders
+├── sales/            the database "sales"
+│   └── orders.yaml   sales.orders
+└── shop.xlsx         the database "shop": shop.products, shop.orders, ... (its sheets)
 ```
 
 - A table is a file whose extension is a format; other files, and anything whose name
-  starts with `.`, are ignored. A subdirectory is a database (one level deep).
+  starts with `.`, are ignored. A subdirectory is a database (one level deep), and so is a
+  [workbook](#a-workbook).
 - `SELECT * FROM sales.orders`, or `USE sales` (or `db:use("sales")`) and then
   `SELECT * FROM orders`. Unqualified names look in `temp`, then in the current database.
   SQLite also looks in every attached database; flatql does not, so that adding a file to
   one never changes what a name in another means.
 - Names are case-insensitive for ASCII letters, as in SQLite. Two files that differ only
-  in case or extension (`Notes.json` and `notes.csv`), or two such directories, make the
-  directory fail to open, as does a subdirectory named `main`, `temp` or `flatql`.
+  in case or extension (`Notes.json` and `notes.csv`), or two such directories, or a
+  directory and a workbook (`sales/` and `sales.xlsx`), make the directory fail to open, as
+  does a subdirectory or a workbook named `main`, `temp` or `flatql`.
 - A new table's file takes the name as written in `CREATE TABLE` and the format of
   `USING` (else the `format` option, json by default); it is made at the first write that
   leaves the table rows.
@@ -46,6 +50,30 @@ local db = flatql.open("people.csv")      -- the table people
 The database has that one table: `CREATE TABLE` of another one and `DROP TABLE` fail.
 Declaring it (`CREATE TABLE people (...)`) writes its metadata beside it, in
 `.people.csv.flatql/` (or the `meta` option's directory).
+
+## A workbook
+
+An Excel workbook is a database, its sheets are its tables ([how a sheet is
+read](tables-and-files.md#excel); example/excel/). flatql only reads it so far: a write fails with
+`READONLY`.
+
+```sql
+SELECT * FROM shop.orders;                -- in the directory shop.xlsx is in: no ATTACH needed
+ATTACH '/reports/2026.xlsx' AS r;         -- one elsewhere
+```
+
+```lua
+local db = flatql.open("shop.xlsx")       -- alone: main.products, main.orders
+```
+
+- In a directory it is part of the directory's unit, as a subdirectory is: the same metadata
+  (`.flatql/`), `USE shop`, joins with the other files. Opened alone or attached, its metadata
+  would be beside it, in `.shop.xlsx.flatql/`; reading it makes no such directory.
+- Only the directory opened has databases: a workbook in a subdirectory is none (`ATTACH` it), and
+  `DROP DATABASE` refuses to remove a subdirectory with one.
+- It is read when a statement first names it: a damaged workbook, or one with a password, does
+  not keep the directory from opening. Excel's `~$shop.xlsx`, there while the workbook is open, is
+  passed over.
 
 ## Creating and dropping databases
 

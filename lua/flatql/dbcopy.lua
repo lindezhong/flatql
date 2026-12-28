@@ -98,7 +98,7 @@ function M.database(db, target, name, note)
   local list, tables = put_rows(db, target, sc, note)
   local unit = target.dbs.unit
   for _, r in ipairs(tables) do
-    if unit.kind == "file" and lower(r[2]) ~= lower(unit.table) then
+    if unit.table and lower(r[2]) ~= lower(unit.table) then
       E.raise("ERROR", "a database of one file has one table: %s", unit.table)
     end
     local file = target.dbs:data_file(sc, r[2])
@@ -106,7 +106,7 @@ function M.database(db, target, name, note)
       E.raise("ERROR", "the file %s already exists", file.file)
     end
     if r[4] == NULL then -- (memory's: the format of the target's new tables)
-      r[4] = (unit.kind == "file" and target.dbs.dirs.main.single.ext or target.dbs.format):lower()
+      r[4] = (unit.table and target.dbs.dirs.main.single.ext or target.dbs.format):lower()
     end
   end
   -- Its search path and default character set (CREATE SCHEMA ... PATH, DEFAULT CHARACTER SET).

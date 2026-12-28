@@ -33,12 +33,15 @@ local MAXINT = T.MAXINT
 --                 or "readonly" (a write fails)
 --   infer         "typed" (values as the file types them) or "text" (CSV: inferred from text)
 --   options       { name = { type = "TEXT" | "INTEGER" | "BOOLEAN", default = v } }: WITH (...)
---   decode(text, ctx) -> { columns, rows }   every level: values only (ctx.number(literal),
---                 ctx.nested(json_text, _, tree?) make numbers and nested values)
+--   decode(text, ctx) -> { columns, rows, place(r)? (where a row is, for the errors) }   every
+--                 level: values only (ctx.number(literal), ctx.nested(json_text, _, tree?)
+--                 make numbers and nested values)
 --   classify(value) -> class, payload        how a CST value token reads (below); default:
 --                 its kind is the class, its data (else text) the payload
 --   nonfinite     "literal" (encode_value gets ("nonfinite", "nan" | "inf" | "-inf")), "text"
 --                 (written as text) or nil (NaN and infinities cannot be written: MISMATCH)
+--   container     true: a file is a database, not a table: a workbook (workbook.lua); decode gets
+--                 it and the sheet as ctx.book and ctx.sheet
 --   nested        "tree" (encode_value gets ("tree", decoded tree)), else ("json", JSON text)
 --   cst: parse, serialize, encode_value(doc, kind, data, old), new_record, new_field,
 --        prepare_append, new_document(columns, ctx) (codec/cst.lua says what each does)
@@ -187,10 +190,22 @@ local KIND = {
   text = "TEXT",
   boolean = "BOOLEAN",
   json = "JSON",
+  date = "DATE", -- (a workbook's: no other format has dates of its own)
+  time = "TIME",
+  timestamp = "TIMESTAMP",
+}
+
+-- Two kinds in one column that a third holds.
+local BOTH = {
+  INTEGER = { REAL = "REAL" },
+  REAL = { INTEGER = "REAL" },
+  DATE = { TIMESTAMP = "TIMESTAMP" },
+  TIMESTAMP = { DATE = "TIMESTAMP" },
 }
 
 -- The narrowest type of a column, its values seen one at a time: add(v), and result(). Of typed
--- values (JSON, YAML): one kind, INTEGER with REAL is REAL, any other mix is ANY.
+-- values (JSON, YAML, a workbook): one kind, INTEGER with REAL is REAL, DATE with TIMESTAMP is
+-- TIMESTAMP, any other mix is ANY.
 local function infer_typed()
   local kind
   return function(v)
@@ -198,10 +213,8 @@ local function infer_typed()
       local k = KIND[T.typeof(v)] or "ANY"
       if kind == nil or kind == k then
         kind = k
-      elseif (kind == "INTEGER" and k == "REAL") or (kind == "REAL" and k == "INTEGER") then
-        kind = "REAL"
       else
-        kind = "ANY"
+        kind = BOTH[kind] and BOTH[kind][k] or "ANY"
       end
     end
   end, function()
@@ -487,6 +500,8 @@ end
 function M.decoding(fmt, opts)
   return {
     file = opts.file,
+    book = opts.book,
+    sheet = opts.sheet,
     options = M.options(fmt, opts.options, true),
     number = number,
     integers = true,
@@ -510,9 +525,9 @@ local function load_values(text, fmt, opts)
     end
     E.raise_at("CORRUPT", { file = file }, "%s", tostring(t):gsub("^[^:\n]*:%d+: ", ""))
   end
-  local def, rows = convert(t.columns or {}, t.rows or {}, fmt, opts, function()
+  local def, rows = convert(t.columns or {}, t.rows or {}, fmt, opts, function(r)
     return function(f, ...)
-      E.raise_at("CORRUPT", { file = file }, f, ...)
+      E.raise_at("CORRUPT", { file = file }, "%s%s", t.place and t.place(r) or "", f:format(...))
     end
   end, t.schema)
   fill(opts, def, rows)

@@ -4,7 +4,8 @@
 > storage layer (see [ARCHITECTURE.md](../ARCHITECTURE.md#status)). This chapter says how
 > flatql reads your files and how it will write them back.
 
-A table is a file: `notes.json`, `notes.jsonc`, `notes.csv`, `notes.yaml` or `notes.yml`.
+A table is a file: `notes.json`, `notes.jsonc`, `notes.csv`, `notes.yaml` or `notes.yml`; or a
+sheet of an Excel workbook ([below](#excel)).
 flatql reads any valid layout, and when SQL changes some rows it writes back only those:
 the rest of the file keeps its bytes, comments included, so `git diff` shows the change
 and nothing else.
@@ -132,6 +133,41 @@ rows:
   commit; without metadata the schema gives the table its columns: [A table's schema in its
   file](schema-and-types.md#a-tables-schema-in-its-file).
 - flatql 0.13.0 and earlier do not read this form (`a table is an array of objects`).
+
+## Excel
+
+A sheet of a workbook (`.xlsx`, or `.xlsm`, with macros) is a table; the workbook is a
+[database](databases.md#a-workbook). It is read only so far.
+
+| | A | B | C | D |
+|---|---|---|---|---|
+| 1 | **id** | **customer** | **day** | **total** |
+| 2 | 1 | Ana | 2026-03-02 | 14 |
+| 3 | 2 | Ben | 2026-03-05 | 48 |
+
+- The first row with a value names the columns, from its first cell to its last; the rows below
+  are the table's. A row whose cells are all empty is none, wherever it is.
+- A sheet with an Excel table (*Insert, Table*) is that table, wherever it is on the sheet; its
+  total row and the cells around it are not read.
+- Any other sheet is no table: one that is empty, a chart, one with a column's name missing or
+  there twice, with values beside the named columns, or with two Excel tables. It is not listed; a
+  query of it says why: `sheet readme is no table: B3 has a value, but B1 names no column`.
+
+| Cell | Value |
+|---|---|
+| a number | INTEGER, or REAL when a cell of the column has a fraction |
+| a number with a date's format, a time's, both | DATE, TIME, TIMESTAMP (a column with dates and timestamps is TIMESTAMP) |
+| `TRUE`, `FALSE` | BOOLEAN |
+| text, digits too (`007`) | TEXT; its fonts are not read |
+| a formula | the value Excel saved for it |
+| empty; an error (`#N/A`, `#DIV/0!`) | NULL |
+
+- What a cell shows and what it holds may differ: flatql reads what it holds. `0.5` with the
+  format `0%` is `0.5`; a duration (`[h]:mm`) is a number of days.
+- flatql computes no formula. A program that writes workbooks without computing them leaves
+  formulas without a value (openpyxl does); such a sheet is no table until Excel saves the file.
+- Both of Excel's date systems are read (since 1900, since 1904). 1900-02-29, which Excel has and
+  the calendar does not, is read as its number, 60.
 
 ## Formats of extensions
 

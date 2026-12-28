@@ -130,10 +130,10 @@ function DB:restore_backup(id, schema)
   return true
 end
 
----Open a database (design 7): a directory (its subdirectories are databases), one
----.json / .jsonc / .csv / .yaml / .yml file, or ":memory:". A path that does not exist and
----has no extension is a directory, made at the first write. Returns it, or nil and a
----flatql.Error.
+---Open a database (design 7): a directory (its subdirectories and workbooks are databases), one
+---.json / .jsonc / .csv / .yaml / .yml file (a table) or .xlsx / .xlsm file (its sheets are
+---tables), or ":memory:". A path that does not exist and has no extension is a directory, made
+---at the first write. Returns it, or nil and a flatql.Error.
 ---@param path string
 ---@param opts table? { fs, mkdir, listdir, readonly, format, meta, busy_timeout,
 ---  isolation_level, three_phase, clock, extension_path, on_event, extension_upgrade,

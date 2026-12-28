@@ -8,13 +8,15 @@ from a checkout (LuaJIT; any Lua 5.1-5.4 works too, see [Terminals](#terminals))
 flatql [OPTIONS] [PATH] [SQL | .COMMAND]...
 ```
 
-`PATH` is a directory, one `.json` / `.jsonc` / `.csv` / `.yaml` / `.yml` file, or
-`:memory:` (the default), as for [`flatql.open`](lua-api.md#opening-and-closing).
+`PATH` is a directory, one `.json` / `.jsonc` / `.csv` / `.yaml` / `.yml` file, an Excel workbook
+(`.xlsx` / `.xlsm`), or `:memory:` (the default), as for
+[`flatql.open`](lua-api.md#opening-and-closing).
 
 ```sh
 flatql mydb                                   # a REPL on the directory mydb/
 flatql mydb "SELECT count(*) FROM notes"      # run, print, exit
 flatql users.csv "SELECT * FROM users"        # one file: one table
+flatql shop.xlsx "SELECT * FROM orders"       # a workbook: a table per sheet
 flatql -json mydb "SELECT * FROM notes"       # another output mode
 echo "SELECT 1;" | flatql mydb                # statements from stdin
 flatql -readonly mydb                         # never writes a file

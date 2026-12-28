@@ -21,7 +21,8 @@ local NULL = T.NULL
 
 local USAGE = [[
 Usage: flatql [OPTIONS] [PATH] [SQL | .COMMAND]...
-PATH is a directory, a .json/.jsonc/.csv/.yaml/.yml file or :memory: (the default).
+PATH is a directory, a .json/.jsonc/.csv/.yaml/.yml/.xlsx/.xlsm file or :memory: (the
+default).
 OPTIONS:
    -bail                stop at the first error
    -batch               no prompts, even on a terminal

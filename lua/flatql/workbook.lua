@@ -1,0 +1,85 @@
+-- A workbook as a database (codec/xlsx/): its sheets are the tables. A database of a unit that is
+-- one has info.book = { path, ext, file } in Dbs.dirs, and no files of its own; its stores share
+-- the workbook's text and stamp, kept here once for the unit:
+--
+--   dbs.books[path] = { file, ext, source (the bytes; nil: no such file), stamp, book (parsed) }
+local M = {}
+
+local E = require("flatql.error")
+
+---A database's place in Dbs.dirs when it is a workbook.
+---@param name string
+---@param dir string the directory the workbook is in
+---@param path string
+---@param ext string
+---@param origin string?
+---@return table info
+function M.info(name, dir, path, ext, origin)
+  return {
+    name = name,
+    path = dir,
+    files = {},
+    origin = origin,
+    book = { path = path, ext = ext:lower(), file = path:match("([^/\\]+)$") },
+  }
+end
+
+---The workbook of a database, read when it is first asked for.
+---@param dbs table the unit
+---@param info table
+---@param stamp fun(fs: table, path: string): any what tells a file's change (databases.lua)
+---@return table entry
+function M.entry(dbs, info, stamp)
+  local at = info.book
+  local entry = dbs.books[at.path]
+  if entry then
+    return entry
+  end
+  entry = { file = at.path, ext = at.ext, stamp = stamp(dbs.fs, at.path) }
+  if dbs.fs.exists(at.path) == "file" then
+    local text, err = dbs.fs.read(at.path)
+    if not text then
+      E.raise("IOERR", "%s", tostring(err))
+    end
+    entry.source = text
+    entry.book = require("flatql.codec.xlsx.book").open(text, at.path)
+  end
+  dbs.books[at.path] = entry
+  return entry
+end
+
+---The sheet of a table: as an entry of a directory's files, and the workbook it is in.
+---@param entry table
+---@param info table
+---@param name string
+---@return table? file { name, path, ext, file, sheet, entry }
+function M.sheet(entry, info, name)
+  local sheet = entry.book and entry.book.by_name[name:lower()]
+  if not sheet then
+    return nil
+  end
+  local at = info.book
+  return {
+    name = sheet.name,
+    path = at.path,
+    ext = at.ext,
+    file = at.file,
+    sheet = sheet,
+    entry = entry,
+  }
+end
+
+---The names of the sheets that are tables, in the workbook's order.
+---@param entry table
+---@return string[]
+function M.names(entry)
+  local out = {}
+  for _, sheet in ipairs(entry.book and entry.book.sheets or {}) do
+    if entry.book:check(sheet) then
+      out[#out + 1] = sheet.name
+    end
+  end
+  return out
+end
+
+return M

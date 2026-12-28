@@ -579,9 +579,8 @@ local function relations(cx)
       for _, n in ipairs(s.unit.catalog:tables(s.inner)) do
         add(n)
       end
-      local info = s.unit.dirs[s.inner]
-      for _, f in pairs(info and info.files or {}) do
-        add(f.name)
+      for _, n in ipairs(s.unit:file_tables(s.inner)) do
+        add(n)
       end
     end
     if names ~= M.NAMES then

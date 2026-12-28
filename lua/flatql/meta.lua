@@ -167,7 +167,9 @@ local function database_list(dbs)
       file, kind = main_of(dbs, unit)
       origin = "main"
     else
-      file, kind = abspath(dbs, dbs.dirs[n].path), "dir"
+      local info = dbs.dirs[n]
+      file = abspath(dbs, info.book and info.book.path or info.path)
+      kind = info.book and "file" or "dir"
       origin = dbs.dirs[n].origin or "subdir"
     end
     rows[i] = {
@@ -228,8 +230,8 @@ local function table_list(dbs)
         add(n)
       end
       local info = u.dirs[inner]
-      for _, f in pairs(info and info.files or {}) do
-        add(f.name)
+      for _, n in ipairs(u:file_tables(inner)) do
+        add(n)
       end
       table.sort(names, by_name)
       for _, n in ipairs(names) do

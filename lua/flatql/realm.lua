@@ -216,7 +216,7 @@ M.BUILTIN = {
   },
   collations = { "binary", "c", "nocase", "rtrim", "ucs_basic" },
   ["cli.modes"] = { "csv", "json", "line", "list", "table", "yaml" },
-  formats = { "csv", "json", "jsonc", "yaml", "yml" },
+  formats = { "csv", "json", "jsonc", "xlsm", "xlsx", "yaml", "yml" },
   types = {},
   index_types = { "hash", "ordered" },
   table_functions = { "generate_series", "json_each", "json_tree", "jsonb_each", "jsonb_tree" },
@@ -423,12 +423,16 @@ function Realm:type(name)
   return get(self, "types", name:lower())
 end
 
----The extensions of the files that are tables, sorted.
+---The extensions of the files that are tables, and of those that are databases (workbooks) unless
+---only tables are asked for, sorted.
+---@param tables boolean?
 ---@return string[]
-function Realm:format_extensions()
+function Realm:format_extensions(tables)
   local out = {}
-  for ext in pairs(self.formats) do
-    out[#out + 1] = ext
+  for ext, d in pairs(self.formats) do
+    if not (tables and d.container) then
+      out[#out + 1] = ext
+    end
   end
   for ext in pairs(self.pending.formats) do
     out[#out + 1] = ext

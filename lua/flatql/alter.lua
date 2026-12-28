@@ -1215,7 +1215,7 @@ local function rename_table(session, s)
     E.raise("ERROR", 'relation "%s" already exists', new) -- a sequence's
   end
   require("flatql.domain").refuse_name(session, schema, new)
-  if d.unit.kind == "file" and sc == "main" then
+  if d.unit.table and sc == "main" then
     E.raise("ERROR", "the one table of a database of one file cannot be renamed")
   end
   local path = st and st.file and dbs:new_path(schema, new, st.ext or (def.format or ""):lower())
