@@ -5391,7 +5391,8 @@ end
 
 -- Order of values for ORDER BY: NULLs first ascending, last descending, unless NULLS
 -- FIRST / LAST says otherwise.
--- at: the place of each term's value in a and b, its own number without it.
+-- at: the place of each term's value in a and b, its own number without it. keys: values are equal
+-- only when their keys are (T.compare_keys), for what makes groups of the sorted rows.
 local function order_compare(terms, at)
   return function(a, b)
     for i, t in ipairs(terms) do
@@ -5408,7 +5409,7 @@ local function order_compare(terms, at)
         if t.nulls_first == (t.desc == true) and T.is_row(x) and T.is_row(y) then
           c = require("flatql.rowvalue").compare(x, y, true) -- NULLS LAST of its fields too
         else
-          c = compare(x, y, t.cmp)
+          c = (t.keys and T.compare_keys or compare)(x, y, t.cmp)
         end
         if t.desc then
           c = -c
@@ -5420,6 +5421,49 @@ local function order_compare(terms, at)
     end
     return 0
   end
+end
+
+---The groups of rows sorted by their GROUP BY values (the first n of each, before the row's own),
+---each made when its first row comes and given to take when its last one has; until take says that
+---it has enough.
+---@param rows fun(): table?
+---@param n integer
+---@param ncols integer
+---@param cmp fun(a: table, b: table): number
+---@param keyfns table the terms' key functions
+---@param new fun(vals: table, row: table): table
+---@param step fun(g: table, row: table, first: boolean?)
+---@param take fun(g: table): boolean?
+function M.late_groups(rows, n, ncols, cmp, keyfns, new, step, take)
+  local by, list = {}, {} -- (more than one when what sorts as equal has not one key)
+  local function done()
+    for _, g in ipairs(list) do
+      if take(g) then
+        return true
+      end
+    end
+  end
+  for vals in rows do
+    if list[1] and cmp(list[1].vals, vals) ~= 0 then
+      if done() then
+        return
+      end
+      by, list = {}, {}
+    end
+    local row = {}
+    for i = 1, ncols do
+      row[i] = vals[n + i]
+      vals[n + i] = nil
+    end
+    local key = T.tuple_key(vals, n, keyfns)
+    local g = by[key]
+    if not g then
+      by[key] = new(vals, row)
+      list[#list + 1] = by[key]
+    end
+    step(by[key], row, not g)
+  end
+  done()
 end
 
 ---What takes a query's result rows in the order they are made and gives them to take(row), in
@@ -7803,13 +7847,9 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       end
       local gterms = {}
       for i, g in ipairs(groups or {}) do
-        gterms[i] = { cmp = cmpfn(g.coll), nulls_first = true }
+        gterms[i] = { cmp = cmpfn(g.coll), nulls_first = true, keys = true }
       end
       local gcmp = order_compare(gterms)
-      -- With grouping sets (PostgreSQL nodeAgg.c), the rows are grouped once for each set,
-      -- the groups of a set after those of the set before; each group knows its set's terms
-      -- (member), for the GROUP BY terms' values and grouping().
-      local all = {}
       if type(rows) ~= "table" and s.grouping_sets and #s.grouping_sets > 1 then
         local list = {} -- (joined or read from the file once, read here for each set)
         each_row(rows, from, function(row)
@@ -7817,120 +7857,63 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         end)
         rows = list
       end
-      for _, set in ipairs(s.grouping_sets or { false }) do
-        local by, list = {}, {}
-        local function new_group(gvals, row)
-          local g = { vals = gvals, states = {}, seen = {}, pending = {}, rep = row }
-          for k, slot in ipairs(slots) do
-            g.states[k] = realm.init(slot.d, slot.ctx)
-          end
-          list[#list + 1] = g
-          return g
+      local ngroups = groups and #groups or 0
+      local function new_group(gvals, row)
+        local g = { vals = gvals, states = {}, seen = {}, pending = {}, rep = row }
+        for k, slot in ipairs(slots) do
+          g.states[k] = realm.init(slot.d, slot.ctx)
         end
-        each_row(rows, from, function(row)
-          if not where or truth(where.f(row)) then
-            local gkey, gvals = "", nil
-            if set then
-              -- A grouping set: its terms' values, NULL for the others.
-              gvals = {}
-              for i = 1, #groups do
-                gvals[i] = NULL
-              end
-              for _, gi in ipairs(set) do
-                gvals[gi] = groups[gi].f(row)
-              end
-              gkey = T.tuple_key(gvals, #groups, gkeyfns)
-            elseif groups then
-              gvals = {}
-              for i, g in ipairs(groups) do
-                gvals[i] = g.f(row)
-              end
-              gkey = T.tuple_key(gvals, #groups, gkeyfns)
-            end
-            local g = by[gkey]
-            local acc = 1
-            if not g then
-              g = new_group(gvals, row)
-              by[gkey] = g
-              acc = 0
-            end
-            local hit = acc_hit and acc or nil
-            for k, slot in ipairs(slots) do
-              local buf = slot.buf
-              for i = 1, slot.n do
-                buf[i] = slot.args[i].f(row)
-              end
-              local skip, filter = false, slot.filter
-              if filter then
-                if has_acc and slot.minmax then
-                  hit = acc
-                end
-                skip = not truth(filter.f(row))
-              end
-              if not skip and slot.distinct then
-                local seen = g.seen[k] or {}
-                g.seen[k] = seen
-                local dk = T.tuple_key(buf, 1, slot.keyfns)
-                skip = seen[dk] ~= nil
-                seen[dk] = true
-              end
-              if not skip and slot.order then
-                local args, okeys = {}, {}
-                for i = 1, slot.n do
-                  args[i] = buf[i]
-                end
-                for i, o in ipairs(slot.order) do
-                  okeys[i] = o.x.f(row)
-                end
-                local pending = g.pending[k] or {}
-                g.pending[k] = pending
-                pending[#pending + 1] = { args = args, keys = okeys }
-              elseif not skip then
-                local st, chosen = realm.step(slot.d, slot.ctx, g.states[k], buf, slot.n)
-                g.states[k] = st
-                if any_minmax and slot.minmax then
-                  hit = chosen and 0 or 1
-                end
-              end
-            end
-            if hit == nil or hit == 0 then
-              g.rep = row
-            end
+        return g
+      end
+      -- A row into its group; first: the group's first.
+      local function step(g, row, first)
+        local acc = first and 0 or 1
+        local hit = acc_hit and acc or nil
+        for k, slot in ipairs(slots) do
+          local buf = slot.buf
+          for i = 1, slot.n do
+            buf[i] = slot.args[i].f(row)
           end
-        end)
-        if (not groups or set and #set == 0) and #list == 0 then
-          local nulls = {}
-          for i = 1, ncols do
-            nulls[i] = NULL
-          end
-          local gvals
-          if set then
-            gvals = {}
-            for i = 1, #groups do
-              gvals[i] = NULL
+          local skip, filter = false, slot.filter
+          if filter then
+            if has_acc and slot.minmax then
+              hit = acc
             end
+            skip = not truth(filter.f(row))
           end
-          new_group(gvals, nulls)
-        end
-        if groups then
-          spill.sort(list, function(a, b)
-            return gcmp(a.vals, b.vals)
-          end)
-        end
-        local member
-        if set then
-          member = {}
-          for _, gi in ipairs(set) do
-            member[gi] = true
+          if not skip and slot.distinct then
+            local seen = g.seen[k] or {}
+            g.seen[k] = seen
+            local dk = T.tuple_key(buf, 1, slot.keyfns)
+            skip = seen[dk] ~= nil
+            seen[dk] = true
+          end
+          if not skip and slot.order then
+            local args, okeys = {}, {}
+            for i = 1, slot.n do
+              args[i] = buf[i]
+            end
+            for i, o in ipairs(slot.order) do
+              okeys[i] = o.x.f(row)
+            end
+            local pending = g.pending[k] or {}
+            g.pending[k] = pending
+            pending[#pending + 1] = { args = args, keys = okeys }
+          elseif not skip then
+            local st, chosen = realm.step(slot.d, slot.ctx, g.states[k], buf, slot.n)
+            g.states[k] = st
+            if any_minmax and slot.minmax then
+              hit = chosen and 0 or 1
+            end
           end
         end
-        for _, g in ipairs(list) do
-          g.member = member
-          all[#all + 1] = g
+        if hit == nil or hit == 0 then
+          g.rep = row
         end
       end
-      for _, g in ipairs(all) do
-        local env = { gs = g.member and g.vals, gin = g.member }
+      -- A group's row, when all of its rows are in it; true when there are enough.
+      local function out(g, member)
+        local env = { gs = member and g.vals, gin = member }
         for i = 1, ncols do
           env[i] = g.rep[i]
         end
@@ -7947,8 +7930,113 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           end
           env[ncols + k] = realm.final(slot.d, slot.ctx, g.states[k])
         end
-        if (not having or truth(having.f(env))) and put(env) then
+        return (not having or truth(having.f(env))) and put(env)
+      end
+      local mem = groups and spill.account(session)
+      -- With grouping sets (PostgreSQL nodeAgg.c), the rows are grouped once for each set,
+      -- the groups of a set after those of the set before; each group knows its set's terms
+      -- (member), for the GROUP BY terms' values and grouping().
+      for _, set in ipairs(s.grouping_sets or { false }) do
+        local by, list = {}, {}
+        local later -- the rows of groups that work_mem has no room for (M.late_groups)
+        local kept, room = 0, true
+        each_row(rows, from, function(row)
+          if not where or truth(where.f(row)) then
+            local gkey, gvals = "", nil ---@type string, any
+            if set then
+              -- A grouping set: its terms' values, NULL for the others.
+              gvals = {}
+              for i = 1, ngroups do
+                gvals[i] = NULL
+              end
+              for _, gi in ipairs(set) do
+                gvals[gi] = groups[gi].f(row)
+              end
+              gkey = T.tuple_key(gvals, ngroups, gkeyfns)
+            elseif groups then
+              gvals = {}
+              for i, g in ipairs(groups) do
+                gvals[i] = g.f(row)
+              end
+              gkey = T.tuple_key(gvals, ngroups, gkeyfns)
+            end
+            local g = by[gkey]
+            if g then
+              return step(g, row)
+            elseif later then
+              for i = 1, ncols do
+                gvals[ngroups + i] = row[i]
+              end
+              return later.add(gvals)
+            end
+            g = new_group(gvals, row)
+            by[gkey] = g
+            list[#list + 1] = g
+            if mem and room then
+              local size = 300 + 100 * #slots + spill.size(gvals, ngroups) + spill.size(row, ncols)
+              kept, mem.used = kept + size, mem.used + size
+              if mem.used > mem.limit and kept * 8 >= mem.limit then
+                later = spill.sorter(mem, ngroups + ncols, gcmp)
+                if not later.ready(row, ncols) then
+                  later, room = nil, false
+                end
+              end
+            end
+            return step(g, row, true)
+          end
+        end)
+        by = nil
+        if (not groups or set and #set == 0) and #list == 0 then
+          local nulls = {}
+          for i = 1, ncols do
+            nulls[i] = NULL
+          end
+          local gvals
+          if set then
+            gvals = {}
+            for i = 1, ngroups do
+              gvals[i] = NULL
+            end
+          end
+          list[1] = new_group(gvals, nulls)
+        end
+        if groups then
+          spill.sort(list, function(a, b)
+            return gcmp(a.vals, b.vals)
+          end)
+        end
+        local member
+        if set then
+          member = {}
+          for _, gi in ipairs(set) do
+            member[gi] = true
+          end
+        end
+        local enough
+        local function each(g)
+          enough = out(g, member)
+          return enough
+        end
+        local n = 0
+        -- (the groups in memory before these, of equal ones: they were first)
+        local function before(vals)
+          while n < #list and (not vals or gcmp(list[n + 1].vals, vals) <= 0) do
+            n = n + 1
+            if each(list[n]) then
+              return true
+            end
+          end
+        end
+        if later then
+          M.late_groups(later.rows(), ngroups, ncols, gcmp, gkeyfns, new_group, step, function(g)
+            return before(g.vals) or each(g)
+          end)
+        end
+        if enough or before() then
           break
+        end
+        if mem then
+          mem.used = mem.used - kept
         end
       end
     end
@@ -8381,7 +8469,7 @@ local function compound(session, s, param, outer, rec)
       paramtype.columns(session, { m })
     end
     keyfns[i] = m.coll and m.coll.key or false
-    sorted[i] = { cmp = cmpfn(m.coll), nulls_first = true }
+    sorted[i] = { cmp = cmpfn(m.coll), nulls_first = true, keys = true }
   end
   if T.rows then
     for _, c in ipairs(cores) do

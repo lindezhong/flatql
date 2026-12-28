@@ -1425,6 +1425,26 @@ function M.compare(a, b, collate)
   return 0
 end
 
+---compare, but 0 only for values of one key(): a decimal beside a REAL is compared exactly, with
+---the number M.shortest is. So it is an order (compare says that 2^53 as a REAL equals two decimals
+---that differ), and sorting by it brings the values of a group together.
+---@param a flatql.Value
+---@param b flatql.Value
+---@param collate (fun(a: string, b: string): integer)?
+---@return integer
+function M.compare_keys(a, b, collate)
+  local c = M.compare(a, b, collate)
+  if c == 0 and type(a) == "table" and type(b) == "table" then
+    local ma, mb = getmetatable(a), getmetatable(b)
+    if ma == REAL_MT and mb == DEC_MT then
+      return N.compare(as_int(M.shortest(a.n)), b)
+    elseif ma == DEC_MT and mb == REAL_MT then
+      return N.compare(a, as_int(M.shortest(b.n)))
+    end
+  end
+  return c
+end
+
 ---A Lua table key for a value, equal for values SQL finds equal (design 13.6): numbers
 ---(1, 1.0 and true share a key), text and blobs apart, NULL itself. A decimal that is not the
 ---number M.shortest of a REAL has a key of its own, though it may compare equal to it (numeric.lua

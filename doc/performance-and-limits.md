@@ -333,15 +333,16 @@ and since 0.14.0:
 | `SELECT count(*) FROM l WHERE id IN (SELECT id FROM o)` | 1096 MB | 206 MB |
 | `SELECT * FROM l` | 1086 MB | 179 MB |
 | `SELECT * FROM l ORDER BY qty` | 1080 MB | 229 MB |
-| `SELECT id, count(*) FROM l GROUP BY id` (a million groups) | 1346 MB | 912 MB |
+| `SELECT id, count(*) FROM l GROUP BY id` (a million groups) | 1346 MB | 284 MB |
 
 - **Passed on, not kept**: the rows of the only subquery, view, CTE or table function in a `FROM`;
   those of a `UNION ALL` in one; those an `ORDER BY` with a `LIMIT` leaves out.
 - **In a [temporary file](#temporary-files-work_mem) when they are many**: the rows an `ORDER BY`
-  sorts, and the result that `db:rows`, `stmt:rows` and the command line give row by row.
+  sorts, those of a `GROUP BY`'s groups that have no room, and the result that `db:rows`,
+  `stmt:rows` and the command line give row by row.
 - **Kept in memory until the statement ends**: the rows a window function takes, a row for each
-  group and each `DISTINCT` one, the values of an `IN (SELECT ...)`, the rows of a subquery that is
-  joined, of a CTE named twice, and of `UNION`, `INTERSECT`, `EXCEPT`.
+  `DISTINCT` one, the values of an `IN (SELECT ...)`, the rows of a subquery that is joined, of a
+  CTE named twice, and of `UNION`, `INTERSECT`, `EXCEPT`.
 
 ## Temporary files: `work_mem`
 
@@ -357,7 +358,12 @@ messages are the same with any value. The queries of the table above, on LuaJIT:
 |---|---|---|---|
 | `SELECT * FROM l` | 312 MB, 2.5 s | 179 MB, 3.2 s | 60 MB, 3.0 s |
 | `SELECT * FROM l ORDER BY qty` | 330 MB, 3.8 s | 229 MB, 6.7 s | 73 MB, 5.9 s |
+| `SELECT id, count(*) FROM l GROUP BY id` | 1456 MB, 7.9 s | 284 MB, 9.9 s | 94 MB, 10.1 s |
 
+- **`GROUP BY`** makes groups in memory while there is room. Then these go on, and the rows of
+  other groups are sorted by the `GROUP BY` terms, in the file, so that one more group at a time
+  is made of them. A query of a few thousand groups writes nothing. What one group collects
+  (`count(DISTINCT x)`, `string_agg`, `array_agg`) stays in memory.
 - **Where**: the first directory that can be written of `FLATQL_TMPDIR`, the system's own variable
   (`TMPDIR`; on Windows `TMP`, then `TEMP`) and the system's temporary directory (`/tmp`; on
   Windows what `GetTempPath` gives). The `lfs` and `stdlib` backends leave the choice to the C

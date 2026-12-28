@@ -217,6 +217,13 @@ describe("work_mem", function()
     "SELECT count(*), sum(id) FROM (SELECT id FROM t ORDER BY k, id LIMIT -1 OFFSET 10)",
     "SELECT id, (SELECT count(*) FROM (SELECT id FROM t ORDER BY k LIMIT 9)) FROM t WHERE id < 5",
     "SELECT DISTINCT k FROM t ORDER BY k % 10, k",
+    "SELECT id, count(*), max(s) FROM t GROUP BY id",
+    "SELECT id % 1700, s, min(k), string_agg(id, '+' ORDER BY k DESC) FROM t GROUP BY 1",
+    "SELECT id % 1700, s, count(*) FROM t GROUP BY 1",
+    "SELECT id % 1700, s, max(k) FILTER (WHERE k > 1000) FROM t GROUP BY 1",
+    "SELECT nullif(id % 900, 7) AS g, sum(k), count(DISTINCT k), id FROM t GROUP BY g ORDER BY 2, 1",
+    "SELECT k, id % 13, count(*), grouping(k) FROM t GROUP BY ROLLUP (k, id % 13)",
+    "SELECT s, count(*) FROM t GROUP BY s HAVING max(id) % 3 = 0 LIMIT 900 OFFSET 20",
   }
 
   it("changes no result and no order", function()
@@ -234,6 +241,35 @@ describe("work_mem", function()
     end
     assert.is_true(made.open >= #QUERIES)
     assert.are.equal(made.open, made.closed)
+  end)
+
+  it("groups the same whichever group is the first without room", function()
+    local dbs = {}
+    for i = 1, 2 do
+      dbs[i] = assert(flatql.open(":memory:"))
+      assert(dbs[i]:exec([[CREATE TABLE g (id INTEGER, a TEXT COLLATE NOCASE, b REAL);
+        CREATE TABLE n (id INTEGER, v);
+        INSERT INTO n SELECT value, CASE value % 5 WHEN 0 THEN 9007199254740993
+          WHEN 1 THEN CAST(9007199254740992 AS REAL) WHEN 2 THEN 9007199254740992 WHEN 3 THEN 0.1
+          ELSE CAST(0.1 AS REAL) END FROM generate_series(1, 60);
+        INSERT INTO g SELECT value, CASE WHEN value % 11 = 0 THEN NULL WHEN value % 2 = 0 THEN 'K'
+          ELSE 'k' END || value * 7 % 23, value % 3 / 2.0 FROM generate_series(1, 120)]]))
+    end
+    assert(dbs[1]:exec("PRAGMA work_mem = 0"))
+    for _, sql in ipairs({
+      "SELECT a, b, count(*), min(id), group_concat(id) FROM g GROUP BY a, b",
+      "SELECT 1, count(*), sum(id) FROM g GROUP BY b * 0",
+      -- (a REAL compares equal to decimals that differ from each other)
+      "SELECT v, count(*), min(id) FROM n GROUP BY v",
+      "SELECT -v, count(*), min(id) FROM n GROUP BY v * -1, id % 2",
+      "SELECT a, count(*) FROM g GROUP BY GROUPING SETS ((a), (), (a, b))",
+    }) do
+      local want = all(dbs[1], sql)
+      for kib = 1, 30 do
+        assert(dbs[2]:exec("PRAGMA work_mem = " .. kib))
+        assert.are.equal(want, all(dbs[2], sql))
+      end
+    end
   end)
 
   it("is a setting: 64 MB, an option, a PRAGMA in KiB", function()
@@ -283,13 +319,16 @@ describe("work_mem", function()
       "SELECT * FROM a",
       "SELECT * FROM a ORDER BY k",
       "SELECT v, id FROM a ORDER BY k DESC LIMIT 500",
+      "SELECT id, v, count(*) FROM a GROUP BY id",
+      "SELECT v, k, count(*) FROM a GROUP BY v, k",
+      "SELECT id % 700, v, sum(k) FROM a WHERE id <> 1 GROUP BY 1",
     }) do
       assert.are.equal(all(plain, sql), all(db, sql))
     end
   end)
 
   it("fails the statement when the disk is full, and closes the files", function()
-    for _, sql in ipairs({ QUERIES[1], QUERIES[3] }) do
+    for _, sql in ipairs({ QUERIES[1], QUERIES[3], QUERIES[10] }) do
       for full = 0, 1 do
         local own, made = counted({ full = full })
         local db = assert(flatql.open(":memory:", { fs = own, work_mem = 1 }))
@@ -307,7 +346,7 @@ describe("work_mem", function()
   it("fails when the file does not give back what was written", function()
     local db = assert(flatql.open(":memory:", { fs = (counted({ short = true })), work_mem = 1 }))
     assert(db:exec(ROWS))
-    for _, sql in ipairs({ QUERIES[1], QUERIES[3] }) do
+    for _, sql in ipairs({ QUERIES[1], QUERIES[3], QUERIES[10] }) do
       local ok, err = pcall(all, db, sql) ---@type boolean, any
       assert.is_false(ok)
       assert.are.equal("IOERR", err.code)

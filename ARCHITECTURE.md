@@ -342,7 +342,7 @@ open(path, opts)
   │             terms on an index's → its rows, otherwise a full scan; joins
   │             (join.lua) one table at a time, hashed on `=` between the sides
   ▼ executor    scan · filter · group (hash by types.tuple_key) · having · windows
-  │             (window.lua) · project · distinct · sort (stable, sort.lua) ·
+  │             (window.lua) · project · distinct · sort (stable, sort.lua, spill.lua) ·
   │             offset / limit; DML with STRICT
   │             types, NOT NULL, PRIMARY KEY / UNIQUE; every change journaled (txn.lua)
   ▼ rows        to db:rows / the CLI
@@ -1043,6 +1043,12 @@ the handle; 64 MB, 0: no limit) bounds the rows a statement keeps:
   small files would be slower and free little). `spill.sorter` (ORDER BY) writes what it has as a
   sorted run and goes on; the runs are merged 16 at a time, equal rows in the order they came, as
   SQLite's `vdbesort.c`. `spill.list` (a SELECT's result) writes its rows as they come.
+- Groups beyond the limit (planner `feed`): those made go on taking their rows, the rows of new ones
+  go to a sorter, behind their GROUP BY values. After the last row these come group by group
+  (`M.late_groups`) and are merged with the sorted list of the others. An aggregate's state, an
+  extension's say, is never written, and each group takes its rows in the order they were read.
+  They are compared by `types.compare_keys`, which finds only values of one key equal; `compare` has
+  2^53 as a REAL equal to two decimals that differ, so it cannot bring equal ones together.
 - A result is written only for who takes its rows one at a time: `db:rows`, `stmt:rows` and the
   command line pass `reading` to `executor.program` and may get the result's `more`, an iterator,
   instead of `rows`. The statement has ended by then; the file is closed after the last row, or

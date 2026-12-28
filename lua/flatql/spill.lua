@@ -60,7 +60,10 @@ end
 -- inside: a field of a boxed value, which may be a plain table (a long decimal's digits).
 local function put(out, k, v, inside)
   local t = type(v)
-  if t == "number" then
+  if v == nil then -- (a column of a streamed table that the query does not read)
+    out[k + 1] = "u"
+    return k + 1
+  elseif t == "number" then
     out[k + 1] = number_text(v)
     return k + 1
   elseif t == "string" then
@@ -126,6 +129,8 @@ local function get(s, i)
     return sub(s, from, from + n - 1), from + n
   elseif c == 110 then -- n
     return NULL, i + 1
+  elseif c == 117 then -- u
+    return nil, i + 1
   elseif c == 102 then -- f
     local e = find(s, ";", i, true)
     local x = sub(s, i + 1, e - 1)
@@ -137,9 +142,10 @@ local function get(s, i)
   local n
   n, i = count_at(s, i + 1)
   for _ = 1, n do
-    local key
+    local key, x ---@type any, any
     key, i = get(s, i)
-    v[key], i = get(s, i)
+    x, i = get(s, i)
+    v[key] = x ---@diagnostic disable-line: need-check-nil
   end
   local mt = MTS[string.char(c)]
   return mt and setmetatable(v, mt) or v, i
@@ -357,7 +363,7 @@ end
 ---@param n integer
 ---@param cmp fun(a: table, b: table): number
 ---@param best integer?
----@return { add: fun(row: table), rows: fun(): fun(): table? }
+---@return { add: fun(row: table), rows: (fun(): fun(): table?), ready: function }
 function M.sorter(mem, n, cmp, best)
   local list, m, kept = {}, 0, 0
   local f, runs = nil, {}
@@ -409,6 +415,22 @@ function M.sorter(mem, n, cmp, best)
         end
         m, bound = best, list[best]
       end
+    end,
+    -- Whether rows can go to a file: there is one, and it takes this one's first n values.
+    ready = function(row, k)
+      f = f or mem and open_file(mem)
+      if not f then
+        return false
+      end
+      local out, at = {}, 0
+      for i = 1, k do
+        local after = put(out, at, row[i])
+        if not after then
+          return false
+        end
+        at = after
+      end
+      return true
     end,
     rows = function()
       if #runs > 0 and m > 0 and mem then
