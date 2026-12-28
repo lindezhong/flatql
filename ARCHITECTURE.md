@@ -1047,7 +1047,9 @@ value     text (the literal), kind, data           replaced whole by set_value
   `new_record` (one line, indented as the record before it; YAML block style),
   `new_field` (on the record's line, or a line of its own indented as its last field;
   after a trailing comma).
-- One scanner per codec builds either the CST or the values only (`parse` / `decode`);
+- One scanner per codec builds either the CST or the values only (`parse` / `decode`). At its
+  end it lets go of the text, the lines and the lists its inner functions share: LuaJIT's
+  compiled code holds those functions, so a large file's would stay (`codec_memory_spec`);
   errors are `CORRUPT` with the file, line and column. Input must be UTF-8: a UTF-16 byte
   order mark or invalid bytes (a GBK file) are refused with a hint.
 - JSON: RFC 8259 plus comments and trailing commas (JSONC); a table is an array of

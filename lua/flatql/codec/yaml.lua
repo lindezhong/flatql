@@ -729,24 +729,22 @@ local function scan(text, ctx, want_cst)
     end
   end
   local records, rows, columns, seen = {}, {}, {}, {}
+  -- What scan gives, its last call. LuaJIT's compiled code holds the functions above, and they
+  -- the text, its lines and the rows: let go, or a large file stays in memory (json.lua too).
   local function finish(tail)
+    local out = doc
     doc.head = concat(head)
     doc.tail = tail or ""
     doc.records = records
     doc.columns = columns
-    if want_cst then
-      return doc
+    if not want_cst then
+      out = { columns = columns, rows = rows }
+      if doc.schema then -- (its text around the rows: storage.describe)
+        out.schema, out.head, out.tail = doc.schema, doc.head, doc.tail
+      end
     end
-    if doc.schema then -- (its text around the rows: storage.describe)
-      return {
-        columns = columns,
-        rows = rows,
-        schema = doc.schema,
-        head = doc.head,
-        tail = doc.tail,
-      }
-    end
-    return { columns = columns, rows = rows }
+    text, L, head, doc, records, rows, columns, seen = nil, nil, nil, nil, nil, nil, nil, nil
+    return out
   end
   if k > #L then
     return finish()

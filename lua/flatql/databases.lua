@@ -1515,7 +1515,7 @@ end
 -- and, once a write needed it, the CST. The multipliers are measured (doc/performance-and-
 -- limits.md: 10k-row files, the largest of Lua 5.1, 5.4 and LuaJIT, rounded up); a format
 -- not listed takes the default.
-local VALUES = { json = 5, jsonc = 5, csv = 12, yaml = 20, yml = 20 }
+local VALUES = { json = 5, jsonc = 5, csv = 12, yaml = 7, yml = 7 }
 local CST = { json = 55, jsonc = 55, csv = 135, yaml = 75, yml = 75 }
 local VALUES_DEFAULT, CST_DEFAULT = 12, 100
 M.CACHE_MULTIPLIERS = { values = VALUES, cst = CST }

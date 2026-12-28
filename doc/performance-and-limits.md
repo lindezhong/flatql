@@ -254,7 +254,7 @@ attached one) has its own.
 - **What a table weighs** is estimated from its file, not measured (`collectgarbage` is
   never called): the text, plus the values at a multiple of it, plus the concrete syntax
   tree once a write made it. The multiples, measured on 10k-row files (the largest of Lua
-  5.1, 5.4 and LuaJIT): json 5 and 55, csv 12 and 135, yaml 20 and 75; another format 12
+  5.1, 5.4 and LuaJIT): json 5 and 55, csv 12 and 135, yaml 7 and 75; another format 12
   and 100. `db:cache_stats()` gives the estimate (`bytes`), the tables held and how
   many were let go.
 - **What goes** when the estimate is over: the least recently used tables first lose
@@ -274,7 +274,7 @@ attached one) has its own.
 | integers | exact up to ±(2⁵³−1) on every Lua (Lua 5.1 and LuaJIT have only doubles); arithmetic beyond gives a decimal, which an INTEGER column does not take |
 | decimals | exact; a `DECIMAL(p, s)` has p up to 1000 digits, a `DECIMAL` up to 131072 before the point and 16383 after it (PostgreSQL's limits). One of up to 15 digits costs about as much as a REAL, a longer one twice to four times, a division more |
 | text | UTF-8; convert other encodings (GBK, Latin-1) first |
-| memory | the tables a handle has used, about 4 to 20 times their files' size read only (yaml on LuaJIT the most), 40 to 130 times once written to, unless [`cache_size`](#memory-and-cache_size) bounds it; LuaJIT's GC64 builds (the default since 2.1 on x86-64) have no 2 GB limit |
+| memory | the tables a handle has used, about 4 to 16 times their files' size read only (csv on Lua 5.1 the most), 40 to 155 times once written to, unless [`cache_size`](#memory-and-cache_size) bounds it; LuaJIT's GC64 builds (the default since 2.1 on x86-64) have no 2 GB limit |
 | durability | with the `ffi` backend a commit survives a power loss (fsync); with `lfs` and `stdlib` a process crash only |
 | concurrency | optimistic: a commit fails with `BUSY_SNAPSHOT` if a file it read changed ([Transactions](transactions-and-concurrency.md)) |
 | attached databases | 10 per handle |

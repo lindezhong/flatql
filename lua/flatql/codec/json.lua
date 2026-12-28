@@ -497,20 +497,19 @@ local function scan(text, ctx, want_cst)
   if after <= n then
     fail(after, "text after the JSON value")
   end
+  local out = doc
   if want_cst then
     doc.columns = columns
-    return doc
+  else
+    out = { columns = columns, rows = rows }
+    if doc.schema then -- (its text around the rows: storage.describe)
+      out.schema, out.head, out.tail = doc.schema, doc.head, doc.tail
+    end
   end
-  if doc.schema then -- (its text around the rows: storage.describe)
-    return {
-      columns = columns,
-      rows = rows,
-      schema = doc.schema,
-      head = doc.head,
-      tail = doc.tail,
-    }
-  end
-  return { columns = columns, rows = rows }
+  -- LuaJIT's compiled code holds the functions above, and they the text and the rows: let go,
+  -- or a large file stays in memory (yaml.lua too).
+  text, doc, records, rows, columns, seen = nil, nil, nil, nil, nil, nil
+  return out
 end
 
 ---The CST of a JSON(C) text (codec/cst.lua). doc.records is nil when it is valid JSON
