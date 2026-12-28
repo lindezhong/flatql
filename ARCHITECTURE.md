@@ -1054,6 +1054,11 @@ value     text (the literal), kind, data           replaced whole by set_value
   compiled code holds those functions, so a large file's would stay (`codec_memory_spec`);
   errors are `CORRUPT` with the file, line and column. Input must be UTF-8: a UTF-16 byte
   order mark or invalid bytes (a GBK file) are refused with a hint.
+- YAML's and CSV's `decode` read plain records without the scanner's table for each line or
+  field (`quick`, `quick_items`): a YAML record like the first in its indentation with a field
+  a line, a CSV record without doubled quotes. Any other record is read by the scanner,
+  alone; at what may be an error the YAML scanner reads the whole text, so what is accepted
+  and every message are its own (`spec/codec/quick_spec.lua` compares them on random texts).
 - JSON: RFC 8259 plus comments and trailing commas (JSONC); a table is an array of
   objects, a key appears once in a record; other JSON parses but is no table; nesting
   stops at 512; a nested value is a JSON value, written spaced (`{"a": [1, 2]}`) when

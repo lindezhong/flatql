@@ -15,9 +15,9 @@ takes about twice as long:
 | | 1k rows | 10k rows | 100k rows |
 |---|---|---|---|
 | file size (json / csv / yaml) | 93 / 37 / 80 KB | 0.96 / 0.39 / 0.83 MB | 9.9 / 4.2 / 8.5 MB |
-| open and first query: json | 7 ms | 70 ms | 1.4 s |
-| open and first query: csv | 4 ms | 44 ms | 0.9 s |
-| open and first query: yaml | 14 ms | 190 ms | 2.9 s |
+| open and first query: json | 7 ms | 74 ms | 1.1 s |
+| open and first query: csv | 4 ms | 26 ms | 0.4-0.5 s |
+| open and first query: yaml | 6 ms | 50 ms | 0.65 s |
 | a query over every row, after that | 0.05 ms | 0.3-0.9 ms | 20-30 ms |
 | a lookup by primary key | 20 µs | 20 µs | 20 µs |
 | UPDATE of one row and its commit: json | 2.2 ms | 31-39 ms | 0.35 s |
@@ -25,7 +25,10 @@ takes about twice as long:
 | the same: yaml | 2.7 ms | 42 ms | 0.5 s |
 | memory the open table keeps | 0.4 MB | 5 MB | 30 MB |
 
-- **Opening** reads and decodes the file. A table only read is decoded to its values;
+- **Opening** reads and decodes the file. YAML is fastest with a field a line and its values
+  plain or quoted: a record with a nested block, a `|` text or in `{...}` takes about six
+  times as long as such a one, a CSV record with a doubled quote four times. A table only
+  read is decoded to its values;
   the first write to it parses it again with the concrete syntax tree that keeps its
   layout (about twice the time of a read and several times the memory, for as long as
   the handle keeps the table).

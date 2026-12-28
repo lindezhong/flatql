@@ -147,7 +147,10 @@ local function lines_of(text)
   return L
 end
 
-local function scan(text, ctx, want_cst)
+-- want_cst: the CST, else the values; one_line: instead a function that reads the value of a field
+-- on one line, raw after its key (quick_items; it raises what quick does not take).
+---@return any
+local function scan(text, ctx, want_cst, one_line)
   local file = ctx and ctx.file
   txt.check(text, file)
   local number = ctx and ctx.number or function(lit, _)
@@ -708,6 +711,28 @@ local function scan(text, ctx, want_cst)
     return parts
   end
 
+  if one_line then
+    local line = { s = "", eol = "", pos = 1 }
+    L[1] = line
+    return function(raw_value)
+      line.s = raw_value
+      local c = byte(raw_value, 1)
+      if c == 35 then -- # (a nested block under it does not fit)
+        return NULL
+      elseif c == 124 then -- |
+        fail(1, 1, "goes on below")
+      end
+      local tok, after = scalar(1, 1, false)
+      rest_of_line(1, after)
+      if tok.type == "int" or tok.type == "float" then
+        return number(tok.data, tok.type)
+      elseif tok.kind == "flow" then
+        return nested(tok.text, "flow", tok.data)
+      end
+      return tok.data
+    end
+  end
+
   -- The document.
   local doc = { eol = find(text, "\r\n", 1, true) and "\r\n" or "\n" }
   local head = { bom }
@@ -997,11 +1022,218 @@ function M.parse(text, ctx)
   return scan(text, ctx, true)
 end
 
+-- The quick reader: values only, without a table for each line, for what flatql and most
+-- programs write: a record a sequence item, each like the first in its indentation, a field a
+-- line. A record that is another (a block under a key, a flow mapping) is read by scan, alone.
+-- At anything it is not sure of it gives nil, and scan reads the text, and says what is wrong.
+
+-- A first character that makes a plain scalar something else, or may.
+local SPECIAL = {}
+for c in ("&*!>%@`,]}[{|\"'#?"):gmatch(".") do
+  SPECIAL[byte(c)] = true
+end
+-- One that a number starts with, or a null's "~".
+local NUMERIC = { [43] = true, [45] = true, [46] = true, [126] = true }
+for c = 48, 57 do
+  NUMERIC[c] = true
+end
+
+-- The value of a field that is at from .. last of the text, c its first byte; nil when it goes on
+-- below or is an error. odd: reads one that is not simple (an escape, a flow collection, a comment
+-- after it); number: ctx.number.
+local function quick_value(text, from, last, c, odd, number)
+  local raw = sub(text, from, last)
+  if c == 34 and find(raw, '^"[^"\\]*"$') or c == 39 and find(raw, "^'[^']*'$") then
+    return sub(raw, 2, -2)
+  elseif
+    SPECIAL[c]
+    or find(raw, " #", 1, true)
+    or find(raw, ":", 1, true) and (find(raw, ": ", 1, true) or find(raw, ":%s*$"))
+    or c == 45 and (byte(raw, 2) == 32 or find(raw, "^%-%s*$"))
+  then
+    local ok, value = pcall(odd, raw)
+    if ok then
+      return value
+    end
+    return nil
+  end
+  local z = byte(raw, -1)
+  if z == 32 or z >= 9 and z <= 13 then
+    raw = raw:gsub("%s+$", "")
+  end
+  if NUMERIC[c] then
+    local kind, v = M.resolve(raw)
+    if number and (kind == "int" or kind == "float") then
+      return number(v, kind)
+    end
+    return v
+  elseif NULLS[raw] then
+    return NULL
+  end
+  local b = BOOLS[raw]
+  if b ~= nil then
+    return b
+  end
+  return raw
+end
+
+-- Whether the line at i is blank or a comment.
+local function blank(text, i)
+  return find(text, "^[ \t]*\r?\n", i) or find(text, "^[ \t]*#", i) or find(text, "^[ \t]*$", i)
+end
+
+-- The start of the line after the record that the line at i is in: the next item (its dash
+-- after the spaces dash) or what else is at the margin, or the end. Whether the line before is
+-- blank or a comment.
+local function record_end(text, i, dash)
+  local n, width = #text, #dash
+  while true do
+    local nl = find(text, "\n", i, true)
+    if not nl then
+      return n + 1, blank(text, i)
+    end
+    local c, d = byte(text, nl + 1), byte(text, nl + 1 + width)
+    if
+      not c
+      or c ~= 32 and c ~= 9 and c ~= 10 and c ~= 13 and c ~= 35
+      or d == 45 and find(text, "^" .. dash .. "%-[ \r\n]", nl + 1)
+    then
+      return nl + 1, blank(text, i)
+    end
+    i = nl + 1
+  end
+end
+
+-- The records from i on, the first item's line: rows and columns, and where they end: after the
+-- last one's lines; more: whether a key at the margin follows (a mapping's next).
+local function quick_items(text, i, ctx, mapping)
+  local dash, gap = text:match("^( *)%-( +)", i)
+  if not dash then
+    return nil
+  end
+  local item, inner = dash .. "-" .. gap, dash .. " " .. gap
+  local number, odd = ctx and ctx.number, scan("", ctx, false, true)
+  local rows, columns, seen = {}, {}, {}
+  local row, start -- the record, and where it starts
+  -- How many records scan reads at a time: twice as many while none between is read here.
+  local batch = 1
+  local n, stop = #text, i
+  while i <= n do
+    local _, e, prefix, key = find(text, "^([ %-]*)([%w_\128-\255][%w_%-\128-\255]*):", i)
+    local nl = find(text, "\n", i, true) or n + 1
+    local value
+    if prefix == item then
+      batch = start and 1 or batch
+      row, start = {}, i
+      rows[#rows + 1] = row
+    end
+    if prefix == item or prefix == inner and start and row[key] == nil then
+      local last = byte(text, nl - 1) == 13 and nl <= n and nl - 2 or nl - 1
+      local from = e + 1
+      local c = byte(text, from)
+      local spaced = from > last or c == 32 or c == 9 -- (a:b is no key)
+      while from <= last and (c == 32 or c == 9) do
+        from = from + 1
+        c = byte(text, from)
+      end
+      if from > last then
+        value = NULL -- (a nested block's first line does not fit)
+      elseif spaced then
+        value = quick_value(text, from, last, c, odd, number)
+      end
+    end
+    if value ~= nil then
+      row[key] = value
+      if not seen[key] then
+        seen[key] = true
+        columns[#columns + 1] = key
+      end
+      i = nl + 1
+      stop = i
+    elseif blank(text, i) then
+      i = nl + 1
+    elseif prefix == "" and row then
+      return rows, columns, stop, true
+    else
+      -- The record by itself, or with the next ones when the one before was read so too.
+      if find(text, "^" .. dash .. "%-", i) and start ~= i then
+        rows[#rows + 1] = {}
+        start = i
+      end
+      if not start then
+        return nil
+      end
+      local after, many = i, 0
+      local trailing
+      repeat
+        after, trailing = record_end(text, after, dash)
+        many = many + 1
+      until many == batch or not find(text, "^" .. dash .. "%-[ \r\n]", after)
+      if mapping and trailing then
+        return nil -- (is it the record's, or the mapping's tail?)
+      end
+      local ok, t = pcall(scan, sub(text, start, after - 1), ctx, false)
+      if not ok or #t.rows ~= many or t.schema then
+        return nil
+      end
+      row = t.rows[1]
+      for x = 1, many do
+        rows[#rows + (x > 1 and 1 or 0)] = t.rows[x]
+      end
+      for _, name in ipairs(t.columns) do
+        if not seen[name] then
+          seen[name] = true
+          columns[#columns + 1] = name
+        end
+      end
+      batch = batch < 256 and batch * 2 or batch
+      start, i, stop = nil, after, after
+    end
+  end
+  return rows, columns, stop, false
+end
+
+local function quick(text, ctx)
+  txt.check(text, ctx and ctx.file)
+  -- The first line that is not blank or a comment.
+  local i = sub(text, 1, 3) == "\239\187\191" and 4 or 1
+  while blank(text, i) do
+    local nl = find(text, "\n", i, true)
+    if not nl then
+      return nil
+    end
+    i = nl + 1
+  end
+  if find(text, "^ *%- ", i) then
+    local rows, columns, _, more = quick_items(text, i, ctx, false)
+    return rows and not more and { columns = columns, rows = rows } or nil
+  end
+  -- A mapping: its rows, then the rest as a text of its own.
+  local _, at = find(text, "\nrows:[ \t]*\r?\n", i - 1)
+  local first = at and at + 1
+  while first and first <= #text and blank(text, first) do
+    first = (find(text, "\n", first, true) or #text) + 1
+  end
+  local rows, columns, stop
+  if first then
+    rows, columns, stop = quick_items(text, first, ctx, true)
+  end
+  if not rows or not stop then
+    return nil
+  end
+  local ok, out = pcall(scan, sub(text, 1, at) .. sub(text, stop), ctx, false)
+  if not ok or not out.schema or #out.rows > 0 then
+    return nil
+  end
+  out.columns, out.rows = columns, rows
+  return out
+end
+
 ---The values: { columns, rows = { { [key] = value } } }; numbers through
 ---ctx.number(literal, "int" | "float"), flow collections through ctx.nested(text); schema: a
 ---mapping's keys but rows, a tree.
 function M.decode(text, ctx)
-  return scan(text, ctx, false)
+  return quick(text, ctx) or scan(text, ctx, false)
 end
 
 ---A block mapping that is no table, whole, as a tree (a schema in a file of its own).

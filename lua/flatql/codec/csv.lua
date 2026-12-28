@@ -24,6 +24,65 @@ local function delimiter(ctx)
   return d
 end
 
+-- The records from i on, their values only, put in rows: where the first one is that has a field
+-- the scanner has to look at (a doubled quote, a quote in the middle, too few or too many
+-- fields), or the end. Without a table for each field.
+local function quick(text, i, columns, d, rows)
+  local n, ncol, db = #text, #columns, byte(d)
+  local quote = find(text, '"', i, true) or n + 1 -- the next one, and the next delimiter
+  local delim = find(text, d, i, true) or n + 1
+  while i <= n do
+    local at, row = i, {}
+    if byte(text, i) == 10 or byte(text, i) == 13 then
+      return at -- (a blank line)
+    end
+    local nl = find(text, "\n", i, true) or n + 1
+    for k = 1, ncol do
+      if quote < i then
+        quote = find(text, '"', i, true) or n + 1
+      end
+      local j -- after the field
+      if quote == i then
+        local q = find(text, '"', i + 1, true)
+        if not q then
+          return at
+        end
+        row[columns[k]], j = sub(text, i + 1, q - 1), q + 1
+        if nl < j then
+          nl = find(text, "\n", j, true) or n + 1
+        end
+        if k < ncol and byte(text, j) ~= db then
+          return at -- (a doubled quote too)
+        end
+      else
+        if delim < i then
+          delim = find(text, d, i, true) or n + 1
+        end
+        if quote < nl and quote < delim or (delim < nl) ~= (k < ncol) then
+          return at
+        end
+        j = k < ncol and delim or nl
+        if k == ncol and nl <= n and nl > i and byte(text, nl - 1) == 13 then
+          j = nl - 1
+        end
+        row[columns[k]] = j > i and sub(text, i, j - 1) or NULL
+      end
+      i = j + 1
+      if k == ncol then
+        if byte(text, j) == 13 and j + 1 == nl then
+          j = nl
+        end
+        if j ~= nl then
+          return at
+        end
+        i = nl + 1
+      end
+    end
+    rows[#rows + 1] = row
+  end
+  return i
+end
+
 -- The scanner: a line at a time. cst: keep text and build records; else values only.
 local function scan(text, ctx, want_cst)
   local file = ctx and ctx.file
@@ -123,8 +182,11 @@ local function scan(text, ctx, want_cst)
   }
   local records, rows = {}, {}
   while i <= n do
+    if not want_cst then
+      i = quick(text, i, columns, d, rows)
+    end
     -- Blank lines up to the end of the text are its tail.
-    if not find(text, "[^\r\n]", i) then
+    if i > n or not find(text, "[^\r\n]", i) then
       break
     end
     local at = i
