@@ -315,6 +315,7 @@ build = {
     ["flatql.partial"] = "lua/flatql/partial.lua",
     ["flatql.pattern"] = "lua/flatql/pattern.lua",
     ["flatql.period"] = "lua/flatql/period.lua",
+    ["flatql.partjoin"] = "lua/flatql/partjoin.lua",
     ["flatql.planner"] = "lua/flatql/planner.lua",
     ["flatql.printf"] = "lua/flatql/printf.lua",
     ["flatql.ptf"] = "lua/flatql/ptf.lua",

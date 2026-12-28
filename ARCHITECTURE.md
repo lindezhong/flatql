@@ -1054,10 +1054,19 @@ the handle; 16 MB, 0: no limit) bounds the rows a statement keeps:
   their rows sorted by all columns: from the lists in memory, or from one sorter with both sides'
   rows, the right side's before the left's that are equal to them. Each is a feed of the feeds of
   its sides.
+- A join's step (`join.lua` `held`) whose streamed table has no room goes on in parts
+  (`partjoin.lua`, `spill.parts`): the table's rows by a hash of the key (`part_of`), the rows of
+  the steps before too, each with its place. When the last of these has come (`finish`) one part
+  of the table at a time is held and looked up; the joined rows carry both places, and the parts
+  are merged by them, so their order is that of the join in memory. A key that may equal one with
+  another hash (text beside a date, `mixed`) is compared with every row. Without an `=`,
+  partitioned (`PARTITION BY`) or from an index, nothing changes.
 - A result is written only for who takes its rows one at a time: `db:rows`, `stmt:rows` and the
   command line pass `reading` to `executor.program` and may get the result's `more`, an iterator,
   instead of `rows`. The statement has ended by then; the file is closed after the last row, or
   when collected.
+- On LuaJIT a chunk is gathered in a `string.buffer`, on Lua 5.4 a row of numbers and texts is
+  packed in one call (`string.pack`); otherwise a string is made for each value.
 - A value is written as a letter and its text, exactly (`spill.put`); a boxed value (REAL, BLOB,
   JSON, DECIMAL, DECFLOAT, date and time) as its fields. An array, a row, XML or a structured
   value cannot be: the operation keeps in memory what it has from there on. So it does when no
@@ -1704,7 +1713,7 @@ lua/flatql/
   init.lua            the public API (P1); the version (P0)
   cli.lua             the command line (P1); complete.lua (sqlite3_complete); dbcopy.lua (.save)
   lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
-  spill.lua                                   rows in temporary files (work_mem)
+  spill.lua, partjoin.lua                     rows in temporary files (work_mem)
   window.lua          window functions: partitions, peers, frames (P3a)
   index.lua           a table's indexes in memory: keys, places, UNIQUE maps (P3b, P3c)
   index_types/        ordered/, hash/: the built-in index types (P3c)

@@ -206,7 +206,7 @@ local function open_file(mem)
     mem.none = true -- (what there is stays in memory)
     return nil
   end
-  local f = { file = file, size = 0 }
+  local f = { file = file, size = 0, formats = {} }
   mem.files = mem.files or {}
   mem.files[f] = true
   return f
@@ -221,6 +221,21 @@ function M.close(mem)
   mem.files = nil
 end
 
+---Whether a temporary file can be made.
+---@param mem table
+---@return boolean
+function M.available(mem)
+  if not mem.none and not mem.available then
+    local f = open_file(mem)
+    if f then
+      mem.available = true
+      f.file.close()
+      mem.files[f] = nil
+    end
+  end
+  return not mem.none
+end
+
 local function check(ok, err)
   if not ok then
     E.raise("IOERR", "temporary file: %s", tostring(err or "cannot be read"))
@@ -228,21 +243,69 @@ local function check(ok, err)
   return ok
 end
 
--- A writer of rows of n values into f: add(row) (false when it cannot be written: nothing of the
--- row is then), and done(), which gives the places of its chunks.
-local function writer(f, n)
-  local chunks, out, k, bytes = {}, {}, 0, 0
-  local function flush()
-    if k > 0 then
-      local s = concat(out, "", 1, k)
-      check(f.file.append(s))
-      chunks[#chunks + 1] = { f.size, #s }
-      f.size = f.size + #s
-      k, bytes = 0, 0
+-- LuaJIT's string buffers (2.1): a number's digits without a string of them for each.
+local has_buffer, buffer = pcall(require, "string.buffer")
+has_buffer = has_buffer and not mtype
+
+-- string.pack (Lua 5.3 and later) takes a row of numbers and texts in one call: a P, the number of
+-- its format in the file's list, the values.
+local pack, unpacked = rawget(string, "pack"), rawget(string, "unpack")
+local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
+local PACKED = { integer = "j", float = "n", string = "s4" }
+
+-- What packs rows of n values, or nil for one that has others. formats: the file's list.
+local function packer(n, formats)
+  local kinds, head, fmt = {}, nil, nil -- the last row's
+  local by = {}
+  return function(row)
+    local same = head ~= nil
+    for i = 1, n do
+      local v = row[i]
+      local kind = type(v)
+      if kind == "number" then
+        kind = assert(mtype)(v)
+      end
+      if kinds[i] ~= kind then
+        if not PACKED[kind] then
+          head = nil -- (kinds is of two rows)
+          return nil
+        end
+        kinds[i], same = kind, false
+      end
     end
+    if not same then
+      local parts = {}
+      for i = 1, n do
+        parts[i] = PACKED[kinds[i]]
+      end
+      fmt = "<" .. concat(parts)
+      if not by[fmt] then
+        if #formats >= 255 then
+          head = nil
+          return nil
+        end
+        formats[#formats + 1] = fmt
+        by[fmt] = "P" .. string.char(#formats)
+      end
+      head = by[fmt]
+    end
+    return head .. pack(fmt, unpack(row, 1, n))
   end
+end
+
+-- What gathers a chunk: add(row) (false when a value cannot be written: nothing of the row is
+-- then), size() in bytes and take(), its text, which empties it.
+local function gathered(n, formats)
+  local out, k, bytes = {}, 0, 0
+  local packs = pack and n > 0 and n < 200 and packer(n, formats)
   return {
     add = function(row)
+      local s = packs and packs(row)
+      if s then
+        k = k + 1
+        out[k], bytes = s, bytes + #s
+        return true
+      end
       local at = k
       for i = 1, n do
         local after = put(out, at, row[i])
@@ -255,7 +318,84 @@ local function writer(f, n)
         bytes = bytes + #out[i]
       end
       k = at
-      if bytes >= CHUNK then
+      return true
+    end,
+    size = function()
+      return bytes
+    end,
+    take = function()
+      local s = concat(out, "", 1, k)
+      k, bytes = 0, 0
+      return s
+    end,
+  }
+end
+
+local function buffered(n)
+  local buf = buffer.new()
+  return {
+    add = function(row)
+      local boxed -- the texts of the values that are tables, first: one may not have any
+      for i = 1, n do
+        local v = row[i]
+        if type(v) == "table" and v ~= NULL then
+          local out = {}
+          if not put(out, 0, v) then
+            return false
+          end
+          boxed = boxed or {}
+          boxed[i] = concat(out)
+        end
+      end
+      for i = 1, n do
+        local v = row[i]
+        local t = type(v)
+        if t == "number" then
+          if v == floor(v) and v < 1e14 and v > -1e14 and v ~= 0 then
+            buf:put("i", v, ";")
+          else
+            buf:put(number_text(v))
+          end
+        elseif t == "string" then
+          buf:put("s", #v, ";", v)
+        elseif t == "boolean" then
+          buf:put(v and "y" or "z")
+        elseif v == nil then
+          buf:put("u")
+        else
+          buf:put(boxed and boxed[i] or "n")
+        end
+      end
+      return true
+    end,
+    size = function()
+      return #buf
+    end,
+    take = function()
+      return buf:get()
+    end,
+  }
+end
+
+-- A writer of rows of n values into f: add(row) (false when it cannot be written: nothing of the
+-- row is then), and done(), which gives the places of its chunks (of so many bytes, about).
+local function writer(f, n, size)
+  size = size or CHUNK
+  local chunks, some = {}, (has_buffer and buffered or gathered)(n, f.formats)
+  local function flush()
+    local s = some.take()
+    if #s > 0 then
+      check(f.file.append(s))
+      chunks[#chunks + 1] = { f.size, #s }
+      f.size = f.size + #s
+    end
+  end
+  return {
+    add = function(row)
+      if not some.add(row) then
+        return false
+      end
+      if some.size() >= size then
         flush()
       end
       return true
@@ -267,8 +407,8 @@ local function writer(f, n)
   }
 end
 
--- The rows of n values in the chunks, one at a time.
-local function reader(f, chunks, n)
+-- The rows of n values in the chunks, one at a time; one: all in that table.
+local function reader(f, chunks, n, one)
   local c, s, i = 0, "", 1
   return function()
     if i > #s then
@@ -284,7 +424,12 @@ local function reader(f, chunks, n)
       end
       i = 1
     end
-    local row = {}
+    if pack and byte(s, i) == 80 then -- P
+      local packed = { unpacked(f.formats[byte(s, i + 1)], s, i + 2) }
+      i, packed[n + 1] = packed[n + 1], nil
+      return packed
+    end
+    local row = one or {}
     for j = 1, n do
       row[j], i = get(s, i)
     end
@@ -465,6 +610,65 @@ function M.sorter(mem, n, cmp, best)
       local all = readers(1, #runs)
       all[#all + 1] = taken(list) -- (what could not be written)
       return merged(all, cmp)
+    end,
+  }
+end
+
+---Rows of n values in so many parts of one file: add(p, row), which does not keep row; then rows(p)
+---gives a part's in the order they came, which must be cmp's (each may be the table of the one
+---before), merged(more) those of all parts (and of the iterator more) in cmp's order. close() lets
+---go of the file.
+---@param mem table
+---@param parts integer
+---@param n integer
+---@param cmp fun(a: table, b: table): number
+---@return table
+function M.parts(mem, parts, n, cmp)
+  local f = open_file(mem)
+  local writers, chunks, kept = {}, {}, {}
+  local function rows(p, one)
+    if writers[p] then
+      chunks[p], writers[p] = writers[p].done(), nil
+    end
+    local read = f and chunks[p] and reader(f, chunks[p], n, not kept[p] and one or nil)
+    if kept[p] then -- (what could not be written)
+      return read and merged({ read, taken(kept[p]) }, cmp) or taken(kept[p])
+    end
+    return read or taken({})
+  end
+  return {
+    add = function(p, row)
+      if f then
+        -- (smaller chunks the more there are: each part's is in memory)
+        writers[p] = writers[p] or writer(f, n, math.max(2048, CHUNK * 4 / parts))
+        if writers[p].add(row) then
+          return
+        end
+      end
+      local copy = {}
+      for i = 1, n do
+        copy[i] = row[i]
+      end
+      kept[p] = kept[p] or {}
+      kept[p][#kept[p] + 1] = copy
+    end,
+    rows = function(p)
+      return rows(p, {})
+    end,
+    merged = function(more)
+      local all = {}
+      for p = 1, parts do
+        all[p] = rows(p)
+      end
+      all[#all + 1] = more
+      return merged(all, cmp)
+    end,
+    close = function()
+      if f then
+        f.file.close()
+        mem.files[f] = nil
+        f = nil
+      end
     end,
   }
 end

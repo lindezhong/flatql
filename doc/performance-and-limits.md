@@ -291,15 +291,17 @@ the query runs on a handle.
 
 | | streamed | `stream_size = 0` |
 |---|---|---|
-| csv: the three joined, a `sum` for each of 1000 groups | 138 MB, 4.5 s / 1.9 s | 1100 MB, 5.5 s / 0.9 s |
-| json | 127 MB, 7.0 s / 3.4 s | 1174 MB, 6.6 s / 2.2 s |
-| yaml | 127 MB, 3.7 s / 2.0 s | 1103 MB, 3.5 s / 0.8 s |
+| csv: the three joined, a `sum` for each of 1000 groups | 54 MB, 8.5 s / 6.6 s | 1100 MB, 5.5 s / 0.9 s |
+| json | 43 MB, 11.5 s / 8.5 s | 1174 MB, 6.6 s / 2.2 s |
+| yaml | 43 MB, 8.4 s / 7.0 s | 1103 MB, 3.5 s / 0.8 s |
 | csv, json, yaml: `count(*)` of one table | 44, 22, 22 MB; 1.2, 2.1, 1.1 s / 0.2, 0.8, 0.3 s | |
 
-On Lua 5.4 the three joins take 228 to 267 MB and 16, 31 and 22 s, then 10, 17 and 13 s (in memory,
-csv: 1097 MB, 16 s, then 5.8 s). Keys far apart (up to 2^50, where these are 1 to a million) make a
-join's hash larger: 201 MB in csv on LuaJIT. SQLite joins the same rows, from a database of its own
-of 50 MB, in 22 MB and 1.2 s.
+The joins' tables are in [temporary files](#temporary-files-work_mem) here. With a `work_mem` of
+0, that is with their hashes in memory, the csv join takes 134 MB and 4.6 s (201 MB when the keys
+are far apart, up to 2^50, where these are 1 to a million). On Lua 5.4 the three take 60 MB and
+30, 47 and 36 s, then 23, 32 and 27 s; with a `work_mem` of 0 228 to 267 MB and 16, 31 and 22 s,
+then 10, 17 and 13 s. SQLite joins the same rows, from a database of its own of 50 MB, in 22 MB
+and 1.2 s.
 
 - **The first time** a handle reads the file it is read twice: once to find the types of an
   undeclared table's columns and to check every value and key, as opening a small table does. While
@@ -329,17 +331,18 @@ and since 0.14.0:
 |---|---|---|
 | `SELECT max(id) FROM l` | 477 MB | 42 MB |
 | `SELECT * FROM l ORDER BY qty LIMIT 10` | 727 MB | 41 MB |
-| `SELECT count(*) FROM (SELECT DISTINCT id FROM l)` | 858 MB | 81 MB |
+| `SELECT count(*) FROM (SELECT DISTINCT id FROM l)` | 858 MB | 73 MB |
 | `SELECT count(*) FROM l WHERE id IN (SELECT id FROM o)` | 1096 MB | 206 MB |
-| `SELECT * FROM l` | 1086 MB | 66 MB |
-| `SELECT * FROM l ORDER BY qty` | 1080 MB | 73 MB |
-| `SELECT id, count(*) FROM l GROUP BY id` (a million groups) | 1346 MB | 101 MB |
+| `SELECT * FROM l` | 1086 MB | 62 MB |
+| `SELECT * FROM l ORDER BY qty` | 1080 MB | 57 MB |
+| `SELECT id, count(*) FROM l GROUP BY id` (a million groups) | 1346 MB | 94 MB |
 
 - **Passed on, not kept**: the rows of the only subquery, view, CTE or table function in a `FROM`;
   those of a `UNION ALL` in one; those an `ORDER BY` with a `LIMIT` leaves out.
 - **In a [temporary file](#temporary-files-work_mem) when they are many**: the rows an `ORDER BY`
   sorts, those of the groups, `DISTINCT` values and `UNION`, `INTERSECT` and `EXCEPT` rows that
-  have no room, and the result that `db:rows`, `stmt:rows` and the command line give row by row.
+  have no room, the rows of a large file that is joined on an `=`, and the result that `db:rows`,
+  `stmt:rows` and the command line give row by row.
 - **Kept in memory until the statement ends**: the rows a window function takes, the values of an
   `IN (SELECT ...)`, the rows of a subquery that is joined, of a CTE named twice, and those a
   write or a cursor works on.
@@ -356,16 +359,17 @@ and messages are the same with any value. A million rows of csv as above, on Lua
 
 | `work_mem` | 0 | 65536 | 16384 |
 |---|---|---|---|
-| `SELECT * FROM l` | 313 MB, 2.5 s | 197 MB, 3.3 s | 66 MB, 3.2 s |
-| `SELECT * FROM l ORDER BY qty` | 359 MB, 2.8 s | 206 MB, 5.3 s | 73 MB, 4.5 s |
-| `SELECT id, count(*) FROM l GROUP BY id` | 1235 MB, 6.0 s | 277 MB, 9.3 s | 101 MB, 9.2 s |
-| `SELECT count(*) FROM (SELECT DISTINCT id FROM l)` | 164 MB, 3.2 s | 164 MB, 3.2 s | 81 MB, 6.7 s |
-| `SELECT id FROM l UNION SELECT id + 1000000 FROM l` | 925 MB, 7.5 s | 235 MB, 11.7 s | 85 MB, 8.5 s |
+| `SELECT * FROM l` | 312 MB, 2.4 s | 172 MB, 2.7 s | 62 MB, 2.6 s |
+| `SELECT * FROM l ORDER BY qty` | 330 MB, 3.2 s | 178 MB, 4.2 s | 57 MB, 3.3 s |
+| `SELECT id, count(*) FROM l GROUP BY id` | 1397 MB, 5.7 s | 292 MB, 7.7 s | 94 MB, 7.6 s |
+| `SELECT count(*) FROM (SELECT DISTINCT id FROM l)` | 157 MB, 3.4 s | 163 MB, 3.2 s | 73 MB, 5.4 s |
+| `SELECT id FROM l UNION SELECT id + 1000000 FROM l` | 924 MB, 7.6 s | 317 MB, 9.3 s | 74 MB, 6.5 s |
+| the join of three such tables [above](#large-files-stream_size) | 134 MB, 4.6 s | 97 MB, 8.7 s | 54 MB, 8.5 s |
 
-In json and yaml these take 60 to 91 MB with 16384, on Lua 5.4 63 to 83 MB (and 8 to 25 s). A sort
-of 100,000 of these rows is done in memory, one of 200,000 takes 2.0 s, not 1.7; 100,000 groups of
-the million rows take 4.4 s, 2.7 s with 65536: on a machine with the memory, a larger `work_mem`
-is for such queries.
+In json and yaml these take 43 to 91 MB with 16384, on Lua 5.4 60 to 80 MB (and 7 to 47 s). The
+join pays most for its file, up to twice the time, and `DISTINCT` next; with 300,000 rows in the
+table that is joined, or as many groups, the time is within a quarter of that without a limit. On
+a machine with the memory, a larger `work_mem` is for such queries, or 0.
 
 - **`GROUP BY`** makes groups in memory while there is room. Then these go on, and the rows of
   other groups are sorted by the `GROUP BY` terms, in the file, so that one more group at a time
@@ -373,6 +377,10 @@ is for such queries.
   (`count(DISTINCT x)`, `string_agg`, `array_agg`) stays in memory.
 - **`DISTINCT`** does the same with its values, and `UNION`, `INTERSECT` and `EXCEPT` sort the
   rows of both sides. A `UNION ALL` keeps nothing.
+- **A join** on an `=` keeps the rows of a large file in memory with a hash. When they have no
+  room, the rows of both sides go to a file in parts, by a hash of the key; then one part at a
+  time is joined, as in PostgreSQL, and the joined rows are put back in the order they have in
+  memory. A `LIMIT` does not stop such a join early: it is made whole before its first row.
 - **Where**: the first directory that can be written of `FLATQL_TMPDIR`, the system's own variable
   (`TMPDIR`; on Windows `TMP`, then `TEMP`) and the system's temporary directory (`/tmp`; on
   Windows what `GetTempPath` gives). The `lfs` and `stdlib` backends leave the choice to the C

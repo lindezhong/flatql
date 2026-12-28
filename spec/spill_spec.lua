@@ -120,6 +120,30 @@ describe("a temporary file", function()
     assert.is_true(nan ~= nan)
   end)
 
+  it("gives rows back whose kinds change from one to the next", function()
+    local some = { 1, 2.5, "x", T.NULL, true, "", T.real(3), -0.0, 2 ^ 53, 7 }
+    local mem = account(1)
+    local list, rows = spill.list(mem, 3), {}
+    for i = 1, 4000 do
+      -- (a column's kind stays for a while, or not)
+      local function pick(k)
+        return some[(i % 50 < 25 and k or random(#some))]
+      end
+      rows[i] = { pick(1), pick(10), pick(3) }
+      list.add(rows[i])
+    end
+    local _, more = list.done()
+    for i = 1, #rows do
+      local row = assert(assert(more)())
+      for k = 1, 3 do
+        if text(rows[i][k]) ~= text(row[k]) then
+          error(("row %d, %d: %s, not %s"):format(i, k, text(row[k]), text(rows[i][k])))
+        end
+      end
+    end
+    assert.is_nil(assert(more)())
+  end)
+
   it("sorts as sort.sort, whatever fits in memory", function()
     local function cmp(a, b)
       return a[1] - b[1]

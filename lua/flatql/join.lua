@@ -18,7 +18,8 @@
 --
 -- The rows come one at a time, given to a function (planner each_row): a row of the first
 -- table goes through every step before the next is taken, so that only the tables, their
--- hashes and the row itself are in memory, and a LIMIT stops the join.
+-- hashes and the row itself are in memory, and a LIMIT stops the join. A streamed table that has
+-- no room in work_mem is joined in parts, from a temporary file (partjoin.lua), in the same order.
 --
 -- A table with PARTITION BY (9075-2 7.7 GR 4; the standard's F403) is joined partition by
 -- partition: a row of the other table without a match in one comes with its columns' values.
@@ -28,6 +29,7 @@ local E = require("flatql.error")
 local index = require("flatql.index")
 local T = require("flatql.types")
 local planner = require("flatql.planner")
+local spill = require("flatql.spill")
 local lower = require("flatql.catalog").lower
 
 local NULL, truth = T.NULL, T.truth
@@ -270,16 +272,35 @@ end
 -- The rows of a streamed table that is looked up, while the query runs: the columns it uses, an
 -- array of each (a table a row takes many times the memory). at(i) is row i, in one table that
 -- the next call writes over; release() lets the arrays go (LuaJIT's compiled code keeps at).
-local function held(rows, pre, used)
-  local cids, cols, n = {}, {}, 0
+-- mem: the statement's account (spill.account). When it has no room for more the fourth result is
+-- the bytes these rows take, and rows has the others.
+local function held(rows, pre, used, mem)
+  local cids, cols, n, kept, full = {}, {}, 0, 0, nil
   for cid in pairs(used) do
     cids[#cids + 1], cols[#cols + 1] = cid, {}
   end
   for r in rows do
     if all_true_pre(pre, r) then
       n = n + 1
+      local size = 40 + 16 * #cids
       for i = 1, #cids do
-        cols[i][n] = r[cids[i]]
+        local v = r[cids[i]]
+        cols[i][n] = v
+        if type(v) == "string" then
+          size = size + 24 + #v
+        elseif type(v) == "table" and v ~= NULL then
+          size = size + 120
+        end
+      end
+      if mem then
+        kept, mem.used = kept + size, mem.used + size
+        if mem.used > mem.limit and kept * 8 >= mem.limit then
+          if spill.available(mem) then
+            full = kept
+            break
+          end
+          mem = nil
+        end
       end
     end
   end
@@ -293,7 +314,8 @@ local function held(rows, pre, used)
     end,
     function()
       cols = {}
-    end
+    end,
+    full
 end
 
 -- The rows of table j that a term `column = constant` finds by a UNIQUE index, or nil
@@ -819,27 +841,74 @@ function M.plan(cx, where, using)
           return false
         end
         -- Then the rows are compared one by one: the positions of those that match.
+        local function same_keys(l, r)
+          for _, k in ipairs(keys) do
+            local a, b = k.l(l), k.r(r)
+            if T.equals_none(a) or T.equals_none(b) then
+              return false
+            end
+            a, b = apply(k.aff, a, b)
+            if T.compare(a, b, k.cmp) ~= 0 then
+              return false
+            end
+          end
+          return true
+        end
         local function compared(l, n_rows, at)
           local found = {}
           for ri = 1, n_rows do
-            local r, same = at(ri), true
-            for _, k in ipairs(keys) do
-              local a, b = k.l(l), k.r(r)
-              if T.equals_none(a) or T.equals_none(b) then
-                same = false
-                break
-              end
-              a, b = apply(k.aff, a, b)
-              if T.compare(a, b, k.cmp) ~= 0 then
-                same = false
-                break
-              end
-            end
-            if same then
+            if same_keys(l, at(ri)) then
               found[#found + 1] = ri
             end
           end
           return found
+        end
+
+        -- The step with its table in parts on disk (partjoin.lua), when work_mem has no room.
+        local late
+        local function in_parts(mem, a_row)
+          local places, cids = {}, {}
+          for q = 1, p - 1 do
+            local b = scopes[order[q]]
+            for i = 1, #b.def.columns do
+              if not b.columns or b.columns[i] then
+                places[#places + 1] = b.offset + i
+              end
+            end
+          end
+          for cid in pairs(sc.columns) do
+            cids[#cids + 1] = cid
+          end
+          kinds = { {}, {}, zones = {} }
+          return require("flatql.partjoin").new({
+            mem = mem,
+            parts = require("flatql.partjoin").parts_for(a_row * count(sc), mem),
+            scratch = scratch,
+            before = places,
+            cids = cids,
+            off = off,
+            width = width,
+            key_of = function(row, side)
+              local k = key_of(row, side)
+              if k and side == "r" then
+                see(kinds)
+              end
+              return k
+            end,
+            odd = function()
+              return mixed(kinds)
+            end,
+            same = same_keys,
+            passes = function()
+              return all_true(rest, scratch)
+            end,
+            left = sc.left,
+            right = sc.right,
+            emit = emit,
+            stopped = function()
+              return stopped
+            end,
+          })
         end
 
         local lateral = sc.lateral
@@ -856,7 +925,25 @@ function M.plan(cx, where, using)
           rrows, streamed = table_rows(p, j)
           if streamed then
             local release
-            nrows, row_at, release = held(rrows --[[@as function]], st.pre, sc.columns)
+            local whole = nkeys == 0 or sc.partition or p == 2 and scopes[order[1]].partition
+            local mem = not whole and spill.account(session) or nil
+            local taken
+            nrows, row_at, release, taken = held(rrows --[[@as function]], st.pre, sc.columns, mem)
+            if mem and taken then
+              late = in_parts(mem, taken / nrows)
+              for ri = 1, nrows do
+                late.table_row(ri, row_at(ri))
+              end
+              release()
+              mem.used = mem.used - taken
+              for r in rrows do
+                if all_true_pre(st.pre, r) then
+                  nrows = nrows + 1
+                  late.table_row(nrows, r)
+                end
+              end
+              nrows = 0
+            end
             session.hashed = session.hashed or {}
             session.hashed[{
               release = function()
@@ -883,7 +970,7 @@ function M.plan(cx, where, using)
             and hc.writes == store.writes
           then
             buckets, kinds = hc.buckets, hc.kinds
-          elseif nkeys > 0 then
+          elseif nkeys > 0 and not late then
             buckets, kinds = {}, { {}, {}, zones = {} }
             for ri = 1, nrows do
               local k = key_of(row_at(ri), "r")
@@ -1050,8 +1137,18 @@ function M.plan(cx, where, using)
             emit()
           end
         end
+        if late then
+          feed = function()
+            late.row()
+          end
+        end
         finish = function()
-          if matched then
+          if late then
+            late.finish()
+            if stopped then
+              return
+            end
+          elseif matched then
             local loff = lsc and lsc.offset or 0
             for g, some in ipairs(lparts or { {} }) do
               for ri = 1, nrows do
