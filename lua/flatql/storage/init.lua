@@ -42,12 +42,16 @@ local MAXINT = T.MAXINT
 --                 (written as text) or nil (NaN and infinities cannot be written: MISMATCH)
 --   container     true: a file is a database, not a table: a workbook (workbook.lua); decode gets
 --                 it and the sheet as ctx.book and ctx.sheet
---   nested        "tree" (encode_value gets ("tree", decoded tree)), else ("json", JSON text)
---   cst: parse, serialize, encode_value(doc, kind, data, old), new_record, new_field,
---        prepare_append, new_document(columns, ctx) (codec/cst.lua says what each does)
+--   nested        "tree" (encode_value gets ("tree", decoded tree)), "text" (a cell's text is
+--                 JSON's, as CSV's), else ("json", JSON text)
+--   cst: parse, serialize, encode_value(doc, kind, data, old, col, value), new_record, new_field,
+--        prepare_append, new_document(columns, ctx) (codec/cst.lua says what each does);
+--        delete(doc, i) instead of cst.delete; blank: a record's value it lacks is NULL, not the
+--        column's DEFAULT; guard(doc, value, column's name) raises when a value may not change
 --   rewrite: encode(columns, rows, ctx) -> text  (rows of SQL values by column number)
--- The classes of a token: "string" (payload: the text), "number" (payload: the literal),
--- "null", "true", "false", "json" (payload: JSON text), "tree" (payload: decoded tree).
+-- The classes of a token: "value" (payload: the SQL value), "string" (payload: the text),
+-- "number" (payload: the literal), "null", "true", "false", "json" (payload: JSON text), "tree"
+-- (payload: decoded tree).
 
 ---A format's table options (WITH (...), design 16.13): given ({ name = text }) checked
 ---against the format's declared ones and converted to their types, the defaults filled in.
@@ -162,7 +166,7 @@ local function token_value(fmt, tok)
       payload = tok.text
     end
   end
-  if class == "string" then
+  if class == "string" or class == "value" then
     return payload
   elseif class == "number" then
     return number(payload)
@@ -340,6 +344,7 @@ local STRUCTURED = { ARRAY = true, MULTISET = true, ROW = true, OBJECT = true }
 ---@return fun(raw: table, r: integer): table
 function M.converter(def, fmt, opts, where, cids)
   local columns, texts = def.columns, (opts.infer or fmt.infer) == "text"
+  local as_text = texts or fmt.nested == "text" -- JSON, arrays and rows are texts of JSON
   if not cids then
     cids = {}
     for cid = 1, #columns do
@@ -387,7 +392,7 @@ function M.converter(def, fmt, opts, where, cids)
         if aff == "BLOB" and type(v) == "string" then
           c = base64.decode(v)
           c = c and T.blob(c)
-        elseif aff == "JSON" and type(v) == "string" and not texts then
+        elseif aff == "JSON" and type(v) == "string" and not as_text then
           c = T.json(jsonvalue.quote(v)) -- (a JSON string; CSV has JSON's text)
         elseif aff == "DECIMAL" or aff == "DECFLOAT" then
           c = T.store(v, col, true)
@@ -398,8 +403,8 @@ function M.converter(def, fmt, opts, where, cids)
           end
           c = x
         elseif STRUCTURED[aff] then
-          -- a JSON array, a row's object; in CSV its text
-          if type(v) == "string" and texts then
+          -- a JSON array, a row's object; in CSV and in a cell its text
+          if type(v) == "string" and as_text then
             v = T.coerce(v, "JSON") or v
           end
           c = T.is_json(v) and T.store(v, col, true) or nil
@@ -547,13 +552,21 @@ function M.load(text, fmt, opts)
     return load_values(text, fmt, opts)
   end
   local file = opts.file
-  local doc = fmt.parse(text, { file = file, options = M.options(fmt, opts.options, true) })
+  local doc = fmt.parse(text, {
+    file = file,
+    options = M.options(fmt, opts.options, true),
+    book = opts.book,
+    sheet = opts.sheet,
+  })
   if not doc.records then
     txt.fail(text, file, 1, "%s", doc.not_table or "not a table")
   end
   local function where(r)
     local rec = doc.records[r]
     return function(fmt_, ...)
+      if doc.place then
+        E.raise_at("CORRUPT", { file = file }, "%s%s", doc.place(r), fmt_:format(...))
+      end
       txt.fail(text, file, rec.pos or 1, fmt_, ...)
     end
   end
@@ -562,6 +575,11 @@ function M.load(text, fmt, opts)
     local row = {}
     for _, f in ipairs(rec.fields) do
       row[f.key] = token_value(fmt, f.value)
+    end
+    for _, c in ipairs(fmt.blank and doc.columns or {}) do
+      if row[c] == nil then
+        row[c] = NULL
+      end
     end
     raws[r] = row
   end
@@ -837,9 +855,25 @@ local function same(a, b)
   return not (T.is_decimal(a) or T.is_decfloat(a) or T.is_array(a)) or a.s == b.s
 end
 
+---Raises when a row may not become another, for a value of it that the file does not let change
+---(a formula's cell); before anything is changed.
+---@param store table
+---@param old table
+---@param new table
+function M.guard(store, old, new)
+  local check = store.fmt and store.fmt.guard
+  local rec = check and store.recof and store.recof[old]
+  for cid, col in ipairs(rec and store.def.columns or {}) do
+    local f = rec.by_name[col.name]
+    if f and not same(old[cid], new[cid]) then
+      check(store.doc, f.value, col.name)
+    end
+  end
+end
+
 local function literal(store, col, v, old)
   local kind, data = encoding(v, store.fmt, col)
-  local text, k, d, extra = store.fmt.encode_value(store.doc, kind, data, old)
+  local text, k, d, extra = store.fmt.encode_value(store.doc, kind, data, old, col, v)
   local lit = { text = text, kind = k, data = d, extra = extra }
   if extra then
     lit.reindent, lit.indent = extra.reindent, extra.indent
@@ -910,7 +944,8 @@ function M.sync(store, keep)
   for i = #doc.records, 1, -1 do
     local rec = doc.records[i]
     if not live[rec] then
-      cst.delete(doc, i)
+      local delete = store.fmt.delete or cst.delete
+      delete(doc, i)
       store.orig[rec] = nil
       changed = true
     end

@@ -1164,7 +1164,8 @@ function M.open(realm, path, opts)
   else
     E.raise(
       "CANTOPEN",
-      "unable to open %s: not a directory nor a .json, .jsonc, .csv, .yaml, .yml, .xlsx or .xlsm file",
+      "unable to open %s: not a directory nor a .json, .jsonc, .csv, .yaml, .yml, .xlsx or "
+        .. ".xlsm file",
       path
     )
   end
@@ -2027,6 +2028,8 @@ function Dbs:new_path(schema, name, ext)
   end
   if self.unit.kind == "memory" or sc == "temp" then
     return nil
+  elseif self.dirs[sc].book then
+    E.raise("UNSUPPORTED", "ALTER TABLE renames no sheet yet")
   end
   local path = join(self.dirs[sc].path, name .. "." .. ext)
   if self.fs.exists(path) and self.pending.removes[path] == nil then
@@ -2181,6 +2184,9 @@ function Dbs:drop_store(schema, name)
     d.touched = true
     return d:drop_store(sc, name)
   end
+  if self.dirs[schema] and self.dirs[schema].book then
+    E.raise("UNSUPPORTED", "DROP TABLE removes no sheet yet")
+  end
   local key = schema .. "\0" .. lower(name)
   local st = self.stores[key]
   local info = self.dirs[schema]
@@ -2322,8 +2328,7 @@ function Dbs:readonly_schema(schema)
   if d ~= self then
     return d:readonly_schema(sc)
   end
-  local info = self.dirs[schema]
-  return self.readonly and schema ~= "temp" or info ~= nil and info.book ~= nil
+  return self.readonly and schema ~= "temp"
 end
 
 local function dir_of(path)
@@ -2540,7 +2545,7 @@ function Dbs:drop_database(name, if_exists)
   end
   local info = self.dirs[key]
   if info and info.book then
-    E.raise("READONLY", "attempt to write a readonly database")
+    E.raise("UNSUPPORTED", "DROP DATABASE removes no workbook yet")
   elseif info then
     local odd = strangers(self, info.path)
     if #odd > 0 then
@@ -3094,10 +3099,20 @@ local function plan_of(self)
       end
     end
   end
+  local books = {}
   for st in pairs(self.dirty) do
     if storage.sync(st) then
-      writes[#writes + 1] = { st = st, path = st.file }
+      if st.book then
+        books[st.book] = books[st.book] or {}
+        table.insert(books[st.book], st)
+      else
+        writes[#writes + 1] = { st = st, path = st.file }
+      end
     end
+  end
+  for entry, changed in pairs(books) do -- one file, whatever its tables that changed
+    writes[#writes + 1] = { path = entry.file, book = entry, text = workbook.text(entry, changed) }
+    expect[entry.file] = entry.source or false
   end
   for st, text in pairs(described) do
     writes[#writes + 1] = { st = st, path = st.file, text = text }
@@ -3185,6 +3200,8 @@ local function committed(self, plan)
     if w.st then
       w.st.new, w.st.altered, w.st.source = nil, nil, w.text
       w.st.stamp = stamp(self.fs, w.path)
+    elseif w.book then
+      workbook.committed(w.book, w.text, stamp(self.fs, w.path), self.stores)
     end
   end
   self.unit.exists = true

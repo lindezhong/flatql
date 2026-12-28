@@ -82,4 +82,36 @@ function M.names(entry)
   return out
 end
 
+---The workbook's bytes with what a transaction changed: stores, those of its sheets it wrote.
+---@param entry table
+---@param stores table[]
+---@return string
+function M.text(entry, stores)
+  local docs = {}
+  for i, st in ipairs(stores) do
+    docs[i] = st.doc
+  end
+  table.sort(docs, function(a, b)
+    return a.sheet.part < b.sheet.part
+  end)
+  entry.docs = docs
+  return entry.book:write(docs)
+end
+
+---The bytes M.text gave are in the file: all its tables stand for it now.
+---@param entry table
+---@param text string
+---@param stamp any
+---@param stores table<string, table> the unit's
+function M.committed(entry, text, stamp, stores)
+  entry.source, entry.stamp = text, stamp
+  entry.book:written(text, entry.docs)
+  entry.docs = nil
+  for _, st in pairs(stores) do
+    if st.book == entry then
+      st.source, st.stamp, st.new, st.altered = text, stamp, nil, nil
+    end
+  end
+end
+
 return M

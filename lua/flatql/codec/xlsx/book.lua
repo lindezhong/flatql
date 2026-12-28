@@ -9,6 +9,7 @@ local M = {}
 local E = require("flatql.error")
 local X = require("flatql.codec.xlsx.xml")
 local S = require("flatql.codec.xlsx.sheet")
+local rows = require("flatql.codec.xlsx.rows")
 local styles = require("flatql.codec.xlsx.styles")
 local zip = require("flatql.codec.zip")
 
@@ -54,6 +55,20 @@ function Book:part(name)
     self.parts[key] = text or false
   end
   return text or nil
+end
+
+---A part's text is not kept: it is read again when it is asked for.
+---@param name string
+function Book:forget(name)
+  self.parts[name:lower()] = nil
+end
+
+---A part's new text, written by M.write.
+---@param name string
+---@param text string
+function Book:put(name, text)
+  self.changed[name] = text
+  self.parts[name:lower()] = text
 end
 
 ---The parts a part names: { [id] = { type (the last word of its URI), target (a part's name),
@@ -107,6 +122,7 @@ function Book:styles()
   if not self.style then
     local part = shared(self, "styles")
     self.style = styles.read(part and self:part(part))
+    self.style.part = part
   end
   return self.style
 end
@@ -171,6 +187,89 @@ function Book:check(sheet)
   return t ~= nil, why, blank
 end
 
+-- Whether a cell of the workbook has a formula.
+local function has_formulas(self)
+  if self.formulas == nil then
+    self.formulas = self.archive.by_name["xl/calcchain.xml"] ~= nil
+    for _, sheet in ipairs(self.sheets) do
+      if self.formulas then
+        break
+      elseif sheet.part then
+        self.formulas = (self:part(sheet.part) or ""):find("<f[%s/>]") ~= nil
+        self:forget(sheet.part)
+      end
+    end
+  end
+  return self.formulas
+end
+
+-- The workbook's part saying that Excel computes every formula when it opens the file.
+local function compute_on_load(text)
+  local s, e, tag = X.element(text, "calcPr")
+  if s then
+    local new = X.set_attr(tag, "fullCalcOnLoad", 1)
+    return text:sub(1, s - 1) .. new .. text:sub(s + #tag, e) .. text:sub(e + 1)
+  end
+  local at -- (the elements before it, in the order the format wants them)
+  for _, name in ipairs({ "sheets", "functionGroups", "externalReferences", "definedNames" }) do
+    local from, to = X.element(text, name)
+    at = from and to or at
+  end
+  return text:sub(1, at) .. '<calcPr calcId="0" fullCalcOnLoad="1"/>' .. text:sub(at + 1)
+end
+
+-- An Excel table's part with its last row another.
+local function resized(text, last)
+  local s, _, tag = X.element(text, "table")
+  local c1, r1, c2 = S.area(X.attr(tag, "ref") or "")
+  ---@cast c1 -nil
+  local totals = tonumber(X.attr(tag, "totalsRowCount")) or 0
+  local function area(to)
+    return ("%s%d:%s%d"):format(S.letters(c1), r1, S.letters(c2), to)
+  end
+  local new = X.set_attr(tag, "ref", area(last + totals))
+  text = text:sub(1, s - 1) .. new .. text:sub(s + #tag)
+  local fs, _, ftag = X.element(text, "autoFilter")
+  if fs then
+    text = text:sub(1, fs - 1) .. X.set_attr(ftag, "ref", area(last)) .. text:sub(fs + #ftag)
+  end
+  return text
+end
+
+---The workbook's bytes with sheets changed: docs, their trees (rows.lua).
+---@param docs table[]
+---@return string
+function Book:write(docs)
+  for _, doc in ipairs(docs) do
+    self:put(doc.sheet.part, rows.serialize(doc))
+    local t, last = doc.layout.table, doc.records[#doc.records]
+    if t and doc.added and last then
+      self:put(t.part, resized(assert(self:part(t.part)), last.r))
+    end
+  end
+  if self.style and self.style.changed then
+    self:put(self.style.part, self.style.text)
+  end
+  if has_formulas(self) then
+    self:put(self.main, compute_on_load(assert(self:part(self.main))))
+  end
+  return zip.write(self.archive, self.changed)
+end
+
+---The workbook is now what M.write gave: its bytes, once they are in its file.
+---@param bytes string
+---@param docs table[] as M.write's
+function Book:written(bytes, docs)
+  self.archive = assert(zip.read(bytes))
+  self.changed, self.parts = {}, {}
+  if self.style then
+    self.style.changed = nil
+  end
+  for _, doc in ipairs(docs) do
+    doc.added, doc.sheet.read = nil, nil
+  end
+end
+
 ---A workbook from its file's bytes; raises CORRUPT when it is none.
 ---@param bytes string
 ---@param file string? for the errors
@@ -183,7 +282,7 @@ function M.open(bytes, file)
   if not archive then
     fail(file, "not a workbook: %s", err)
   end
-  local self = setmetatable({ archive = archive, file = file, parts = {} }, Book)
+  local self = setmetatable({ archive = archive, file = file, parts = {}, changed = {} }, Book)
   local main
   for _, r in pairs(self:rels("")) do
     if r.type == "officeDocument" then

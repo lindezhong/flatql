@@ -90,6 +90,7 @@ build = {
     ["flatql.codec.json"] = "lua/flatql/codec/json.lua",
     ["flatql.codec.text"] = "lua/flatql/codec/text.lua",
     ["flatql.codec.xlsx.book"] = "lua/flatql/codec/xlsx/book.lua",
+    ["flatql.codec.xlsx.rows"] = "lua/flatql/codec/xlsx/rows.lua",
     ["flatql.codec.xlsx.sheet"] = "lua/flatql/codec/xlsx/sheet.lua",
     ["flatql.codec.xlsx.styles"] = "lua/flatql/codec/xlsx/styles.lua",
     ["flatql.codec.xlsx.xml"] = "lua/flatql/codec/xlsx/xml.lua",

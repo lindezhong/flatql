@@ -210,7 +210,7 @@ unless the [Status](#status) table says so.
 | Large files read as a stream (`stream_size`, design 14.7): storage/stream.lua; rows passed on one at a time | 0.14.0 | done |
 | Temporary files (`work_mem`, design 14.8): spill.lua for sorts, groups, `DISTINCT`, compounds and results; partjoin.lua, windowparts.lua and semijoin.lua for joins, windows and `IN (SELECT ...)` | 0.14.0 | done |
 | make slt: as at 0.13.0; 0.14.0 tagged | 0.14.0 | done |
-| Workbooks (`.xlsx`) as databases, a sheet a table: ZIP and DEFLATE, codec/xlsx/, workbook.lua; writing, the schema in notes | next | in part: read only |
+| Workbooks (`.xlsx`) as databases, a sheet a table: ZIP and DEFLATE, codec/xlsx/, workbook.lua; the schema in notes | next | in part: no DELETE, no DDL |
 
 ## Overview
 
@@ -1033,6 +1033,12 @@ with a value names the columns, or an Excel table on it says where they are. A d
 whose cell has a date's format (`styles.lua`); a formula's value is the one Excel saved. The
 parts are read as text (`xml.lua`), never as trees.
 
+A sheet's tree (`rows.lua`) has cst.lua's shape, a record a `<row>`, a value its whole `<c>`:
+storage syncs it as any other. Its text is a part, not the file: `plan_of` gives the stores of one
+workbook that changed to `workbook.text`, one write with one text expected on disk, so two sheets
+changed by two processes are a conflict as one file is. New text is written in its cell, the
+shared strings stay as they are; a number format that is needed is added at the end of the styles.
+
 A table that is only read needs no CST: `databases` loads it with `storage.load_fast`
 (the codec's `decode`, values only: a tenth of the memory, half the time) and marks the
 store `lazy`. The executor's first write to it (`writable`) calls `databases:materialize`:
@@ -1852,7 +1858,7 @@ lua/flatql/
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)
   codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)
              deflate, zip (what a workbook is); xlsx/: book (its parts, sheets), sheet
-             (cells as a table), styles (which numbers are dates), xml (parts as text)
+             (cells as a table), rows (as a CST), styles (number formats), xml (parts as text)
   storage/   rows ⇄ CST, the format interface; large files as streams (P1)
   formats/, functions/, aggregates/, collations/, types/, index_types/, cli/modes/,
   table_functions/, fdw/ (foreign-data wrappers' handlers and validators)

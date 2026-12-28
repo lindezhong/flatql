@@ -63,8 +63,28 @@ local function errors_of(path)
   return errors, n, out
 end
 
+-- LibreOffice trusts the values a file has for its formulas; here it is to compute them all.
+local ALWAYS = [[<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry"
+ xmlns:xs="http://www.w3.org/2001/XMLSchema"
+ xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="OOXMLRecalcMode"
+ oor:op="fuse"><value>0</value></prop></item></oor:items>
+]]
+
+local function profile()
+  local settings = WORK .. "/office/user/registrymodifications.xcu"
+  if not exists(settings) then
+    tools.run("mkdir -p " .. q(WORK .. "/office/user"))
+    local f = assert(io.open(settings, "wb"))
+    f:write(ALWAYS)
+    f:close()
+  end
+end
+
 -- A workbook as LibreOffice has it after computing its formulas: a CSV text for each sheet.
 local function computed(path)
+  profile()
   local dir = WORK .. "/csv"
   tools.run("rm -rf " .. q(dir) .. " && mkdir -p " .. q(dir))
   local out = output(
@@ -137,6 +157,65 @@ if has.openpyxl then
     report(sheets.Sheet == "amount\n12.5\n8\n20.5\n", "LibreOffice computes formulas", out)
   end
 end
+
+-- What flatql writes: a workbook made by LibreOffice (example/excel/), changed by statements.
+-- expect[sheet] is the sheet as LibreOffice computes it afterwards; seen: what openpyxl must read.
+package.path = "lua/?.lua;lua/?/init.lua;" .. package.path
+local flatql = require("flatql")
+
+local function scenario(name, source, statements, expect, seen)
+  local dir = WORK .. "/" .. name
+  local path = dir .. "/book.xlsx"
+  tools.run("rm -rf " .. q(dir) .. " && mkdir -p " .. q(dir))
+  tools.run("cp " .. q(source) .. " " .. q(path))
+  local known = has.sdk and errors_of(path) or {}
+  local db = assert(flatql.open(path))
+  for _, sql in ipairs(statements) do
+    local ok, err = db:exec(sql)
+    report(ok, name .. ": " .. sql:sub(1, 60), err and err.message)
+  end
+  db:close()
+  local unzip = output("unzip -tqq " .. q(path))
+  report(unzip == "", name .. ": unzip -t", unzip)
+  if has.sdk then
+    local errors, new = errors_of(path), {}
+    for e in pairs(errors) do
+      new[#new + 1] = not known[e] and e or nil
+    end
+    report(#new == 0, name .. ": valid, as it was", table.concat(new, "\n"))
+  end
+  if has.office then
+    local sheets, out = computed(path)
+    for sheet, text in pairs(expect) do
+      report(
+        sheets[sheet] == text,
+        name .. ": LibreOffice computes " .. sheet,
+        sheets[sheet] or out
+      )
+    end
+  end
+  if has.openpyxl then
+    local text = output("python3 -I " .. READ .. " " .. q(path))
+    for _, line in ipairs(seen) do
+      report(text:find(line, 1, true) ~= nil, name .. ": openpyxl reads " .. line, text)
+    end
+  end
+end
+
+scenario("write", "example/excel/db/shop.xlsx", {
+  "INSERT INTO orders (id, product, day, quantity, paid) VALUES (5, 3, '2026-03-12', 1, false)",
+  "UPDATE products SET price = 45, name = 'kettle <2 l> & lid' WHERE id = 3",
+  "UPDATE orders SET quantity = 10, paid = false WHERE id = 2",
+}, {
+  products = "id,name,price\n1,tea,3.5\n2,cup,8\n3,kettle <2 l> & lid,45\n",
+  orders = "id,product,day,quantity,paid,total\n1,1,2026-03-02,4,TRUE,14\n"
+    .. "2,3,2026-03-02,10,FALSE,450\n3,2,2026-03-05,6,FALSE,48\n4,1,2026-03-09,2,FALSE,7\n"
+    .. "5,3,2026-03-12,1,FALSE,\n",
+}, {
+  "C6 d datetime.datetime(2026, 3, 12, 0, 0) [yyyy\\-mm\\-dd]",
+  "B4 s 'kettle <2 l> & lid' [General]",
+  "F3 f '=D3*VLOOKUP(B3,products!A$2:C$4,3)'",
+})
 
 io.stdout:write(("test-xlsx: %d failed, %d tool(s) skipped\n"):format(failures, skipped))
 os.exit(failures == 0 and skipped == 0 and 0 or 1)

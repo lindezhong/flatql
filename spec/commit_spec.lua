@@ -8,6 +8,7 @@ local flatql = require("flatql")
 local F = require("flatql.fs")
 local commit = require("flatql.commit")
 local helpers = require("spec.helpers")
+local workbook = require("spec.xlsxbook")
 
 local unpack = rawget(table, "unpack") or rawget(_G, "unpack")
 
@@ -55,6 +56,7 @@ local TABLES = {
   "orders.csv",
   "gone.yaml",
   "fresh.json",
+  "shop.xlsx",
   ".flatql/tables.json",
   ".flatql/columns.json",
   ".flatql/indexes.json",
@@ -204,6 +206,8 @@ for _, backend in ipairs(backends) do
     local function setup(dir)
       write(p(dir, "notes.json"), '// mine\n[\n  {"id": 1, "t": "a"},\n  {"id": 2, "t": "b"}\n]\n')
       write(p(dir, "orders.csv"), "id,amount\r\n1,10\r\n")
+      local items = { name = "items", rows = { { "id", "n" }, { 1, 5 } } }
+      write(p(dir, "shop.xlsx"), workbook.make({ sheets = { items } }))
       local db = assert(flatql.open(dir, { fs = base }))
       assert(db:exec("CREATE TABLE gone (id INTEGER PRIMARY KEY, v TEXT) USING yaml"))
       assert(db:exec("INSERT INTO gone VALUES (1, 'x')"))
@@ -213,6 +217,7 @@ for _, backend in ipairs(backends) do
       db:transaction(function()
         assert(db:exec("UPDATE notes SET t = 'A' WHERE id = 1"))
         assert(db:exec("INSERT INTO orders VALUES (2, 7)"))
+        assert(db:exec("INSERT INTO shop.items VALUES (2, 6)"))
         assert(db:exec("DROP TABLE gone"))
         assert(db:exec("CREATE TABLE fresh (id INTEGER PRIMARY KEY, v TEXT)"))
         assert(db:exec("INSERT INTO fresh VALUES (1, 'new')"))

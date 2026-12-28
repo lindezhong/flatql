@@ -38,3 +38,29 @@ SELECT name, ncol, format FROM flatql.table_list WHERE schema = 'shop';
 
 SELECT * FROM shop.readme;
 -- error: sheet readme is no table: B3 has a value, but B1 names no column
+
+-- INSERT adds a row under the last, UPDATE changes the cell; the workbook and another file are
+-- written by one commit.
+
+BEGIN;
+
+INSERT INTO shop.orders (id, product, day, quantity, paid) VALUES (5, 3, '2026-03-12', 1, false);
+
+INSERT INTO main.customers VALUES (5, 'Dan');
+
+UPDATE shop.products SET price = 45 WHERE name = 'kettle';
+
+COMMIT;
+
+SELECT o.id, c.customer, p.name, p.price, o.day
+FROM shop.orders o JOIN shop.products p ON p.id = o.product
+JOIN main.customers c ON c.order_id = o.id
+WHERE p.name = 'kettle' ORDER BY o.id;
+-- id | customer | name   | price | day
+-- 2  | Ben      | kettle | 45.0  | 2026-03-02
+-- 5  | Dan      | kettle | 45.0  | 2026-03-12
+
+-- A formula stays: a query sees the value Excel gave it, until Excel computes it again.
+
+UPDATE shop.orders SET total = 0 WHERE id = 2;
+-- error: cannot update total: cell F3 of sheet orders has a formula

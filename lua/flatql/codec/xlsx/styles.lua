@@ -68,4 +68,85 @@ function M.read(text)
   return out
 end
 
+-- The first and last places of the content of an element, its count set to n.
+local function counted(text, name, n)
+  local s, _, tag, inner, at = X.element(text, name)
+  assert(s, name)
+  local new = X.set_attr(tag, "count", n)
+  text = text:sub(1, s - 1) .. new .. text:sub(at)
+  at = at + #new - #tag
+  return text, at, at + #inner - 1
+end
+
+---The style that is another one with a number format (nil: General): one there is already, or a
+---new one, added at the end, so that no other's number changes. styles.changed is set then.
+---@param styles table M.read's, with a text
+---@param s integer the other's number
+---@param code string?
+---@return integer
+function M.with(styles, s, code)
+  styles.made = styles.made or {}
+  local key = s .. " " .. (code or "")
+  if styles.made[key] then
+    return styles.made[key]
+  end
+  local text = styles.text
+  local id = 0 ---@type integer?
+  if code then
+    local _, _, _, formats = X.element(text, "numFmts")
+    local top = 163
+    id = nil
+    for _, _, tag in X.elements(formats or "", "numFmt") do
+      local n = tonumber(X.attr(tag, "numFmtId")) or 0
+      top = math.max(top, n)
+      if X.attr(tag, "formatCode") == code then
+        id = n
+      end
+    end
+    if code == "0.00" or code == "@" or code == "0" then
+      id = ({ ["0"] = 1, ["0.00"] = 2, ["@"] = 49 })[code]
+    end
+    if not id then
+      id = top + 1
+      local tag = ('<numFmt numFmtId="%d" formatCode="%s"/>'):format(id, X.escape_attr(code))
+      if formats and formats ~= "" then
+        local _, n = formats:gsub("<numFmt[%s/>]", "")
+        local to
+        text, _, to = counted(text, "numFmts", n + 1)
+        text = text:sub(1, to) .. tag .. text:sub(to + 1)
+      else
+        text = text:gsub("<numFmts[^>]*/>", ""):gsub("<numFmts[^>]*></numFmts>", "")
+        text = text:gsub("(<styleSheet[^>]*>)", function(root)
+          return root .. '<numFmts count="1">' .. tag .. "</numFmts>"
+        end, 1)
+      end
+    end
+  end
+  -- The other's <xf>, with what is in it (alignment, protection).
+  local _, _, _, cells = X.element(text, "cellXfs")
+  local at, n, xf = 1, 0, nil
+  while true do
+    local from, _, tag, inner = X.element(cells, "xf", at)
+    if not from then
+      break
+    end
+    local whole = inner == "" and tag:sub(-2) == "/>" and tag or tag .. inner .. "</xf>"
+    if n == s then
+      xf = whole
+      break
+    end
+    at, n = from + #whole, n + 1
+  end
+  xf = xf or '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+  local tag = xf:match("^<xf[^>]*>")
+  local new = X.set_attr(X.set_attr(tag, "numFmtId", id), "applyNumberFormat", id ~= 0 and 1 or nil)
+  xf = new .. xf:sub(#tag + 1)
+  local to
+  text, _, to = counted(text, "cellXfs", styles.count + 1)
+  styles.text = text:sub(1, to) .. xf .. text:sub(to + 1)
+  styles.kinds[styles.count] = code and M.kind_of(code) or nil
+  styles.made[key], styles.count, styles.changed = styles.count, styles.count + 1, true
+  return styles.count - 1
+end
+
 return M

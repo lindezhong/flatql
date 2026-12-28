@@ -813,6 +813,7 @@ local function update_row(w, old, new, alg)
   end
   pinned(w)
   local st, session, fk = w.st, w.session, w.fk
+  storage.guard(st, old, new)
   if st.foreign then
     med.write(session, st.med_schema, w.def, st, "update", old, new)
   end
@@ -3319,6 +3320,8 @@ local function run_create_table(session, s, param)
       E.raise("ERROR", "the file %s is %s, not %s", file.file, file.ext, s.using)
     end
     format = file.ext
+  elseif unit.kind ~= "memory" and sc ~= "temp" and d.dirs[sc].book then
+    E.raise("UNSUPPORTED", "CREATE TABLE makes no new sheet yet: %s has none of that name", schema)
   elseif unit.kind ~= "memory" and sc ~= "temp" then
     format = (s.using or (unit.table and d.dirs.main.single.ext) or d.format):lower()
     local fmt = dbs.realm:format(format)

@@ -42,6 +42,9 @@ holds all its values:
 | nested objects and arrays | JSON | (never: CSV text stays TEXT) |
 | anything else, or nothing | ANY | TEXT |
 
+A [workbook](tables-and-files.md#excel)'s sheet is as JSON, with DATE, TIME and TIMESTAMP for the
+numbers its cells show as such.
+
 An inferred type widens on a write instead of refusing it: INTEGER to REAL, else to ANY
 (TEXT in CSV). It is inferred again at the next open.
 

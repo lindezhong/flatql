@@ -181,7 +181,9 @@ read: a transaction remembers the text of each file it read, and its commit chec
 the files are still that text. If another process (or an editor) changed one meanwhile,
 the commit fails with `BUSY_SNAPSHOT` and changes nothing: run the transaction again
 (`{ retry = n }` does that for you). Writing a whole file, flatql can never merge two
-changes to one file, even to different rows.
+changes to one file, even to different rows; nor to different sheets of a workbook, which is one
+file. Excel does not check: a workbook it has open is written over when it is saved there, with
+what flatql changed meanwhile.
 
 | Isolation level | A transaction reads | Its commit checks |
 |---|---|---|

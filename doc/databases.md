@@ -54,8 +54,8 @@ Declaring it (`CREATE TABLE people (...)`) writes its metadata beside it, in
 ## A workbook
 
 An Excel workbook is a database, its sheets are its tables ([how a sheet is
-read](tables-and-files.md#excel); example/excel/). flatql only reads it so far: a write fails with
-`READONLY`.
+read and written](tables-and-files.md#excel); example/excel/). `INSERT` and `UPDATE` change it;
+`DELETE`, and making, dropping or renaming a sheet, are not there yet (`UNSUPPORTED`).
 
 ```sql
 SELECT * FROM shop.orders;                -- in the directory shop.xlsx is in: no ATTACH needed
@@ -67,8 +67,10 @@ local db = flatql.open("shop.xlsx")       -- alone: main.products, main.orders
 ```
 
 - In a directory it is part of the directory's unit, as a subdirectory is: the same metadata
-  (`.flatql/`), `USE shop`, joins with the other files. Opened alone or attached, its metadata
-  would be beside it, in `.shop.xlsx.flatql/`; reading it makes no such directory.
+  (`.flatql/`), `USE shop`, joins with the other files, and one commit for a change of both.
+  Opened alone or attached, its metadata is beside it, in `.shop.xlsx.flatql/`, made by the first
+  statement that has some to keep (`CREATE VIEW`, `CREATE INDEX`, ...): reading a workbook, and
+  changing its rows, makes none.
 - Only the directory opened has databases: a workbook in a subdirectory is none (`ATTACH` it), and
   `DROP DATABASE` refuses to remove a subdirectory with one.
 - It is read when a statement first names it: a damaged workbook, or one with a password, does

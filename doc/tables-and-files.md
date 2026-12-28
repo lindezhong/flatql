@@ -137,7 +137,7 @@ rows:
 ## Excel
 
 A sheet of a workbook (`.xlsx`, or `.xlsm`, with macros) is a table; the workbook is a
-[database](databases.md#a-workbook). It is read only so far.
+[database](databases.md#a-workbook).
 
 | | A | B | C | D |
 |---|---|---|---|---|
@@ -168,6 +168,30 @@ A sheet of a workbook (`.xlsx`, or `.xlsm`, with macros) is a table; the workboo
   formulas without a value (openpyxl does); such a sheet is no table until Excel saves the file.
 - Both of Excel's date systems are read (since 1900, since 1904). 1900-02-29, which Excel has and
   the calendar does not, is read as its number, 60.
+
+What a statement writes there:
+
+| SQL | In the workbook |
+|---|---|
+| UPDATE a value | only that cell, in its own style; every other cell, sheet, chart and picture stays as it was |
+| INSERT | a row under the last one, each cell in the style of the one above; an Excel table grows with it |
+| INTEGER, REAL, BOOLEAN | a number, `TRUE` or `FALSE` |
+| DECIMAL | a number; text when it has more than 15 digits, all that Excel keeps |
+| DATE, TIME, TIMESTAMP | Excel's number, with a format that shows it; text for what Excel has no number for: a time zone, years before 1900, parts of a millisecond |
+| TEXT, and all other types | text: `007` stays `007`; BLOB is base64, JSON and arrays their JSON |
+| NULL | an empty cell |
+
+- A cell with a formula keeps it: an `UPDATE` that would change its value fails (`cannot update
+  total: cell F2 of sheet orders has a formula`). flatql has Excel compute every formula when it
+  opens the file; until it saves it, a query sees the values of before. LibreOffice shows those
+  too, unless its option *Recalculation on File Load* for Excel files is *Always* (or
+  *Recalculate Hard* is chosen).
+- A sheet has no place for a type: in a column of type ANY, 1.0 is read back as 1, and a DECIMAL
+  of more than 15 digits as text. A declared type gives each its own again.
+- A row whose values are all NULL is gone when the table is opened again, as in a CSV file of one
+  column.
+- A cell holds 32767 characters, a sheet 1048576 rows, and neither infinity nor NaN: writing more
+  fails.
 
 ## Formats of extensions
 

@@ -4,11 +4,19 @@ local flatql = require("flatql")
 local F = require("flatql.fs")
 local helpers = require("spec.helpers")
 local W = require("spec.xlsxbook")
+local zip = require("flatql.codec.zip")
 
 local function write(path, text)
   local f = assert(io.open(path, "wb"))
   f:write(text)
   f:close()
+end
+
+local function read(path)
+  local f = assert(io.open(path, "rb"))
+  local s = f:read("*a")
+  f:close()
+  return s
 end
 
 local function fails(db, sql)
@@ -45,6 +53,10 @@ for _, backend in ipairs(F.ORDER) do
       local function open(path, o)
         o = o or {}
         o.fs = backend
+        o.mkdir = function(p)
+          helpers.mkdir(p)
+          return true
+        end
         db = assert(flatql.open(path, o))
         return db
       end
@@ -183,19 +195,205 @@ for _, backend in ipairs(F.ORDER) do
         assert.are.equal("no such table: nope", fails(db, "SELECT * FROM nope").message)
       end)
 
-      it("refuses writes", function()
+      -- The parts of a workbook on disk, by name.
+      local function parts(path)
+        local a = assert(zip.read(read(path)))
+        local out = {}
+        for _, e in ipairs(a.entries) do
+          out[e.name] = zip.data(a, e.name)
+        end
+        return out, a
+      end
+
+      it("writes back only the cells that change", function()
+        local path = dir .. "/data.xlsx"
+        write(path, W.make({ sheets = USERS, parts = { ["xl/media/a.bin"] = "\1\2" } }))
+        local before = parts(path)
+        open(path)
+        assert.is_true(db:exec("UPDATE users SET name = 'Benno' WHERE id = 2"))
+        local after = parts(path)
+        for name, text in pairs(before) do
+          if name ~= "xl/worksheets/sheet1.xml" then
+            assert.are.equal(text, after[name], name)
+          end
+        end
+        assert.are.equal(
+          (
+            before["xl/worksheets/sheet1.xml"]:gsub(
+              '<c r="B3" t="s"><v>%d+</v></c>',
+              '<c r="B3" t="inlineStr"><is><t xml:space="preserve">Benno</t></is></c>'
+            )
+          ),
+          after["xl/worksheets/sheet1.xml"]
+        )
+        local same = read(path)
+        assert.is_true(db:exec("UPDATE users SET name = 'Benno' WHERE id = 2"))
+        assert.are.equal(same, read(path))
+      end)
+
+      it("adds rows under the last, in its styles; several sheets are one write", function()
+        local path = dir .. "/data.xlsx"
+        write(
+          path,
+          W.make({
+            sheets = {
+              {
+                name = "a",
+                rows = {
+                  { "id", "d", "x" },
+                  { 1, '<c%s s="6"><v>45658</v></c>', '<c%s s="5"><v>2</v></c>' },
+                  { false, '<c%s s="1"/>' },
+                },
+              },
+              { name = "b", rows = { { "n" }, { 1 } } },
+            },
+          })
+        )
+        open(path)
+        db:transaction(function()
+          assert(db:exec("INSERT INTO a VALUES (2, '2025-01-02', 3.5), (3, NULL, NULL)"))
+          assert(db:exec("UPDATE b SET n = 7"))
+        end)
+        local after = parts(path)
+        assert.is_truthy(
+          after["xl/worksheets/sheet1.xml"]:find(
+            '<row r="3"><c r="A3"><v>2</v></c><c r="B3" s="1"><v>45659</v></c>'
+              .. '<c r="C3" s="5"><v>3.5</v></c></row>'
+              .. '<row r="4"><c r="A4"><v>3</v></c><c r="B4" s="1"/><c r="C4" s="5"/></row></sheetData>',
+            1,
+            true
+          )
+        )
+        db:close()
+        open(path)
+        assert.are.same(
+          { "1|2025-01-01|2", "2|2025-01-02|3.5", "3|NULL|NULL" },
+          all(db, "SELECT id, d, CASE WHEN x = 2 THEN '2' ELSE CAST(x AS TEXT) END FROM a")
+        )
+        assert.are.same({ "7" }, all(db, "SELECT n FROM b"))
+      end)
+
+      it("keeps every type's values", function()
+        local path = dir .. "/data.xlsx"
+        local list = "i,r,d,big,df,s,b,bl,dt,t,ts,tz,iv,j,a,ro,x"
+        local head = {}
+        for n in list:gmatch("[^,]+") do
+          head[#head + 1] = n
+        end
+        write(path, W.make({ sheets = { { name = "t", rows = { head } } }, pr = 'date1904="1"' }))
+        open(path)
+        assert(db:exec([[CREATE TABLE t (i INTEGER PRIMARY KEY, r REAL, d DECIMAL(8,2), big DECIMAL,
+          df DECFLOAT, s TEXT, b BOOLEAN, bl BLOB, dt DATE, t TIME, ts TIMESTAMP, tz TIMESTAMPTZ,
+          iv INTERVAL, j JSON, a INTEGER ARRAY, ro ROW(x INTEGER, y TEXT), x XML)]]))
+        assert(db:exec([[INSERT INTO t VALUES (9007199254740991, 1e300, 12.5, 12345678901234567.89,
+          1.50, '007', false, x'00ff', '1903-12-31', '23:59:59.999', '2026-01-02 03:04:05.678',
+          '2026-01-02 03:04:05+02', INTERVAL '1 day 2 hours', '{"a":[1,"x"]}', ARRAY[1,2],
+          ROW(1,'q'), '<a>1</a>')]]))
+        assert(
+          db:exec(
+            "INSERT INTO t VALUES (2, 0.1, 0.05, 100, 1E+3, ' a\r\nb ', true, x'',"
+              .. " '1904-01-01', '00:00', '1904-01-01', NULL, NULL, '\"str\"', ARRAY[], NULL, NULL)"
+          )
+        )
+        assert(
+          db:exec(
+            "INSERT INTO t VALUES (3, -2.0, -1, 0.000001, NULL, '_x0041_', NULL, NULL,"
+              .. " '9999-12-31', '12:00:00.123456', '2026-01-01 00:00:00.000001', NULL, NULL, 'null',"
+              .. " NULL, NULL, NULL)"
+          )
+        )
+        local casts = list:gsub("bl", "hex(bl)"):gsub("[^,]+", "CAST(%0 AS TEXT)")
+        local want = all(db, "SELECT " .. casts .. " FROM t")
+        db:close()
+        open(path)
+        assert.are.same(want, all(db, "SELECT " .. casts .. " FROM t"))
+        assert.are.equal("12.50", all(db, "SELECT CAST(d AS TEXT) FROM t LIMIT 1")[1])
+        assert.is_truthy(
+          fails(db, "UPDATE t SET r = 1e999").message:find("cannot hold Inf", 1, true)
+        )
+        assert.are.equal(
+          "a cell holds 32767 characters, not 32768",
+          fails(db, ("UPDATE t SET s = '%s' WHERE i = 2"):format(("x"):rep(32768))).message
+        )
+      end)
+
+      it("changes no formula, and has Excel compute them all again", function()
+        local path = dir .. "/data.xlsx"
+        write(
+          path,
+          W.make({
+            sheets = {
+              {
+                name = "t",
+                rows = {
+                  { "a", "twice", "b" },
+                  { 1, "<c%s><f>A2*2</f><v>2</v></c>", '<c%s t="b"><f>TRUE()</f><v>1</v></c>' },
+                },
+              },
+            },
+          })
+        )
+        open(path)
+        assert.are.equal(
+          "cannot update twice: cell B2 of sheet t has a formula",
+          fails(db, "UPDATE t SET a = 5, twice = 3").message
+        )
+        assert.are.same({ "1|2|true" }, all(db, "SELECT * FROM t"))
+        assert(db:exec("UPDATE t SET a = 5, twice = 2, b = false"))
+        local after = parts(path)
+        assert.is_truthy(
+          after["xl/worksheets/sheet1.xml"]:find('<c r="B2"><f>A2*2</f><v>2</v></c>', 1, true)
+        )
+        assert.is_truthy(after["xl/workbook.xml"]:find('fullCalcOnLoad="1"', 1, true))
+        assert.are.same({ "5|2|false" }, all(db, "SELECT * FROM t"))
+      end)
+
+      it("makes no metadata for tables that are inferred", function()
         write(dir .. "/data.xlsx", W.make({ sheets = USERS }))
         open(dir .. "/data.xlsx")
+        assert(db:exec("INSERT INTO users VALUES (3, 'C')"))
+        assert(db:exec("UPDATE users SET id = 9 WHERE id = 1"))
+        assert.is_nil(io.open(dir .. "/.data.xlsx.flatql/tables.json"))
+        assert(db:exec("CREATE VIEW v AS SELECT * FROM users WHERE id > 2"))
+        assert.are.same({ "9|Ana", "3|C" }, all(db, "SELECT * FROM v"))
+        io.close(assert(io.open(dir .. "/.data.xlsx.flatql/tables.json")))
+      end)
+
+      it("undoes a ROLLBACK, and does not write over another's change", function()
+        local path = dir .. "/data.xlsx"
+        write(path, W.make({ sheets = USERS }))
+        local before = read(path)
+        open(path)
+        assert(db:exec("BEGIN"))
+        assert(db:exec("UPDATE users SET id = id + 10"))
+        assert(db:exec("INSERT INTO items VALUES (3, 4)"))
+        assert(db:exec("ROLLBACK"))
+        assert.are.equal(before, read(path))
+        assert.are.same({ "1|Ana", "2|Ben" }, all(db, "SELECT * FROM users"))
+        -- Two sheets are one file: whoever commits last sees that it changed.
+        local other = assert(flatql.open(path, { fs = backend }))
+        assert(db:exec("BEGIN"))
+        assert(db:exec("UPDATE users SET id = 5 WHERE id = 1"))
+        assert(other:exec("UPDATE items SET price = 1"))
+        other:close()
+        local err = fails(db, "COMMIT")
+        assert.are.equal("BUSY_SNAPSHOT", err.code)
+        assert.are.same({ "1" }, all(db, "SELECT id FROM users WHERE id < 2"))
+        assert.are.same({ "2" }, all(db, "SELECT count(*) FROM items WHERE price = 1"))
+      end)
+
+      it("makes, removes and renames no sheet yet", function()
+        write(dir .. "/data.xlsx", W.make({ sheets = USERS }))
+        open(dir)
         for _, sql in ipairs({
-          "INSERT INTO users VALUES (3, 'C')",
-          "UPDATE users SET id = 1",
-          "DELETE FROM users",
-          "CREATE TABLE t (a)",
-          "CREATE VIEW v AS SELECT 1",
-          "DROP TABLE users",
+          "CREATE TABLE data.t (a)",
+          "DROP TABLE data.users",
+          "DROP DATABASE data",
+          "DELETE FROM data.users",
         }) do
-          assert.are.equal("READONLY", fails(db, sql).code, sql)
+          assert.are.equal("UNSUPPORTED", fails(db, sql).code, sql)
         end
+        assert.are.same({ "1|Ana", "2|Ben" }, all(db, "SELECT * FROM data.users"))
       end)
 
       it("reads again what another program saved", function()

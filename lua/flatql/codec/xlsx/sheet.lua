@@ -125,6 +125,33 @@ function M.moment(x, kind, since1904)
   return datetime.timestamp(day, ms * 1000)
 end
 
+---The number a cell has for a date or time (M.moment's other way), and which of them it is; nil for
+---one Excel has no number for: outside its years, of parts of a millisecond, with a time zone.
+---@param v table a value of datetime.lua
+---@param since1904 boolean?
+---@return number? x, string? kind
+function M.serial(v, since1904)
+  local kind, us = v.k, v.us or 0
+  if us % 1000 ~= 0 or kind ~= "date" and kind ~= "time" and kind ~= "timestamp" then
+    return nil
+  elseif kind == "time" then
+    return us < MS_DAY * 1000 and us / 1000 / MS_DAY or nil, kind
+  end
+  local d = v.d
+  if d == math.huge or d == -math.huge then
+    return nil
+  elseif since1904 then
+    d = d + 24107
+  else
+    d = d + 25569
+    d = d > 60 and d or d - 1 -- (1900-02-29 is a day there)
+  end
+  if d < (since1904 and 0 or 1) or d >= 2958466 then
+    return nil
+  end
+  return d + us / 1000 / MS_DAY, kind
+end
+
 ---The text of a string item: its runs together, without how to pronounce it.
 ---@param inner string
 ---@return string
