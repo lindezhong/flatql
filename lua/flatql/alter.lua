@@ -198,7 +198,9 @@ local function parse_text(x)
   if x.kind == "trigger" or x.t == "routines" then
     return parser.parse(x.text)[1], 0
   elseif x.kind == "view" then
-    local sel, names = planner.view_query({ sql = x.text }, x.home)
+    -- (kept: a DROP plans it before and after; a view's tree is planned again and again)
+    x.view = x.view and x.view.sql == x.text and x.view or { sql = x.text }
+    local sel, names = planner.view_query(x.view, x.home)
     return sel, 0, names
   end
   return parser.parse("SELECT " .. x.text)[1].columns[1].expr, #"SELECT "

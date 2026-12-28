@@ -90,16 +90,25 @@ end
 M.each_node = each_node
 
 -- The parsed text of an object (texts), planned when a call in it may be of several routines
--- (so that called knows which); whether that failed. Nil when it does not parse.
-local function parsed(session, x, schema, always)
-  local ok, s = pcall(require("flatql.parser").parse, x.whole and x.text or "SELECT " .. x.text)
-  if not ok then
-    return nil
+-- (so that called knows which); whether that failed. Nil when it does not parse. kept: trees by
+-- text, of an earlier call for the same statement; a tree that was planned is not put there.
+local function parsed(session, x, schema, always, kept)
+  local text = x.whole and x.text or "SELECT " .. x.text
+  local s = kept and kept[text]
+  if not s then
+    local ok, list = pcall(require("flatql.parser").parse, text)
+    if not ok then
+      return nil
+    end
+    s = list
   end
   local home, unsure = schema ~= "temp" and schema or nil, always or false
   each_node(s[1], function(node)
     unsure = unsure or several(session, node, home)
   end)
+  if kept then
+    kept[text] = not unsure and s or nil
+  end
   if not unsure then
     return s[1], true
   end
@@ -219,8 +228,8 @@ end
 -- fn(x, tree, planned, steps) for each object whose text has a routine's name, or a word of a
 -- list: x of texts, with its unit and schema (the session's name); its parsed text, planned if a
 -- call may be of several routines, or always; steps: which of a routine's statements do. only: the
--- kinds to look at.
-local function each_object(session, name, fn, always, only)
+-- kinds to look at; kept: as parsed has it.
+local function each_object(session, name, fn, always, only, kept)
   local dbs = session.dbs
   local units = { dbs }
   for _, a in ipairs(dbs.attached) do
@@ -243,7 +252,7 @@ local function each_object(session, name, fn, always, only)
     for _, x in ipairs(texts(d)) do
       if (not only or only[x.kind]) and not (session.dropping or {})[x.row] and has(x.text) then
         x.unit, x.sc, x.schema = d, x.schema, dbs:name_of(d, x.schema)
-        local tree, planned, steps = parsed(session, x, x.schema, always)
+        local tree, planned, steps = parsed(session, x, x.schema, always, kept)
         if tree then
           fn(x, tree, planned, steps)
         end
@@ -431,8 +440,9 @@ end
 ---routine called } }, those whose routine is known.
 ---@param session table
 ---@param name string
+---@param kept table<string, table>? the trees of the texts, for the next call of the statement
 ---@return table[]
-function M.calls(session, name)
+function M.calls(session, name, kept)
   local out = {}
   each_object(session, name, function(x, tree, planned)
     local at, home = {}, x.schema ~= "temp" and x.schema or nil
@@ -447,7 +457,7 @@ function M.calls(session, name)
     if next(at) then
       out[#out + 1] = { x = x, at = at }
     end
-  end)
+  end, nil, nil, kept)
   return out
 end
 

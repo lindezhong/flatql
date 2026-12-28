@@ -59,7 +59,8 @@ takes about twice as long:
   `db:prepare` keeps one: 1000 lookups by primary key take 5.3 ms either way, 45 ms with a
   new SQL text each time. A new text costs its parse, some 4 µs for `SELECT 1` and 35 µs for
   a join of two tables on LuaJIT (9 and 125 µs on Lua 5.4), and as much again or more for
-  its plan.
+  its plan. A `DROP` or a `CREATE FUNCTION` reads the texts of the views and routines of the
+  database, to see what depends on it: with 50 views 5 to 8 ms.
 
 ### Joins and subqueries
 

@@ -651,8 +651,8 @@ function M.create(session, s, schema)
     E.raise("ERROR", "cannot change routine kind: %s is a %s", shown, old[3])
   end
   row[12] = specific_name(d, sc, s, old)
-  local callers = not old and require("flatql.callers")
-  local before = callers and callers.calls(session, s.name)
+  local callers, trees = not old and require("flatql.callers"), {}
+  local before = callers and callers.calls(session, s.name, trees)
   if old then
     row[10] = old[10]
     session.journal:push(d.catalog:edit({ "routines" }, function(_, r)
@@ -673,7 +673,7 @@ function M.create(session, s, schema)
   end
   if callers and before then
     -- What calls a routine calls the one it was made with (9075-2 10.4: found once).
-    local x, was = callers.changed(before, callers.calls(session, s.name))
+    local x, was = callers.changed(before, callers.calls(session, s.name, trees))
     if x and was then
       E.raise(
         "ERROR",

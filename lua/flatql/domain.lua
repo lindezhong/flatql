@@ -481,7 +481,8 @@ end
 local function compile_checks(session, def, list)
   local fns, any = {}, false
   for i, c in ipairs(list) do
-    if select(2, planner.parse_check(c.sql)) then
+    local e, sub = planner.parse_check(c.sql)
+    if sub then
       any = true
       local f
       assertion.apart(session, function() -- not of the statement's WITH, NEW, parameters
@@ -492,7 +493,8 @@ local function compile_checks(session, def, list)
         return v ~= NULL and T.truth(v) == false and c.name or nil
       end
     else
-      fns[i] = planner.checks(session, def, { c })
+      local check = { name = c.name, sql = c.sql, schema = c.schema, expr = c.expr or e }
+      fns[i] = planner.checks(session, def, { check })
     end
   end
   return function(v)

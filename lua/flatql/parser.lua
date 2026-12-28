@@ -491,6 +491,25 @@ local function new_parser()
     end
   end
 
+  -- IF NOT EXISTS, IF EXISTS: whether they are there (nil, not false: a tree's field).
+  -- (later_parsers has its own two: a function has 60 upvalues at most.)
+  local function if_not_exists()
+    if accept_kw("IF") then
+      expect_kw("NOT")
+      expect_kw("EXISTS")
+      return true
+    end
+    return nil
+  end
+
+  local function if_exists()
+    if accept_kw("IF") then
+      expect_kw("EXISTS")
+      return true
+    end
+    return nil
+  end
+
   local function expect_op(op)
     if not accept_op(op) then
       syntax()
@@ -4215,10 +4234,7 @@ local function new_parser()
   -- ALTER [COLUMN] c SET / DROP NOT NULL.
   local function parse_alter_table(start, foreign, matview)
     local s = { kind = "alter_table", line = start.line, col = start.col, foreign = foreign }
-    if (foreign or matview) and accept_kw("IF") then
-      expect_kw("EXISTS")
-      s.if_exists = true
-    end
+    s.if_exists = (foreign or matview) and if_exists() or nil
     s.schema, s.table = qualified()
     if matview then
       -- ALTER MATERIALIZED VIEW [IF EXISTS] [db.]v RENAME [COLUMN] a TO b | RENAME TO n
@@ -4410,19 +4426,13 @@ local function new_parser()
           s.action, s.cascade = "drop_scope", drop_behavior()
         elseif accept_word("IDENTITY") then
           s.action = "drop_identity"
-          if accept_kw("IF") then
-            expect_kw("EXISTS")
-            s.if_exists = true
-          end
+          s.if_exists = if_exists()
         elseif accept_kw("DEFAULT") then
           s.action = "drop_default"
         elseif accept_word("EXPRESSION") then
           -- DROP EXPRESSION [IF EXISTS] (the standard's F385, PostgreSQL's)
           s.action = "drop_expression"
-          if accept_kw("IF") then
-            expect_kw("EXISTS")
-            s.if_exists = true
-          end
+          s.if_exists = if_exists()
         else
           expect_kw("NOT")
           expect_kw("NULL")
@@ -4467,11 +4477,7 @@ local function new_parser()
       checks = {},
       with = {},
     }
-    if accept_kw("IF") then
-      expect_kw("NOT")
-      expect_kw("EXISTS")
-      s.if_not_exists = true
-    end
+    s.if_not_exists = if_not_exists()
     s.schema, s.name = qualified()
     if not foreign and is_word("OF") and is_name(1) then
       s.of = later_parsers("type").of_type()
@@ -4691,11 +4697,7 @@ local function new_parser()
   -- (without WITH, DEFAULT VALUES, RETURNING, INDEXED BY, ORDER BY or LIMIT).
   local function parse_create_trigger(start, temp)
     local s = { kind = "create_trigger", temp = temp }
-    if accept_kw("IF") then
-      expect_kw("NOT")
-      expect_kw("EXISTS")
-      s.if_not_exists = true
-    end
+    s.if_not_exists = if_not_exists()
     local from = peek()
     local ntok
     s.schema, s.name, ntok = qualified()
@@ -6535,8 +6537,8 @@ local function new_parser()
       return out
     end
 
-    -- IF NOT EXISTS / IF EXISTS
-    local function if_not_exists()
+    -- IF NOT EXISTS / IF EXISTS, as above.
+    local function if_not_there()
       if accept_kw("IF") then
         expect_kw("NOT")
         expect_kw("EXISTS")
@@ -6544,7 +6546,7 @@ local function new_parser()
       end
       return nil
     end
-    local function if_exists()
+    local function if_there()
       if accept_kw("IF") then
         expect_kw("EXISTS")
         return true
@@ -6666,13 +6668,13 @@ local function new_parser()
       local w = start
       if w == "create" then
         -- CREATE [TEMP] SEQUENCE [IF NOT EXISTS] [db.]s options (gram.y CreateSeqStmt)
-        local s = { kind = "create_sequence", temp = temp, if_not_exists = if_not_exists() }
+        local s = { kind = "create_sequence", temp = temp, if_not_exists = if_not_there() }
         s.schema, s.name = qualified()
         s.options = seq_options()
         return s
       elseif w == "alter" then
         -- ALTER SEQUENCE [IF EXISTS] [db.]s options | RENAME TO name (gram.y AlterSeqStmt)
-        local s = { kind = "alter_sequence", if_exists = if_exists() }
+        local s = { kind = "alter_sequence", if_exists = if_there() }
         s.schema, s.name = qualified()
         if accept_kw("RENAME") then
           expect_kw("TO")
@@ -6686,7 +6688,7 @@ local function new_parser()
         return s
       end
       -- DROP SEQUENCE [IF EXISTS] [db.]s, ... [CASCADE | RESTRICT]
-      local s = { kind = "drop_sequence", if_exists = if_exists(), names = {} }
+      local s = { kind = "drop_sequence", if_exists = if_there(), names = {} }
       repeat
         local schema, n = qualified()
         s.names[#s.names + 1] = { schema = schema, name = n }
@@ -6852,7 +6854,10 @@ local function new_parser()
           else
             expect_kw("CONSTRAINT")
             s.action = "drop_constraint"
-            s.if_exists = if_exists()
+            if accept_kw("IF") then
+              expect_kw("EXISTS")
+              s.if_exists = true
+            end
             s.constraint = (name(true))
             if accept_kw("CASCADE") then
               s.cascade = true
@@ -6896,7 +6901,7 @@ local function new_parser()
         return s
       end
       -- DROP DOMAIN [IF EXISTS] [db.]d, ... [CASCADE | RESTRICT]
-      local s = { kind = "drop_domain", if_exists = if_exists(), names = {} }
+      local s = { kind = "drop_domain", if_exists = if_there(), names = {} }
       repeat
         local schema, n = qualified()
         s.names[#s.names + 1] = { schema = schema, name = n }
@@ -6913,7 +6918,7 @@ local function new_parser()
     -- (...)] AS select [WITH [NO] DATA] (gram.y CreateMatViewStmt; USING and WITH as a
     -- table's), after VIEW.
     local function parse_create_matview(start)
-      local s = { kind = "create_matview", with = {}, if_not_exists = if_not_exists() }
+      local s = { kind = "create_matview", with = {}, if_not_exists = if_not_there() }
       s.schema, s.name = qualified()
       if accept_op("(") then
         s.columns = {}
@@ -7012,7 +7017,7 @@ local function new_parser()
         s.options = generic()
         return s
       elseif accept_word("SERVER") then
-        local s = { kind = "create_server", if_not_exists = if_not_exists() }
+        local s = { kind = "create_server", if_not_exists = if_not_there() }
         s.name = (name(true))
         if accept_word("TYPE") then
           local v = peek()
@@ -7039,7 +7044,7 @@ local function new_parser()
         return s
       elseif is_word("USER") and is_word("MAPPING", 1) then
         i = i + 2
-        local s = { kind = "create_user_mapping", if_not_exists = if_not_exists() }
+        local s = { kind = "create_user_mapping", if_not_exists = if_not_there() }
         s.user = mapping_user()
         if not accept_word("SERVER") then
           syntax()
@@ -7126,7 +7131,7 @@ local function new_parser()
       elseif is_kw("MATERIALIZED") and is_kw("VIEW", 1) then
         -- DROP MATERIALIZED VIEW [IF EXISTS] [db.]v, ... [CASCADE | RESTRICT]
         i = i + 2
-        local s = { kind = "drop_matview", if_exists = if_exists(), names = {} }
+        local s = { kind = "drop_matview", if_exists = if_there(), names = {} }
         repeat
           local schema, n = qualified()
           s.names[#s.names + 1] = { schema = schema, name = n }
@@ -7165,7 +7170,7 @@ local function new_parser()
       elseif is_kw("FOREIGN") and is_kw("TABLE", 1) then
         -- DROP FOREIGN TABLE [IF EXISTS] [db.]t, ... [CASCADE | RESTRICT] (gram.y DropStmt)
         i = i + 2
-        local s = { kind = "drop_foreign_table", if_exists = if_exists(), tables = {} }
+        local s = { kind = "drop_foreign_table", if_exists = if_there(), tables = {} }
         repeat
           local schema, tname = qualified()
           s.tables[#s.tables + 1] = { schema = schema, name = tname }
@@ -7181,12 +7186,12 @@ local function new_parser()
         if not accept_word("WRAPPER") then
           syntax()
         end
-        return drop_names({ kind = "drop_fdw", if_exists = if_exists() })
+        return drop_names({ kind = "drop_fdw", if_exists = if_there() })
       elseif accept_word("SERVER") then
-        return drop_names({ kind = "drop_server", if_exists = if_exists() })
+        return drop_names({ kind = "drop_server", if_exists = if_there() })
       elseif is_word("USER") and is_word("MAPPING", 1) then
         i = i + 2
-        local s = { kind = "drop_user_mapping", if_exists = if_exists() }
+        local s = { kind = "drop_user_mapping", if_exists = if_there() }
         s.user = mapping_user()
         if not accept_word("SERVER") then
           syntax()
@@ -7237,11 +7242,7 @@ local function new_parser()
       -- (term [COLLATE c] [ASC|DESC], ...) [WHERE expr]  (parse.y; USING is PostgreSQL's)
       local s = { kind = "create_index", unique = accept_kw("UNIQUE") }
       expect_kw("INDEX")
-      if accept_kw("IF") then
-        expect_kw("NOT")
-        expect_kw("EXISTS")
-        s.if_not_exists = true
-      end
+      s.if_not_exists = if_not_exists()
       s.schema, s.name = qualified()
       expect_kw("ON")
       s.table = (name(true))
@@ -7292,11 +7293,7 @@ local function new_parser()
       return s
     elseif accept_kw("VIEW") then
       local s = { kind = "create_view", temp = temp }
-      if accept_kw("IF") then
-        expect_kw("NOT")
-        expect_kw("EXISTS")
-        s.if_not_exists = true
-      end
+      s.if_not_exists = if_not_exists()
       s.schema, s.name = qualified()
       if is_word("OF") and is_name(1) then
         later_parsers("type").view_of(s)
@@ -7333,11 +7330,7 @@ local function new_parser()
     elseif is_kw("DATABASE") then
       i = i + 1
       local s = { kind = "create_database" }
-      if accept_kw("IF") then
-        expect_kw("NOT")
-        expect_kw("EXISTS")
-        s.if_not_exists = true
-      end
+      s.if_not_exists = if_not_exists()
       s.name = (name(true))
       return s
     elseif t.type == "id" and t.value:upper() == "EXTENSION" then
@@ -7345,11 +7338,7 @@ local function new_parser()
       -- PostgreSQL's CREATE EXTENSION [IF NOT EXISTS] name [WITH] [VERSION v] [CASCADE].
       i = i + 1
       local s = { kind = "create_extension" }
-      if accept_kw("IF") then
-        expect_kw("NOT")
-        expect_kw("EXISTS")
-        s.if_not_exists = true
-      end
+      s.if_not_exists = if_not_exists()
       s.name = (name(true))
       accept_kw("WITH")
       local function word_is(w)
@@ -7386,20 +7375,14 @@ local function new_parser()
     end
     if accept_kw("TABLE") then
       local s = { kind = "drop_table" }
-      if accept_kw("IF") then
-        expect_kw("EXISTS")
-        s.if_exists = true
-      end
+      s.if_exists = if_exists()
       s.schema, s.name = qualified()
       s.cascade = drop_behavior()
       return s
     end
     if accept_kw("VIEW") then
       local s = { kind = "drop_view" }
-      if accept_kw("IF") then
-        expect_kw("EXISTS")
-        s.if_exists = true
-      end
+      s.if_exists = if_exists()
       s.schema, s.name = qualified()
       s.cascade = drop_behavior()
       return s
@@ -7407,37 +7390,25 @@ local function new_parser()
     local t = peek()
     if accept_kw("INDEX") then
       local s = { kind = "drop_index" }
-      if accept_kw("IF") then
-        expect_kw("EXISTS")
-        s.if_exists = true
-      end
+      s.if_exists = if_exists()
       s.schema, s.name = qualified()
       return s
     elseif accept_kw("TRIGGER") then
       local s = { kind = "drop_trigger" }
-      if accept_kw("IF") then
-        expect_kw("EXISTS")
-        s.if_exists = true
-      end
+      s.if_exists = if_exists()
       s.schema, s.name = qualified()
       return s
     elseif is_kw("DATABASE") then
       i = i + 1
       local s = { kind = "drop_database" }
-      if accept_kw("IF") then
-        expect_kw("EXISTS")
-        s.if_exists = true
-      end
+      s.if_exists = if_exists()
       s.name = (name(true))
       return s
     elseif t.type == "id" and t.value:upper() == "EXTENSION" then
       nonstd("EXTENSION")
       i = i + 1
       local s = { kind = "drop_extension" }
-      if accept_kw("IF") then
-        expect_kw("EXISTS")
-        s.if_exists = true
-      end
+      s.if_exists = if_exists()
       s.name = (name(true))
       local u = peek()
       local w = (u.type == "keyword" or u.type == "id" and not u.quoted) and u.value:upper()
@@ -7771,11 +7742,7 @@ local function new_parser()
         -- standard's <schema definition>; flatql's schema is a database)
         i = i + 2
         local s = { kind = "create_schema", elements = {} }
-        if accept_kw("IF") then
-          expect_kw("NOT")
-          expect_kw("EXISTS")
-          s.if_not_exists = true
-        end
+        s.if_not_exists = if_not_exists()
         if accept_word("AUTHORIZATION") then
           s.authorization = (name(true)) -- PostgreSQL's: the schema named after the user
           s.name = s.authorization
@@ -7872,10 +7839,7 @@ local function new_parser()
         -- DROP SCHEMA [IF EXISTS] name, ... [RESTRICT | CASCADE]
         i = i + 2
         local s = { kind = "drop_schema", names = {} }
-        if accept_kw("IF") then
-          expect_kw("EXISTS")
-          s.if_exists = true
-        end
+        s.if_exists = if_exists()
         repeat
           s.names[#s.names + 1] = schema_name()
         until not accept_op(",")

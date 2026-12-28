@@ -354,9 +354,12 @@ for each text, so a variable that a text changes must be added to that reset, or
 `reset` of parsexml.lua and parsepattern.lua (`spec/parser_reuse_spec.lua` compares every
 record's trees with a new parser's). A text read while another is (a routine's body) gets
 a parser of its own, and one that raised is thrown away. The functions of rare statements
-are made when first needed (`later_parsers`, `med_parsers`). Its output is plain tables
-(`parser.lua` documents each kind; `parser.dump` prints them as S-expressions, which
-`spec/golden/parser/` holds):
+are made when first needed (`later_parsers`, `med_parsers`). A DROP and a CREATE FUNCTION
+look at the other objects' texts before and after their change with one parse of each: a
+view's tree is planned twice, a tree with a call of several routines' name is parsed again
+once planned, as its nodes have what was found (`callers.lua` `parsed`;
+`spec/ddl_parses_spec.lua` counts). Its output is plain tables (`parser.lua` documents
+each kind; `parser.dump` prints them as S-expressions, which `spec/golden/parser/` holds):
 
 ```
 "SELECT a, count(*) FROM t WHERE a > ? GROUP BY a"
