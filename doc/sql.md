@@ -1168,7 +1168,8 @@ written; the errors are planning's (`no such table: t`).
 
 Where flatql plans as SQLite does, `detail` is SQLite's text. Where it does not, it says
 what flatql does: a subquery in `FROM` and a view are `MATERIALIZE`d (SQLite often runs
-them as a `CO-ROUTINE` or flattens them into the query), a compound query is one
+them as a `CO-ROUTINE` or flattens them into the query; flatql too passes the rows of one that is
+alone in its `FROM` on one at a time), a compound query is one
 `COMPOUND QUERY` (not SQLite's `MERGE`), and there are no `COVERING` indexes nor `BLOOM
 FILTER`s. `id`s are numbered from 1 in order (SQLite's are addresses in its program).
 Plain `EXPLAIN` (SQLite's program) is not supported.
@@ -2992,6 +2993,10 @@ SELECT * FROM log ORDER BY at LIMIT ALL OFFSET 100;
   term; it needs an `ORDER BY` (`WITH TIES cannot be specified without ORDER BY
   clause`), and is refused in a recursive CTE's query with `UNSUPPORTED`.
 - `UPDATE` and `DELETE` keep SQLite's `LIMIT` only.
+- Without an `ORDER BY` or a window function the rows after the limit are not computed, also
+  those of a subquery in `FROM`, of a view and of a `DISTINCT`, as in SQLite and PostgreSQL:
+  `SELECT i FROM (SELECT id AS i, 1 / (3 - id) FROM t) LIMIT 1` gives a row though the third
+  would divide by zero.
 - `FROM t OFFSET 5` reads `OFFSET` as the clause, not as an alias of `t`, when an
   expression follows it; so does `FETCH` before `FIRST` or `NEXT`. SQLite fails on both
   (a name after an alias), so nothing it runs changes.

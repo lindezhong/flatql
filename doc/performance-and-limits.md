@@ -319,6 +319,29 @@ of 50 MB, in 22 MB and 1.2 s.
 - Files are not streamed on Windows, where an open file could not be replaced by a commit, nor with
   the `stdlib` backend, which cannot tell that a file changed.
 
+## The memory of queries
+
+A query keeps the rows it cannot pass on. Peak of the process on LuaJIT, one csv table of a million
+rows of three integers (`l` above; the rows of `o` too where it is named), read as a stream, before
+and since 0.14.0:
+
+| | 0.13.0 | since |
+|---|---|---|
+| `SELECT max(id) FROM l` | 477 MB | 42 MB |
+| `SELECT * FROM l ORDER BY qty LIMIT 10` | 727 MB | 43 MB |
+| `SELECT count(*) FROM (SELECT DISTINCT id FROM l)` | 858 MB | 165 MB |
+| `SELECT count(*) FROM l WHERE id IN (SELECT id FROM o)` | 1096 MB | 206 MB |
+| `SELECT * FROM l` | 1086 MB | 313 MB |
+| `SELECT * FROM l ORDER BY qty` | 1080 MB | 700 MB |
+| `SELECT id, count(*) FROM l GROUP BY id` (a million groups) | 1346 MB | 912 MB |
+
+- **Passed on, not kept**: the rows of the only subquery, view, CTE or table function in a `FROM`;
+  those of a `UNION ALL` in one; those an `ORDER BY` with a `LIMIT` leaves out.
+- **Kept until the statement ends**: the result, the rows an `ORDER BY` without a `LIMIT` or a
+  window function takes, a row for each group and each `DISTINCT` one, the values of an `IN
+  (SELECT ...)`, the rows of a subquery that is joined, of a CTE named twice, and of `UNION`,
+  `INTERSECT`, `EXCEPT`.
+
 ## Limits
 
 | | |

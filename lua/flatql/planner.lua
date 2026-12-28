@@ -3262,6 +3262,28 @@ local function quantified(e, cx, plan, lhs)
   }
 end
 
+-- A plan of one column as rows_of takes it, whose rows are that column's values.
+function M.first_column(plan)
+  return {
+    correlated = plan.correlated,
+    run = function()
+      local list, n = {}, 0
+      local function add(row)
+        n = n + 1
+        list[n] = row[1]
+      end
+      if plan.feed then
+        plan.feed(add)
+      else
+        for _, row in ipairs(plan.run()) do
+          add(row)
+        end
+      end
+      return list
+    end,
+  }
+end
+
 -- x IN (SELECT ...) and x IN table (expr.c sqlite3ExprCodeIN): 1 when a row equals x, else
 -- NULL when x is NULL or a row compared NULL, else 0; 0 without rows. Each column compares
 -- with the affinity of x and the column (exprINAffinity) and their collation; a single
@@ -3294,7 +3316,9 @@ function in_select(e, cx)
     keyfns[i] = coll and coll.key or false
     lfs[i] = lhs[i].f
   end
-  local get = for_row(cx, rows_of(cx, plan))
+  -- (one column: its values are kept, not the rows)
+  local one = n == 1
+  local get = for_row(cx, rows_of(cx, one and M.first_column(plan) or plan))
   local neg = e.negated
   local yes, no = neg and 0 or 1, neg and 1 or 0
   local last_rows, set, has_null, texts, dated, zones, holes
@@ -3321,7 +3345,7 @@ function in_select(e, cx)
         if rows ~= last_rows then
           set, has_null, texts, dated, zones, holes = {}, false, false, false, {}, false
           for _, r in ipairs(rows) do
-            local w = (apply(affs[1], r[1], NULL))
+            local w = (apply(affs[1], r, NULL))
             if w == NULL then
               has_null = true
             else
@@ -3353,7 +3377,10 @@ function in_select(e, cx)
       for _, r in ipairs(rows) do
         local eq, nul = true, false
         for i = 1, n do
-          local a, b = lv[i], r[i]
+          local a, b = lv[i], r
+          if not one then
+            b = r[i]
+          end
           if a == NULL or b == NULL then
             nul = true
           else
@@ -6046,7 +6073,7 @@ function M.compute_ctes(session, ctes, param)
         end
         eqp.pop(session, line)
         local rows = session.eqp and {} or plan.run()
-        plan.stream = nil
+        plan.feed = nil
         plan.run = function()
           return rows
         end
@@ -6338,8 +6365,13 @@ local function table_functions(cx, subs, where)
         return all(none)
       end,
       plan = {
-        stream = function()
-          return produce(none)
+        lazy = true,
+        feed = function(take)
+          for row in produce(none) do
+            if take(row) then
+              return
+            end
+          end
         end,
       },
     }
@@ -6961,7 +6993,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         def = subquery_def(plan, f.alias or cte.name, k, names)
         store = { idx = {}, rows = {} }
         cte.get = cte.get or rows_of(cx, plan)
-        subs[#subs + 1] = { store = store, get = cte.get, plan = plan }
+        cte.uses = (cte.uses or 0) + 1
+        subs[#subs + 1] = { store = store, get = cte.get, plan = plan, cte = cte }
         if plan.correlated then
           cx.correlated = true
         end
@@ -7502,7 +7535,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     distinct_keyfns[i] = c.x.coll and c.x.coll.key or false
   end
 
-  local function emit_row(out, row)
+  -- A result row, and its ORDER BY terms' values.
+  local function emit_row(row)
     local vals = {}
     for i = 1, ncol do
       vals[i] = fs[i](row)
@@ -7515,7 +7549,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         k[i] = t.x.f(row)
       end
     end
-    out[#out + 1] = { vals = vals, keys = k }
+    return vals, k
   end
   local emit = emit_row
   -- A cursor's query reading one table (cursor.lua): each result row's table row, for
@@ -7542,31 +7576,34 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     }
     cursor.alias = scope.alias and scope.alias:lower()
     cursor.values = function(row) -- a table row's result row
-      local one = {}
-      emit_row(one, row)
-      bases[one[1].vals] = row
-      return one[1].vals
+      local vals = emit_row(row)
+      bases[vals] = row
+      return vals
     end
-    emit = function(out, row)
-      emit_row(out, row)
-      bases[out[#out].vals] = row
+    emit = function(row)
+      local vals, k = emit_row(row)
+      bases[vals] = row
+      return vals, k
     end
   end
 
-  -- A query reading only a subquery that gives its rows one at a time (a recursive CTE,
-  -- which may never end), and keeping its rows in that order, reads them so: a LIMIT stops
-  -- it (SQLite runs such a subquery as a co-routine).
+  -- A query reading only a subquery takes its rows one at a time (feed), as SQLite's co-routines:
+  -- they are not kept. Not when they are wanted again (rows_of keeps them): by another reference to
+  -- a CTE, or by this query's next run, for another row of the query it depends on. A lazy one (a
+  -- recursive CTE, which may never end, a table function) gives them so each time to a query that
+  -- keeps their order, whose LIMIT stops it.
   local nwin = #W.fns
-  local can_stream = not is_agg
+  local only = #subs == 1 and not joined and scope and subs[1].store == scope.store and subs[1]
+    or nil
+  local lazy = only
+    and only.plan.lazy
+    and not is_agg
     and nwin == 0
-    and not joined
-    and #subs == 1
-    and scope ~= nil
-    and subs[1].store == scope.store
-    and subs[1].plan.stream ~= nil
     and #terms == 0
     and not s.distinct
-  local streamed ---@type (fun(): fun(): table?)?
+  if only and not only.plan.feed then
+    only = nil
+  end
 
   local run_rows = {
     release = function()
@@ -7576,7 +7613,11 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       W.vals = nil
     end,
   }
+  -- The rows of FROM: a list, an iterator, or nil and what gives them one at a time.
   local function source()
+    if only and (lazy or not cx.correlated and not (only.cte and only.cte.uses > 1)) then
+      return nil, only.plan.feed
+    end
     for _, sb in ipairs(subs) do
       sb.store.rows = sb.get()
     end
@@ -7589,7 +7630,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     if not scope then
       return { {} }
     elseif joined then
-      return nil -- (each_row runs it)
+      return nil, joined
     end
     return minmax and minmax()
       or lookup and lookup()
@@ -7597,12 +7638,12 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       or scope.store.rows
   end
 
-  -- take(row) for each row of FROM: a list's, an iterator's (an index's order, a subquery's
-  -- that gives them so) or, rows nil, the join's, which come one at a time; until take says
-  -- that it has enough.
-  local function each_row(rows, take)
+  -- take(row) for each row of FROM: a list's, an iterator's (an index's order, a streamed
+  -- file's) or, rows nil, what feed gives (a join's, a subquery's, which are not kept); until
+  -- take says that it has enough.
+  local function each_row(rows, feed, take)
     if rows == nil then
-      joined(take)
+      feed(take)
     elseif type(rows) == "function" then
       for row in rows do
         if take(row) then
@@ -7618,40 +7659,104 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     end
   end
 
-  -- max: the rows the caller needs at most (EXISTS and a scalar subquery need one).
-  local function run(max)
+  -- What takes the result rows (vals, their ORDER BY values) in the order they are made and gives
+  -- them to take(vals), in turn: DISTINCT, ORDER BY, OFFSET and LIMIT. put says when it has enough;
+  -- finish gives what waited for the last.
+  local function chain(take, max)
     local limit, offset = limits()
-    local out = {}
-    local rows
-    if streamed then
-      rows = streamed()
-    else
-      rows = source()
+    local lim = limit
+    if max and (not lim or max < lim) then
+      lim = max
     end
+    local last ---@type number?
+    last = lim and offset + lim or nil
+    local n = 0
+    local function give(vals)
+      n = n + 1
+      if n > offset and not (last and n > last) and take(vals) then
+        return true
+      end
+      return last and n >= last
+    end
+    local put, finish = give, function() end
+    if #terms > 0 then
+      local cmp = order_compare(keys)
+      local out = {}
+      local m = 0
+      local function by_keys(a, b)
+        return cmp(a.keys, b.keys)
+      end
+      -- With a LIMIT the first rows only, as SQLite (select.c pushOntoSorter): rows that are
+      -- not before the last of them are dropped, the others sorted in when there are as many.
+      local best = not (ties and lim == limit) and last or nil --[[@as integer?]]
+      local room = best and math.max(2 * best, best + 100)
+      local bound
+      put = function(vals, k)
+        if best == 0 or bound and cmp(k, bound) >= 0 then
+          return
+        end
+        m = m + 1
+        out[m] = { vals = vals, keys = k }
+        if best and m == room then
+          sort.sort(out, by_keys)
+          for i = m, best + 1, -1 do
+            out[i] = nil
+          end
+          m, bound = best, out[best].keys
+        end
+      end
+      finish = function()
+        sort.sort(out, by_keys)
+        if ties and lim == limit and last and last >= offset + 1 and last < m then
+          -- FETCH ... WITH TIES: the rows equal to the last in ORDER BY's terms too
+          -- (PostgreSQL nodeLimit.c LIMIT_WINDOWEND_TIES).
+          while last < m and cmp(out[last].keys, out[last + 1].keys) == 0 do
+            last = last + 1
+          end
+        end
+        for i = 1, m do
+          if give(out[i].vals) then
+            return
+          end
+        end
+      end
+    end
+    if s.distinct then
+      local seen, next_put = {}, put
+      put = function(vals, k)
+        local key = T.tuple_key(vals, ncol, distinct_keyfns)
+        if not seen[key] then
+          seen[key] = true
+          return next_put(vals, k)
+        end
+      end
+    end
+    return put, finish
+  end
+
+  -- The result rows, given to take one at a time until it says that it has enough. max: the rows
+  -- the caller needs at most (EXISTS and a scalar subquery need one).
+  local function feed(take, max)
+    local give, finish = chain(take, max)
+    local rows, from = source()
     -- With window functions, the rows are kept (each a copy: its own window values) and
     -- given their result columns once window.compute has the values.
-    local put, held = emit, nil
-    if nwin > 0 then
-      held = {}
-      put = function(_, row)
+    local held = nwin > 0 and {} or nil
+    local function put(row)
+      if held then
         local c = {}
         for i, v in pairs(row) do
           c[i] = v
         end
         held[#held + 1] = c
+        return
       end
-    end
-    local lim = limit
-    if max and (not lim or max < lim) then
-      lim = max
+      return give(emit(row))
     end
     if not is_agg then
-      -- Stop early when nothing reorders or removes rows.
-      local stop = (#terms == 0 and not s.distinct and lim) and (lim + offset) or nil
-      each_row(rows, function(row)
+      each_row(rows, from, function(row)
         if not where or truth(where.f(row)) then
-          put(out, row)
-          return stop and #out >= stop
+          return put(row)
         end
       end)
     else
@@ -7687,7 +7792,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       local all = {}
       if type(rows) ~= "table" and s.grouping_sets and #s.grouping_sets > 1 then
         local list = {} -- (joined or read from the file once, read here for each set)
-        each_row(rows, function(row)
+        each_row(rows, from, function(row)
           list[#list + 1] = row
         end)
         rows = list
@@ -7702,7 +7807,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           list[#list + 1] = g
           return g
         end
-        each_row(rows, function(row)
+        each_row(rows, from, function(row)
           if not where or truth(where.f(row)) then
             local gkey, gvals = "", nil
             if set then
@@ -7822,8 +7927,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           end
           env[ncols + k] = realm.final(slot.d, slot.ctx, g.states[k])
         end
-        if not having or truth(having.f(env)) then
-          put(out, env)
+        if (not having or truth(having.f(env))) and put(env) then
+          break
         end
       end
     end
@@ -7832,39 +7937,20 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       W.vals, ordered = window.compute(held, W.fns, order_compare)
       M.until_end(session, run_rows)
       for _, row in ipairs(ordered) do
-        emit_row(out, row)
-      end
-    end
-    if s.distinct then
-      local seen, kept = {}, {}
-      for _, r in ipairs(out) do
-        local k = T.tuple_key(r.vals, ncol, distinct_keyfns)
-        if not seen[k] then
-          seen[k] = true
-          kept[#kept + 1] = r
+        if give(emit_row(row)) then
+          break
         end
       end
-      out = kept
     end
-    if #terms > 0 then
-      local cmp = order_compare(keys)
-      sort.sort(out, function(a, b)
-        return cmp(a.keys, b.keys)
-      end)
-    end
-    local result = {}
-    local last = lim and (offset + lim) or #out
-    if ties and lim == limit and last >= offset + 1 and last < #out then
-      -- FETCH ... WITH TIES: the rows equal to the last in ORDER BY's terms too
-      -- (PostgreSQL nodeLimit.c LIMIT_WINDOWEND_TIES).
-      local cmp = order_compare(keys)
-      while last < #out and cmp(out[last].keys, out[last + 1].keys) == 0 do
-        last = last + 1
-      end
-    end
-    for i = offset + 1, last < #out and last or #out do
-      result[#result + 1] = out[i].vals
-    end
+    finish()
+  end
+
+  local function run(max)
+    local result, n = {}, 0
+    feed(function(vals)
+      n = n + 1
+      result[n] = vals
+    end, max)
     return result
   end
 
@@ -7881,41 +7967,11 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   for i, c in ipairs(cols) do
     exprs[i] = c.ast
   end
-  local stream
-  if can_stream then
-    streamed = subs[1].plan.stream
-    -- Its rows one at a time, as run() gives them.
-    stream = function()
-      local limit, offset = limits()
-      local it = subs[1].plan.stream()
-      local skipped, given = 0, 0
-      return function()
-        while not (limit and given >= limit) do
-          local row = it()
-          if row == nil then
-            return nil
-          end
-          if not where or truth(where.f(row)) then
-            if skipped < offset then
-              skipped = skipped + 1
-            else
-              given = given + 1
-              local vals = {}
-              for i = 1, ncol do
-                vals[i] = fs[i](row)
-              end
-              return vals
-            end
-          end
-        end
-        return nil
-      end
-    end
-  end
   return {
     names = names,
     run = run,
-    stream = stream,
+    feed = feed,
+    lazy = lazy,
     cols = meta,
     last = meta,
     correlated = cx.correlated,
@@ -8309,7 +8365,7 @@ local function compound(session, s, param, outer, rec)
   end
   if T.rows then
     for _, c in ipairs(cores) do
-      c.run = sqlrow().named_columns(c.run, meta, session)
+      c.run, c.feed = sqlrow().named_columns(c.run, meta, session), nil
     end
   end
   local by_all = order_compare(sorted)
@@ -8581,7 +8637,14 @@ local function compound(session, s, param, outer, rec)
         end
         return out
       end,
-      stream = stream,
+      lazy = true,
+      feed = function(take)
+        for r in stream() do
+          if take(r) then
+            return
+          end
+        end
+      end,
       cols = meta,
       last = cores[#cores].cols,
       correlated = correlated,
@@ -8634,9 +8697,43 @@ local function compound(session, s, param, outer, rec)
     return result
   end
 
+  -- UNION ALL without an ORDER BY: each SELECT's rows as it makes them.
+  local feed
+  if not compared and #terms == 0 then
+    feed = function(take, max)
+      local limit, offset = limits()
+      if max and (not limit or max < limit) then
+        limit = max
+      end
+      local last, k = limit and offset + limit or nil, 0
+      local function each(vals)
+        k = k + 1
+        if k > offset and not (last and k > last) and take(vals) then
+          last = k
+        end
+        return last and k >= last
+      end
+      for _, c in ipairs(cores) do
+        if c.feed then
+          c.feed(each)
+        else
+          for _, r in ipairs(c.run()) do
+            if each(r) then
+              break
+            end
+          end
+        end
+        if last and k >= last then
+          return
+        end
+      end
+    end
+  end
+
   return {
     names = cores[1].names,
     run = run,
+    feed = feed,
     cols = meta,
     last = cores[#cores].cols,
     correlated = correlated,
@@ -8661,7 +8758,7 @@ local function percent_plan(session, s, param, outer, rec)
   for k, v in pairs(plan) do
     out[k] = v
   end
-  out.stream = nil
+  out.feed, out.lazy = nil, nil
   local run = plan.run
   out.run = function(max)
     local rows = run()

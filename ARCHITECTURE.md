@@ -457,7 +457,7 @@ each kind; `parser.dump` prints them as S-expressions, which `spec/golden/parser
   second row has the key, then a list (`spec/join_keys_spec.lua`: each two types of keys).
   The joined rows are not kept: the hashes made, a row of the first table goes through all
   steps in one scratch row before the next is taken, and a copy of what comes out goes to
-  the query (planner `each_row`), which may say that it has enough (`LIMIT`, `EXISTS`). A
+  the query (planner `feed`, `each_row`), which may say that it has enough (`LIMIT`, `EXISTS`). A
   RIGHT or FULL JOIN's rows without a match come after the others of its step, as each
   step's `finish` runs once the first table is read.
 - Subqueries: a plan (`M.select`) compiled inside its outer query's context
@@ -484,11 +484,18 @@ each kind; `parser.dump` prints them as S-expressions, which `spec/golden/parser
   defined, its plan and rows shared by every reference (`cte_plan`); while it is planned
   a reference to it is a circular one. A recursive CTE is a compound whose last SELECTs
   name it (`compound(..., rec)`, as `generateWithRecursiveQuery`): those SELECTs are
-  planned with the CTE's name bound to a store holding one row, and the plan's `stream`
+  planned with the CTE's name bound to a store holding one row, and the plan's `feed`
   takes rows from a queue (FIFO, or a heap by ORDER BY then arrival), runs the recursive
   SELECTs on each, and queues their rows (UNION: through a `tuple_key` set). A SELECT
-  reading only such a stream, with nothing that sorts, groups, joins or removes rows,
-  streams too, so an outer LIMIT ends a recursion without end (SQLite's co-routine).
+  reading only such a plan (`lazy`), with nothing that sorts, groups, joins or removes rows,
+  is one too, so an outer LIMIT ends a recursion without end (SQLite's co-routine).
+- A plan gives its rows by `feed(take, max)`, one at a time until `take` returns true; `run(max)`
+  is the list of them. `chain` is what they go through: DISTINCT, ORDER BY (with a LIMIT the best
+  rows only, sorted in when as many more have come), OFFSET and LIMIT. A query whose FROM is one
+  subquery, view or CTE takes its rows from its `feed`, the list of `x IN (SELECT ...)` keeps the
+  values only (`first_column`), and a `UNION ALL` without an ORDER BY feeds each SELECT's. Rows
+  wanted twice are kept as before (`rows_of`): a CTE's with two references (`cte.uses`), and a
+  subquery's in a query run for each row of another (`cx.correlated`) (`spec/feed_spec.lua`).
 - Window functions: a call with OVER compiles to a read of the row's value in
   `cx.win.vals`, its arguments, PARTITION BY and ORDER BY to functions of the row
   (`window_call`, `compile_window`; windows equal as ASTs are one, as
