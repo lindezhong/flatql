@@ -217,7 +217,7 @@ end
 
 -- What real Excel saved, changed: valid as it was.
 for _, c in ipairs({
-  { "StructuredReferences", "Table", "Number", "7", "Name = 'Two'" },
+  { "StructuredReferences", "Table", "Number", "7", "Name = 'two'" },
   { "ExcelTables", "ExcelTable", "Age", "30", nil },
   { "TablesWithDifferentHeaders", "NoExplicitHeaders", "Column1", "9", nil },
   { "SimpleWithComments", "Sheet1", "one", "'x'", "[1] = 2" },
@@ -232,6 +232,36 @@ for _, c in ipairs({
   list[#list + 1] = "VACUUM"
   list[#list + 1] = "CREATE TABLE added (a INTEGER PRIMARY KEY, b DATE)"
   scenario("excel-" .. c[1], "deps/test/xlsx/" .. c[1] .. ".xlsx", list, {}, {})
+end
+
+-- Formulas that name an Excel table's columns, computed after a column got another name and rows
+-- went and came. Excel's own workbook calls its table \_Prime.1, which LibreOffice cannot read (all
+-- its formulas are errors there, before any change): the table has a plain name here.
+do
+  local zip = require("flatql.codec.zip")
+  local f = assert(io.open("deps/test/xlsx/StructuredReferences.xlsx", "rb"))
+  local archive = assert(zip.read(f:read("*a")))
+  f:close()
+  local changes = {}
+  for _, e in ipairs(archive.entries) do
+    local text, n = assert(zip.data(archive, e.name)):gsub("\\_Prime%.1", "Primes")
+    changes[e.name] = n > 0 and text or nil
+  end
+  local path = WORK .. "/primes.xlsx"
+  f = assert(io.open(path, "wb"))
+  f:write(zip.write(archive, changes))
+  f:close()
+  scenario("table-names", path, {
+    "CREATE TABLE [Table] ([calc=#*#] INTEGER, Name TEXT, Number INTEGER)",
+    "ALTER TABLE [Table] RENAME COLUMN Number TO [New number]",
+    "DELETE FROM [Table] WHERE Name = 'three'",
+    "INSERT INTO [Table] (Name, [New number]) VALUES ('twenty', 20)",
+    "VACUUM",
+  }, {
+    Formulas = "200\none\ntwo\n",
+    Table = "calc=#*#,Name,New number\n1,one,1\n4,two,2\n25,five,5\n49,seven,7\n121,eleven,11\n"
+      .. ",twenty,20\n",
+  }, { "A2 f '=Primes[[#This Row],[New number]]*Primes[[#This Row],[New number]]'" })
 end
 
 scenario("write", "example/excel/db/shop.xlsx", {
