@@ -32,7 +32,7 @@ with the phase that brings it.
 | [types](types/) | declared and inferred types, booleans, numbers and their limits; dates and times (`dates.sql`) | 1, 0.12.0 |
 | [files](files/) | JSON (with comments), CSV and YAML tables; edits that keep the files' layout; `VACUUM` | 1, 3b |
 | [schema](schema/) | a YAML file that describes its own table with `$schema`, new tables that do, `WITH (schema = 'none')` | 0.14.0 |
-| [excel](excel/) | an Excel workbook as a database: its sheets queried, joined with each other and with a JSON file, altered; a new workbook | next |
+| [excel](excel/) | an Excel workbook as a database: its sheets queried, joined with each other and with a JSON file, altered; a new workbook | 0.15.0 |
 | [databases](databases/) | a directory of databases, `USE`, qualified names | 1 |
 | [functions](functions/) | the built-in functions and aggregates; the math functions (`math.sql`); `changes()` and `last_insert_rowid()` and `sqlite_version()` (`changes.sql`); `median` and percentiles (`statistics.sql`); `soundex`, `jsonb_*` | 1, 0.8.0, 0.9.0 |
 | [metadata](metadata/) | the `flatql` database: `.flatql/` system tables, `database_list`, `table_list`, `CREATE INDEX`; SQLite's PRAGMAs and `pragma_*` functions, `integrity_check`, `user_version` (`pragmas.sql`) | 1, 3b, 0.11.0 |

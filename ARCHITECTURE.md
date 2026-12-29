@@ -210,7 +210,8 @@ unless the [Status](#status) table says so.
 | Large files read as a stream (`stream_size`, design 14.7): storage/stream.lua; rows passed on one at a time | 0.14.0 | done |
 | Temporary files (`work_mem`, design 14.8): spill.lua for sorts, groups, `DISTINCT`, compounds and results; partjoin.lua, windowparts.lua and semijoin.lua for joins, windows and `IN (SELECT ...)` | 0.14.0 | done |
 | make slt: as at 0.13.0; 0.14.0 tagged | 0.14.0 | done |
-| Workbooks (`.xlsx`) as databases, a sheet a table: ZIP and DEFLATE, codec/xlsx/, workbook.lua; the schema in notes | next | done |
+| Workbooks (`.xlsx`) as databases, a sheet a table: ZIP and DEFLATE, codec/xlsx/, workbook.lua; the schema in notes | 0.15.0 | done |
+| make slt: as at 0.14.0; 0.15.0 tagged | 0.15.0 | done |
 
 ## Overview
 
@@ -1765,7 +1766,7 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   tainted; with exact decimals the same: 5,934,886 passed, 0 failed, 4,987 skipped, 6
   tainted; at 0.13.0 (an `UPDATE` that sets a column twice is an error): 5,934,883 passed,
   0 failed, 4,988 skipped, 8 tainted, and the same
-  at 0.14.0.
+  at 0.14.0 and 0.15.0.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

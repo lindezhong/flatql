@@ -7,7 +7,7 @@ source = {
   url = "git+https://github.com/lindezhong/flatql.git",
 }
 description = {
-  summary = "A pure-Lua, SQLite-like embedded SQL engine over JSON, CSV and YAML files.",
+  summary = "A pure-Lua, SQLite-like embedded SQL engine over JSON, CSV, YAML and Excel files.",
   detailed = [[
 flatql is an embedded SQL engine written in pure Lua (5.1-5.4, LuaJIT) with no C
 dependency. Its tables are human-readable JSON, CSV and YAML files, edited in place
